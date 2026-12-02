@@ -56,7 +56,7 @@ Par défaut, les migrations en attente s'appliquent aussi au premier accès à l
 (`DB_AUTO_MIGRATE=false` pour désactiver ce comportement en production). `npm run db:migrate` et
 `npm run db:seed` appliquent toujours les migrations, quel que soit ce réglage.
 
-**Ajouter une migration** : créer `migrations/009_ma_modification.sql` (numéro suivant) et ne
+**Ajouter une migration** : créer `migrations/010_ma_modification.sql` (numéro suivant) et ne
 jamais modifier une migration déjà appliquée.
 
 Tables et vues utiles pour l'analyse SQL :
@@ -150,6 +150,11 @@ par d'autres ne peut pas redevenir privée.
   n'est pas déduit et la réponse le signale. Le stock ne descend jamais sous zéro.
 - **Réversible** : la quantité réellement retirée est enregistrée sur le repas (`meal_plans.pantry_deducted`,
   migration 008). Ajuster les portions ou annuler la consommation remet d'abord exactement ce qui avait été retiré.
+- **Dates de péremption** : chaque aliment peut avoir une date (`expires_at`, type `DATE`, migration 009), saisie
+  ou modifiée dans le garde-manger (`PATCH /api/pantry`, `null` pour l'effacer). Quand on ajoute un aliment déjà
+  présent, la date la plus proche est conservée (sauf si le stock était épuisé). Les aliments périmés ou qui expirent
+  dans les 3 jours apparaissent dans « À consommer en priorité », et les suggestions de recettes mettent en avant
+  celles qui utilisent des aliments à consommer bientôt (pas ceux déjà périmés).
 - **Liste de courses** : seules les portions restant à manger (prévues − consommées) sont comptées, et le stock
   d'un ingrédient n'est décompté qu'une fois, même s'il apparaît dans plusieurs recettes avec des unités différentes.
 

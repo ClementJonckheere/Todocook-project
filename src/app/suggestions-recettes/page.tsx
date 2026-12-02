@@ -25,6 +25,7 @@ interface SuggestedRecipe {
   total_ingredients: number;
   suggested_portions: number;
   missing_ingredient_names: string[];
+  expiring_ingredient_names?: string[];
 }
 
 export default function SuggestionsPage() {
@@ -60,7 +61,7 @@ function SuggestionsContent() {
       if (offset === 0) setRecipes([]);
       setError("");
       try {
-        const params = new URLSearchParams({ personalize: "dinner", maxMissing: filter < 0 ? "all" : String(filter), offset: String(offset) });
+        const params = new URLSearchParams({ personalize: "dinner", maxMissing: filter < 0 ? "all" : String(filter), offset: String(offset), today: format(new Date(), "yyyy-MM-dd") });
         if (minutes) params.set("maxMinutes", minutes);
         const response = await fetch(apiUrl(`/api/suggestions?${params}`), { signal: controller.signal });
         if (!response.ok) throw new Error();
@@ -212,6 +213,11 @@ function SuggestionsContent() {
                     <p className="whitespace-pre-line text-gray-600">{recipe.instructions || "Préparation à compléter."}</p>
                   </details>
                   <button disabled={saving} onClick={() => planDinner(recipe)} className="mt-3 rounded-lg bg-primary-600 px-4 py-2 text-sm font-medium text-white">Prévoir pour ce soir</button>
+                  {(recipe.expiring_ingredient_names?.length ?? 0) > 0 && (
+                    <p className="mt-3 rounded-lg bg-primary-50 p-2 text-xs text-primary-700">
+                      Utilise des aliments à consommer bientôt : {recipe.expiring_ingredient_names!.join(", ")}
+                    </p>
+                  )}
                   {/* Missing ingredients */}
                   {recipe.missing_count > 0 && recipe.missing_ingredient_names.length > 0 && (
                     <div className="mt-3 bg-orange-50 rounded-lg p-2">

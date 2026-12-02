@@ -485,7 +485,7 @@ export async function seedDemoUser(email: string, password: string): Promise<boo
   );
   const userId = created[0].id;
 
-  const pantryItems: { ingredient: string; quantity: number; unit: string }[] = [
+  const pantryItems: { ingredient: string; quantity: number; unit: string; expiresInDays?: number }[] = [
     { ingredient: "Pâtes", quantity: 500, unit: "g" },
     { ingredient: "Riz blanc", quantity: 500, unit: "g" },
     { ingredient: "Huile d'olive", quantity: 250, unit: "ml" },
@@ -493,16 +493,18 @@ export async function seedDemoUser(email: string, password: string): Promise<boo
     { ingredient: "Poivre", quantity: 50, unit: "g" },
     { ingredient: "Oignon", quantity: 300, unit: "g" },
     { ingredient: "Ail", quantity: 50, unit: "g" },
-    { ingredient: "Oeuf", quantity: 6, unit: "pièce" },
-    { ingredient: "Beurre", quantity: 125, unit: "g" },
+    // Dates de péremption relatives à aujourd'hui (en jours), pour illustrer « à consommer en priorité »
+    { ingredient: "Oeuf", quantity: 6, unit: "pièce", expiresInDays: 2 },
+    { ingredient: "Beurre", quantity: 125, unit: "g", expiresInDays: 20 },
     { ingredient: "Farine", quantity: 500, unit: "g" },
   ];
+  const today = todayInAppTimezone();
   for (const item of pantryItems) {
     await query(
-      `INSERT INTO pantry_items (user_id, ingredient_id, quantity, unit)
-       SELECT $1, id, $3, $4 FROM ingredients WHERE name = $2 ORDER BY id LIMIT 1
+      `INSERT INTO pantry_items (user_id, ingredient_id, quantity, unit, expires_at)
+       SELECT $1, id, $3, $4, $5::date + $6::integer FROM ingredients WHERE name = $2 ORDER BY id LIMIT 1
        ON CONFLICT (user_id, ingredient_id) DO NOTHING`,
-      [userId, item.ingredient, item.quantity, item.unit]
+      [userId, item.ingredient, item.quantity, item.unit, today, item.expiresInDays ?? null]
     );
   }
 
@@ -513,7 +515,7 @@ export async function seedDemoUser(email: string, password: string): Promise<boo
       await query(
         `INSERT INTO meal_plans (user_id, recipe_id, date, meal_type)
          VALUES ($1, $2, date_trunc('week', $5::date)::date + $3::int, $4)`,
-        [userId, recipes[i % recipes.length].id, i, i < 5 ? "dejeuner" : "diner", todayInAppTimezone()]
+        [userId, recipes[i % recipes.length].id, i, i < 5 ? "dejeuner" : "diner", today]
       );
     }
   }

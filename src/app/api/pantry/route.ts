@@ -2,7 +2,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { query } from "@/lib/db";
 import { getAuthUser, UNAUTHENTICATED_RESPONSE } from "@/lib/auth";
 import { parseJsonBody, parseQuery } from "@/lib/api-validation";
-import { idQuerySchema, pantryAddSchema } from "@/lib/schemas";
+import { idQuerySchema, pantryAddSchema, pantryUpdateSchema } from "@/lib/schemas";
 
 export const dynamic = "force-dynamic";
 
@@ -35,7 +35,7 @@ export async function POST(request: Request) {
     const userId = authUser.id;
     const parsed = await parseJsonBody(request, pantryAddSchema);
     if (parsed.response) return parsed.response;
-    const { ingredient_id, quantity, unit } = parsed.data;
+    const { ingredient_id, quantity, unit, expires_at } = parsed.data;
 
     const { rowCount: ingredientExists } = await query("SELECT 1 FROM ingredients WHERE id = $1", [ingredient_id]);
     if (!ingredientExists) {
@@ -48,14 +48,21 @@ export async function POST(request: Request) {
     );
 
     if (existing.length > 0) {
+      // Un même aliment est regroupé en une seule ligne : on garde la date la plus proche,
+      // celle du produit à consommer en premier. Si le stock était épuisé, l'ancienne date ne vaut plus.
       await query(
-        "UPDATE pantry_items SET quantity = quantity + $1, unit = COALESCE($2, unit) WHERE id = $3",
-        [quantity ?? 1, unit ?? null, existing[0].id]
+        `UPDATE pantry_items SET quantity = GREATEST(quantity, 0) + $1, unit = COALESCE($2, unit),
+           expires_at = CASE
+             WHEN quantity <= 0 THEN $3::date
+             WHEN $3::date IS NULL THEN expires_at
+             ELSE LEAST(expires_at, $3::date) END
+         WHERE id = $4`,
+        [quantity ?? 1, unit ?? null, expires_at ?? null, existing[0].id]
       );
     } else {
       await query(
-        "INSERT INTO pantry_items (user_id, ingredient_id, quantity, unit) VALUES ($1, $2, $3, $4)",
-        [userId, ingredient_id, quantity ?? 1, unit ?? "g"]
+        "INSERT INTO pantry_items (user_id, ingredient_id, quantity, unit, expires_at) VALUES ($1, $2, $3, $4, $5)",
+        [userId, ingredient_id, quantity ?? 1, unit ?? "g", expires_at ?? null]
       );
     }
 
@@ -63,6 +70,31 @@ export async function POST(request: Request) {
   } catch (error) {
     console.error("POST /api/pantry error:", error);
     return NextResponse.json({ error: "Erreur lors de l'ajout au garde-manger" }, { status: 500 });
+  }
+}
+
+/** Modifie la quantité et/ou la date de péremption (null l'efface) d'un aliment du garde-manger. */
+export async function PATCH(request: Request) {
+  try {
+    const authUser = await getAuthUser(request);
+    if (!authUser) return NextResponse.json(UNAUTHENTICATED_RESPONSE, { status: 401 });
+    const parsed = await parseJsonBody(request, pantryUpdateSchema);
+    if (parsed.response) return parsed.response;
+    const { id, quantity, expires_at } = parsed.data;
+
+    const { rows } = await query(
+      `UPDATE pantry_items SET
+         quantity = COALESCE($1, quantity),
+         expires_at = CASE WHEN $2::boolean THEN $3::date ELSE expires_at END
+       WHERE id = $4 AND user_id = $5
+       RETURNING id, quantity, unit, expires_at`,
+      [quantity ?? null, expires_at !== undefined, expires_at ?? null, id, authUser.id]
+    );
+    if (rows.length === 0) return NextResponse.json({ error: "Article non trouvé" }, { status: 404 });
+    return NextResponse.json(rows[0]);
+  } catch (error) {
+    console.error("PATCH /api/pantry error:", error);
+    return NextResponse.json({ error: "Erreur lors de la modification" }, { status: 500 });
   }
 }
 

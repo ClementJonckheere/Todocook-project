@@ -1,9 +1,12 @@
 "use client";
 
-import { useState, useEffect } from "react";
+import { useState, useEffect, useCallback } from "react";
 import { useRouter } from "next/navigation";
 import { Package, AlertTriangle, ChefHat, Trash2, Filter, Brain } from "lucide-react";
 import { apiUrl } from "@/lib/api";
+import { compareExpiry, expiryInfo } from "@/lib/expiry";
+import { useToday } from "@/lib/use-today";
+import { EXPIRY_STYLES, PantryExpiry } from "@/components/PantryExpiry";
 
 interface PantryItem {
   id: number;
@@ -16,6 +19,7 @@ interface PantryItem {
   category: string;
   quantity: number;
   unit: string;
+  expires_at: string | null;
 }
 
 interface MissingIngredient {
@@ -34,27 +38,40 @@ export default function GardeMangerPage() {
   const [filterMissing, setFilterMissing] = useState(0);
   const [showFilter, setShowFilter] = useState(false);
   const [tab, setTab] = useState<"pantry" | "missing">("pantry");
+  const today = useToday();
+
+  const loadData = useCallback(async () => {
+    try {
+      const [pantryRes, missingRes] = await Promise.all([
+        fetch(apiUrl("/api/pantry")),
+        fetch(apiUrl("/api/pantry/missing")),
+      ]);
+      const [pantryData, missingData] = await Promise.all([pantryRes.json(), missingRes.json()]);
+      setPantryItems(Array.isArray(pantryData) ? pantryData : []);
+      setMissingItems(Array.isArray(missingData) ? missingData : []);
+    } catch {
+      setPantryItems([]);
+      setMissingItems([]);
+    }
+  }, []);
 
   useEffect(() => {
     loadData();
-  }, []);
-
-  const loadData = async () => {
-    const [pantryRes, missingRes] = await Promise.all([
-      fetch(apiUrl("/api/pantry?userId=1")),
-      fetch(apiUrl("/api/pantry/missing?userId=1")),
-    ]);
-    setPantryItems(await pantryRes.json());
-    setMissingItems(await missingRes.json());
-  };
+  }, [loadData]);
 
   const removeItem = async (id: number) => {
     await fetch(apiUrl(`/api/pantry?id=${id}`), { method: "DELETE" });
     loadData();
   };
 
-  // Group pantry by category
-  const grouped = pantryItems.reduce(
+  // À consommer en priorité : périmés ou expirant dans les prochains jours, du plus urgent au moins urgent
+  const urgent = pantryItems
+    .map((item) => ({ item, info: expiryInfo(item.expires_at, today) }))
+    .filter(({ item, info }) => Number(item.quantity) > 0 && (info.status === "expired" || info.status === "soon"))
+    .sort((a, b) => compareExpiry(a.item.expires_at, b.item.expires_at));
+
+  // Group pantry by category (dans chaque catégorie : dates les plus proches d'abord)
+  const grouped = [...pantryItems].sort((a, b) => compareExpiry(a.expires_at, b.expires_at)).reduce(
     (acc, item) => {
       const cat = item.category || "Autre";
       if (!acc[cat]) acc[cat] = [];
@@ -110,6 +127,27 @@ export default function GardeMangerPage() {
           </button>
         </div>
       </div>
+
+      {urgent.length > 0 && (
+        <section className="px-4 mt-4" aria-labelledby="urgent-title">
+          <div className="rounded-xl border border-orange-200 bg-orange-50 p-4">
+            <h2 id="urgent-title" className="flex items-center gap-2 text-sm font-semibold text-orange-800">
+              <AlertTriangle size={16} /> À consommer en priorité
+            </h2>
+            <ul className="mt-2 space-y-1">
+              {urgent.map(({ item, info }) => (
+                <li key={item.id} className="flex items-center justify-between gap-2 text-sm">
+                  <span className="text-gray-900">{item.name}</span>
+                  <span className={`rounded px-1.5 py-0.5 text-xs ${EXPIRY_STYLES[info.status]}`}>{info.label}</span>
+                </li>
+              ))}
+            </ul>
+            <p className="mt-2 text-xs text-orange-700">
+              Les suggestions de recettes mettent en avant celles qui utilisent ces aliments (hors produits périmés).
+            </p>
+          </div>
+        </section>
+      )}
 
       {/* Recipe suggestions button */}
       <div className="px-4 mt-4">
@@ -195,10 +233,12 @@ export default function GardeMangerPage() {
                         <p className="text-xs text-gray-500">
                           {item.quantity} {item.unit} &middot; {item.calories ?? "?"} kcal/100g
                         </p>
+                        <PantryExpiry key={item.expires_at ?? "none"} id={item.id} name={item.name} expiresAt={item.expires_at} today={today} onSaved={loadData} />
                       </div>
                       <button
                         onClick={() => removeItem(item.id)}
                         className="text-red-400 hover:text-red-600 p-1"
+                        aria-label={`Retirer ${item.name} du garde-manger`}
                       >
                         <Trash2 size={16} />
                       </button>
