@@ -35,7 +35,8 @@ npx expo start
 
 En développement, l'application appelle l'API sur la machine qui lance Expo (port 3000).
 Pour une autre adresse, définissez `EXPO_PUBLIC_API_URL` (voir `mobile/.env.example`).
-La connexion se fait avec un compte existant ; l'inscription passe par le site web.
+On peut créer un compte depuis l'application (prénom, nom, email, mot de passe) : la session s'ouvre aussitôt
+et le profil invite à renseigner âge, poids, taille et activité pour calculer les objectifs nutritionnels.
 
 ## Scripts
 

@@ -85,6 +85,23 @@ describeDb("authentification des routes API", () => {
     expect(duplicate.status).toBe(409);
   });
 
+  it("inscription depuis l'application mobile : identité seule, token renvoyé, objectifs par défaut", async () => {
+    const email = `mobile.${randomUUID().slice(0, 8)}@test.local`;
+    // Exactement ce qu'envoie l'écran d'inscription mobile
+    const body = { first_name: "Noa", last_name: "Martin", email, password: "motdepasse1" };
+    const res = await call(register, "/api/auth/register", { method: "POST", headers: { ...ip(), "x-client": "mobile" }, body });
+    expect(res.status).toBe(201);
+    expect(typeof res.body.token).toBe("string");
+    expect(res.setCookies.get(SESSION_COOKIE)).toBeFalsy();
+    expect(res.body).toMatchObject({ email, age: null, daily_calorie_goal: 2000 });
+    expect((await call(me, "/api/auth/me", { token: res.body.token })).body.email).toBe(email);
+
+    // Email déjà utilisé : le champ est indiqué, l'écran l'affiche sous « Email »
+    const again = await call(register, "/api/auth/register", { method: "POST", headers: { ...ip(), "x-client": "mobile" }, body });
+    expect(again.status).toBe(409);
+    expect(again.body.errors[0]).toMatchObject({ field: "email", message: "Cet email est déjà utilisé" });
+  });
+
   it("connexion : mauvais mot de passe refusé, token pour le mobile, cookie pour le web", async () => {
     const user = await createUser("connexion");
     expect((await call(login, "/api/auth/login", { method: "POST", headers: ip(), body: { email: user.email, password: "faux-mot-de-passe" } })).status).toBe(401);

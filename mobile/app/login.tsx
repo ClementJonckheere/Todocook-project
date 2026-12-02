@@ -123,12 +123,12 @@ export default function LoginScreen() {
 
           <TouchableOpacity
             style={s.registerLink}
-            onPress={() => Linking.openURL(apiUrl("/login"))}
+            onPress={() => router.push("/inscription")}
             activeOpacity={0.7}
           >
             <Text style={s.registerLinkText}>
               Pas encore de compte ?{" "}
-              <Text style={s.registerLinkBold}>Créer un compte sur le site</Text>
+              <Text style={s.registerLinkBold}>Créer un compte</Text>
             </Text>
           </TouchableOpacity>
         </View>

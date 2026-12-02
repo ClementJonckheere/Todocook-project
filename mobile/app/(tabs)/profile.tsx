@@ -9,7 +9,7 @@ import {
   Alert,
 } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
-import { useRouter } from "expo-router";
+import { useLocalSearchParams, useRouter } from "expo-router";
 import { Ionicons } from "@expo/vector-icons";
 import { format } from "date-fns";
 import { apiUrl, getHeaders, apiRequest, logout } from "../../src/lib/api";
@@ -43,6 +43,8 @@ interface DailyLog {
 
 export default function ProfileScreen() {
   const router = useRouter();
+  // Arrivée juste après la création du compte
+  const { bienvenue } = useLocalSearchParams<{ bienvenue?: string }>();
   const [user, setUser] = useState<User | null>(null);
   const [logs, setLogs] = useState<DailyLog[]>([]);
   const [editing, setEditing] = useState(false);
@@ -149,6 +151,22 @@ export default function ProfileScreen() {
           <Text style={s.name}>{user?.first_name} {user?.last_name}</Text>
           <Text style={s.email}>{user?.email}</Text>
         </View>
+
+        {/* Profil incomplet : sans âge, poids, taille, sexe et activité, les objectifs restent des valeurs par défaut */}
+        {user && !(user.age && user.weight && user.height && user.gender && user.activity_level) && !editing && (
+          <View style={s.welcomeCard}>
+            <Text style={s.welcomeTitle}>
+              {bienvenue ? `Bienvenue ${user.first_name} !` : "Profil à compléter"}
+            </Text>
+            <Text style={s.welcomeText}>
+              Indiquez votre âge, votre poids, votre taille et votre activité : TodoCook calculera vos objectifs
+              nutritionnels et les portions conseillées. En attendant, l'objectif est de {user.daily_calorie_goal} kcal par jour.
+            </Text>
+            <TouchableOpacity style={s.welcomeBtn} onPress={() => { setShowInfo(true); setEditing(true); }}>
+              <Text style={s.welcomeBtnText}>Compléter mon profil</Text>
+            </TouchableOpacity>
+          </View>
+        )}
 
         {/* Personal info */}
         <TouchableOpacity style={s.section} onPress={() => setShowInfo(!showInfo)}>
@@ -456,6 +474,11 @@ const s = StyleSheet.create({
   email: { fontSize: 13, color: colors.gray[500], marginTop: 2 },
   section: { marginHorizontal: 20, marginTop: 16 },
   sectionHeader: { flexDirection: "row", alignItems: "center", gap: 8, backgroundColor: colors.white, padding: 14, borderRadius: 14, shadowColor: "#000", shadowOpacity: 0.03, shadowRadius: 4, elevation: 1 },
+  welcomeCard: { marginHorizontal: 20, marginTop: 16, backgroundColor: colors.primary[50], borderRadius: 16, padding: 16, borderWidth: 1, borderColor: colors.primary[200], gap: 8 },
+  welcomeTitle: { fontSize: 16, fontWeight: "700", color: colors.primary[700] },
+  welcomeText: { fontSize: 13, lineHeight: 19, color: colors.gray[700] },
+  welcomeBtn: { alignSelf: "flex-start", backgroundColor: colors.primary[500], borderRadius: 10, paddingHorizontal: 14, paddingVertical: 9 },
+  welcomeBtnText: { color: colors.white, fontWeight: "700", fontSize: 13 },
   sectionTitle: { flex: 1, fontSize: 14, fontWeight: "700", color: colors.gray[900] },
   infoCard: { marginHorizontal: 20, marginTop: 8, backgroundColor: colors.white, borderRadius: 14, padding: 16, shadowColor: "#000", shadowOpacity: 0.03, shadowRadius: 4, elevation: 1 },
   infoRow: { flexDirection: "row", justifyContent: "space-between", paddingVertical: 10, borderBottomWidth: 1, borderBottomColor: colors.gray[100] },
