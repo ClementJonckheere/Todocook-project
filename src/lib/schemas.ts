@@ -276,12 +276,15 @@ export const foodJournalCreateSchema = z.object({
   grams: z.number({ error: "Quantité en grammes requise" }).positive("La quantité doit être positive").max(10000, "10 000 g maximum"),
   ingredient_id: id,
   entry_key: z.uuid("Clé de saisie invalide"),
+  /** L'aliment vient du garde-manger : il en est retiré (false par défaut, comme les anciens clients). */
+  from_pantry: z.boolean({ error: "from_pantry doit être un booléen" }).optional(),
 });
 
 export const foodJournalUpdateSchema = z.object({
   id,
   grams: z.number({ error: "Quantité en grammes requise" }).positive("La quantité doit être positive").max(10000, "10 000 g maximum"),
   meal_type: mealType,
+  from_pantry: z.boolean({ error: "from_pantry doit être un booléen" }).optional(),
 });
 
 export const dateQuerySchema = z.object({ date: isoDate });

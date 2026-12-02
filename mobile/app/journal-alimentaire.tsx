@@ -27,6 +27,7 @@ import {
   foodLabel,
   formatNumber,
   hasNutrition,
+  journalPantryMessage,
   shownValue,
   parseDecimal,
   per100g,
@@ -48,6 +49,8 @@ interface Food {
 
 interface Entry {
   id: number;
+  ingredient_id: number | null;
+  from_pantry: boolean;
   name: string;
   brand: string | null;
   grams: number;
@@ -111,15 +114,25 @@ export default function JournalAlimentaireScreen() {
   const [message, setMessage] = useState("");
   // Clé d'idempotence : un nouvel envoi après une coupure réseau ne crée pas de doublon.
   const entryKey = useRef("");
+  // Stock du garde-manger par aliment, pour proposer de l'y retirer
+  const [stock, setStock] = useState<Map<number, { quantity: number; unit: string }>>(new Map());
+  // null : pas encore choisi, la case suit le stock (cochée si l'aliment est en stock)
+  const [pantryOverride, setPantryOverride] = useState<boolean | null>(null);
   const scrollRef = useRef<React.ComponentRef<typeof ScrollView>>(null);
 
   const load = useCallback(async () => {
     setListError(false);
     try {
-      const [journalRes, totalsRes] = await Promise.all([
+      const [journalRes, totalsRes, pantryRes] = await Promise.all([
         apiRequest(apiUrl(`/api/food-journal?date=${day}`)),
         apiRequest(apiUrl(`/api/daily-logs?date=${day}`)),
+        apiRequest(apiUrl("/api/pantry")),
       ]);
+      const pantryItems = pantryRes.ok ? await pantryRes.json() : [];
+      if (Array.isArray(pantryItems)) {
+        setStock(new Map(pantryItems.map((item: { ingredient_id: number; quantity: number; unit: string }) =>
+          [item.ingredient_id, { quantity: Number(item.quantity), unit: item.unit }])));
+      }
       if (!journalRes.ok) throw new Error();
       setEntries(await journalRes.json());
       const totalsData = totalsRes.ok ? await totalsRes.json() : [];
@@ -180,6 +193,7 @@ export default function JournalAlimentaireScreen() {
     setSearch("");
     setAmount("100");
     setMeal(mealForNow());
+    setPantryOverride(null);
     entryKey.current = "";
   };
 
@@ -196,6 +210,11 @@ export default function JournalAlimentaireScreen() {
   const selected = editing ?? food;
   // Produit scanné sans valeurs nutritionnelles complètes : il compterait pour 0 kcal
   const unknownNutrition = Boolean(food && !editing && !hasNutrition(food));
+  const selectedId = editing ? editing.ingredient_id : food?.id;
+  const inStock = selectedId ? stock.get(selectedId) : undefined;
+  // Case proposée si l'aliment est en stock, ou si la saisie modifiée en avait déjà été retirée
+  const pantryChoice = Boolean((inStock && inStock.quantity > 0) || editing?.from_pantry);
+  const fromPantry = pantryOverride ?? (editing ? editing.from_pantry : (inStock?.quantity ?? 0) > 0);
   const calories100 = editing?.calories_100g ?? food?.calories ?? 0;
   const protein100 = editing?.protein_100g ?? food?.protein ?? 0;
 
@@ -210,13 +229,11 @@ export default function JournalAlimentaireScreen() {
         : { ingredient_id: food!.id, entry_key: entryKey.current, date: day };
       const res = await apiRequest(apiUrl("/api/food-journal"), {
         method: editing ? "PATCH" : "POST",
-        body: JSON.stringify({ ...target, grams, meal_type: meal }),
+        body: JSON.stringify({ ...target, grams, meal_type: meal, ...(pantryChoice ? { from_pantry: fromPantry } : {}) }),
       });
-      if (!res.ok) {
-        const data = await res.json().catch(() => ({}));
-        throw new Error(data.error);
-      }
-      setMessage(editing ? "Quantité et repas mis à jour." : "Aliment ajouté au journal.");
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(data.error);
+      setMessage([editing ? "Quantité et repas mis à jour." : "Aliment ajouté au journal.", journalPantryMessage(data.pantry)].filter(Boolean).join(" "));
       clearForm();
       load();
     } catch (error) {
@@ -232,7 +249,7 @@ export default function JournalAlimentaireScreen() {
       const res = await apiRequest(apiUrl(`/api/food-journal?id=${entry.id}`), { method: "DELETE" });
       if (!res.ok) throw new Error();
       if (editing?.id === entry.id) clearForm();
-      setMessage("Aliment supprimé.");
+      setMessage(entry.from_pantry ? "Aliment supprimé et remis dans le garde-manger." : "Aliment supprimé.");
       load();
     } catch {
       setMessage("Suppression impossible. Réessayez.");
@@ -258,6 +275,7 @@ export default function JournalAlimentaireScreen() {
     setEditing(entry);
     setAmount(String(entry.grams).replace(".", ","));
     setMeal(entry.meal_type);
+    setPantryOverride(null);
     setMessage("");
     scrollRef.current?.scrollTo({ y: 0, animated: true });
   };
@@ -370,6 +388,24 @@ export default function JournalAlimentaireScreen() {
                   ))}
                 </View>
 
+                {pantryChoice && (
+                  <TouchableOpacity
+                    style={s.pantryRow}
+                    onPress={() => setPantryOverride(!fromPantry)}
+                    disabled={busy}
+                    accessibilityRole="checkbox"
+                    accessibilityState={{ checked: fromPantry }}
+                    aria-checked={fromPantry}
+                    accessibilityLabel="Pris dans mon garde-manger"
+                  >
+                    <Ionicons name={fromPantry ? "checkbox" : "square-outline"} size={20} color={fromPantry ? colors.primary[500] : colors.gray[400]} />
+                    <Text style={s.pantryText}>
+                      Pris dans mon garde-manger
+                      {inStock ? <Text style={s.pantryStock}> ({formatNumber(inStock.quantity)} {inStock.unit} en stock)</Text> : null}
+                    </Text>
+                  </TouchableOpacity>
+                )}
+
                 {unknownNutrition ? (
                   <Text style={s.errorText}>
                     Valeurs nutritionnelles inconnues pour ce produit : il ne peut pas être ajouté au journal.
@@ -416,7 +452,7 @@ export default function JournalAlimentaireScreen() {
                   <TouchableOpacity
                     key={item.id}
                     style={s.match}
-                    onPress={() => { setFood(item); setSearch(""); setMessage(""); }}
+                    onPress={() => { setFood(item); setSearch(""); setMessage(""); setPantryOverride(null); }}
                   >
                     <View style={{ flex: 1 }}>
                       <Text style={s.matchName}>{foodLabel(item)}</Text>
@@ -469,6 +505,7 @@ export default function JournalAlimentaireScreen() {
                       <Text style={s.entryMeta}>
                         {formatNumber(entry.grams)} g · {Math.round(per100g(entry.calories_100g, entry.grams))} kcal ·{" "}
                         {formatNumber(per100g(entry.protein_100g, entry.grams))} g prot.
+                        {entry.from_pantry ? " · garde-manger" : ""}
                       </Text>
                     </View>
                     <TouchableOpacity onPress={() => startEdit(entry)} disabled={busy} hitSlop={8} accessibilityLabel="Modifier">
@@ -499,6 +536,9 @@ const card = {
 } as const;
 
 const s = StyleSheet.create({
+  pantryRow: { flexDirection: "row", alignItems: "center", gap: 8, marginTop: 12 },
+  pantryText: { flex: 1, fontSize: 13, color: colors.gray[700] },
+  pantryStock: { color: colors.gray[500] },
   container: { flex: 1, backgroundColor: colors.gray[50] },
   header: { flexDirection: "row", alignItems: "center", gap: 12, paddingHorizontal: 20, paddingTop: 12, paddingBottom: 8 },
   backBtn: { width: 40, height: 40, borderRadius: 20, backgroundColor: colors.gray[100], justifyContent: "center", alignItems: "center" },

@@ -57,7 +57,7 @@ Par défaut, les migrations en attente s'appliquent aussi au premier accès à l
 (`DB_AUTO_MIGRATE=false` pour désactiver ce comportement en production). `npm run db:migrate` et
 `npm run db:seed` appliquent toujours les migrations, quel que soit ce réglage.
 
-**Ajouter une migration** : créer `migrations/011_ma_modification.sql` (numéro suivant) et ne
+**Ajouter une migration** : créer `migrations/012_ma_modification.sql` (numéro suivant) et ne
 jamais modifier une migration déjà appliquée.
 
 Tables et vues utiles pour l'analyse SQL :
@@ -149,6 +149,10 @@ par d'autres ne peut pas redevenir privée.
   les ingrédients de la recette, au prorata des portions (`src/lib/pantry-sync.ts`). Les unités sont converties
   quand c'est possible (g/kg, œufs en pièces ↔ grammes, ml ↔ g pour l'huile et le lait) ; sinon l'ingrédient
   n'est pas déduit et la réponse le signale. Le stock ne descend jamais sous zéro.
+- **Journal alimentaire** : une saisie peut être « prise dans le garde-manger » (case proposée quand l'aliment est
+  en stock, cochée par défaut ; `from_pantry` dans `POST`/`PATCH /api/food-journal`). Les grammes sont retirés du
+  stock (convertis dans son unité). Modifier la saisie recalcule le retrait, la supprimer le remet (migration 011).
+  Sans `from_pantry`, comme avec les anciennes versions de l'application, rien n'est retiré.
 - **Réversible** : la quantité réellement retirée est enregistrée sur le repas (`meal_plans.pantry_deducted`,
   migration 008). Ajuster les portions ou annuler la consommation remet d'abord exactement ce qui avait été retiré.
 - **Scanner** : la taille de l'emballage fournie par Open Food Facts (« 500 g », « 75 cl », « 4 x 125 g ») est

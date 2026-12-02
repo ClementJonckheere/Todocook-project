@@ -51,3 +51,18 @@ export function hasNutrition(food: { calories: number | null; protein: number | 
 export function shownValue(value: number | null | undefined, unit = ""): string {
   return value === null || value === undefined ? "?" : `${Math.round(value)}${unit}`;
 }
+
+export interface PantryMovement {
+  deducted?: { name: string; amount: number; unit: string }[];
+  not_converted?: string[];
+}
+
+/** Message affiché après une saisie du journal prise dans le garde-manger. */
+export function journalPantryMessage(pantry: PantryMovement | undefined): string {
+  if (!pantry) return "";
+  const parts = (pantry.deducted ?? []).map((d) => `${d.amount.toLocaleString("fr-FR")} ${d.unit} de ${d.name}`);
+  const lines: string[] = [];
+  if (parts.length) lines.push(`Retiré du garde-manger : ${parts.join(", ")}.`);
+  if (pantry.not_converted?.length) lines.push(`Non retiré du garde-manger (stock dans une autre unité) : ${pantry.not_converted.join(", ")}.`);
+  return lines.join(" ");
+}
