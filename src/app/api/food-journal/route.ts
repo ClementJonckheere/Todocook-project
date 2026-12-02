@@ -4,7 +4,7 @@ import { getAuthUser, UNAUTHENTICATED_RESPONSE } from "@/lib/auth";
 import { getPool, query } from "@/lib/db";
 import { parseJsonBody, parseQuery } from "@/lib/api-validation";
 import { hasNutrition } from "@/lib/open-food-facts";
-import { restorePantry, syncPantryWithJournalEntry } from "@/lib/pantry-sync";
+import { restorePantry, syncPantryWithJournalEntry, type DeductionMap } from "@/lib/pantry-sync";
 import { dateQuerySchema, foodJournalCreateSchema, foodJournalUpdateSchema, idQuerySchema } from "@/lib/schemas";
 
 export const dynamic = "force-dynamic";
@@ -103,13 +103,12 @@ export async function DELETE(request: Request) {
   const parsed = parseQuery(request, idQuerySchema);
   if (parsed.response) return parsed.response;
   const { id } = parsed.data;
-  // Ce qui avait été retiré du garde-manger y est remis
-  await inTransaction(async (client) => {
-    const { rows } = await client.query<{ pantry_deducted: Record<string, number> }>(
+  // Ce qui avait été retiré du garde-manger y est remis (converti dans l'unité actuelle du stock)
+  const notRestored = await inTransaction(async (client) => {
+    const { rows } = await client.query<{ pantry_deducted: DeductionMap }>(
       "DELETE FROM food_journal WHERE user_id=$1 AND id=$2 RETURNING pantry_deducted", [user.id, id]
     );
-    if (rows[0]) await restorePantry(client, rows[0].pantry_deducted, user.id);
-    return { commit: true, result: null };
+    return { commit: true, result: rows[0] ? await restorePantry(client, rows[0].pantry_deducted, user.id) : [] };
   });
-  return NextResponse.json({ success: true });
+  return NextResponse.json({ success: true, ...(notRestored.length ? { pantry: { not_restored: notRestored } } : {}) });
 }

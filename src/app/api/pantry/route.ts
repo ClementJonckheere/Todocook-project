@@ -69,7 +69,7 @@ export async function POST(request: Request) {
       }
       // On garde la date la plus proche, celle du produit à consommer en premier
       const { rows } = await query(
-        `UPDATE pantry_items SET quantity = quantity + $1,
+        `UPDATE pantry_items SET quantity = round((quantity + $1)::numeric, 3)::float8,
            expires_at = CASE WHEN $2::date IS NULL THEN expires_at ELSE LEAST(expires_at, $2::date) END
          WHERE id = $3 RETURNING id, quantity, unit, expires_at`,
         [Math.round(converted * 1000) / 1000, expires_at ?? null, existing[0].id]

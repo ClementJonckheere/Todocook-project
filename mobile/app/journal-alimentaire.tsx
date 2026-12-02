@@ -248,8 +248,10 @@ export default function JournalAlimentaireScreen() {
     try {
       const res = await apiRequest(apiUrl(`/api/food-journal?id=${entry.id}`), { method: "DELETE" });
       if (!res.ok) throw new Error();
+      const result = await res.json().catch(() => ({}));
       if (editing?.id === entry.id) clearForm();
-      setMessage(entry.from_pantry ? "Aliment supprimé et remis dans le garde-manger." : "Aliment supprimé.");
+      const notRestored = journalPantryMessage(result.pantry);
+      setMessage(notRestored ? `Aliment supprimé. ${notRestored}` : entry.from_pantry ? "Aliment supprimé et remis dans le garde-manger." : "Aliment supprimé.");
       load();
     } catch {
       setMessage("Suppression impossible. Réessayez.");

@@ -155,8 +155,11 @@ function DayEntries({ day, initialFood }: { day: string; initialFood: Food | nul
     try {
       const r = await fetch(apiUrl(`/api/food-journal?id=${entry.id}`), { method: "DELETE" });
       if (!r.ok) throw new Error();
+      const result = await r.json().catch(() => ({}));
       if (editing?.id === entry.id) clearForm();
-      setMessage(entry.from_pantry ? "Aliment supprimé et remis dans le garde-manger." : "Aliment supprimé."); refresh(n => n + 1);
+      const notRestored = journalPantryMessage(result.pantry);
+      setMessage(notRestored ? `Aliment supprimé. ${notRestored}` : entry.from_pantry ? "Aliment supprimé et remis dans le garde-manger." : "Aliment supprimé.");
+      refresh(n => n + 1);
     } catch { setMessage("Suppression impossible. Réessayez."); }
     finally { setBusy(false); }
   }
