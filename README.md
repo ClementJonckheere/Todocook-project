@@ -107,6 +107,22 @@ TEST_DATABASE_URL=postgresql://todocook:todocook@localhost:5432/todocook_test np
   planning et le journal, le garde-manger et la liste de courses, l'import/export, le scanner (Open Food Facts simulé) et le proxy.
 - Les tests s'exécutent en série : ils partagent la même base.
 
+## En-têtes de sécurité
+
+Toutes les réponses portent des en-têtes de sécurité (`src/lib/security-headers.ts`, appliqués par `next.config.ts`) :
+
+- **Content-Security-Policy** : ressources limitées au site (images Open Food Facts en plus), `object-src 'none'`,
+  `frame-ancestors 'none'` (le site ne peut pas être affiché dans une iframe), `form-action` et `base-uri` limités
+  au site. `script-src` garde `'unsafe-inline'` : une CSP à nonce imposerait le rendu dynamique de chaque page.
+  `'unsafe-eval'` et les WebSockets ne sont autorisés qu'en développement.
+- **Strict-Transport-Security** (2 ans) et `upgrade-insecure-requests` uniquement si `APP_URL` est en `https://` :
+  un serveur lancé en HTTP (test sur le réseau local) reste utilisable.
+- `X-Content-Type-Options: nosniff`, `X-Frame-Options: DENY`, `Referrer-Policy: strict-origin-when-cross-origin`,
+  `Cross-Origin-Opener-Policy: same-origin`, `Permissions-Policy` (caméra autorisée pour le scanner, le reste coupé).
+- Réponses de l'API : `Cache-Control: no-store`. En-tête `X-Powered-By` supprimé.
+
+Pour afficher des images d'un autre domaine, ajouter celui-ci à `IMAGE_HOSTS`.
+
 ## Gestion du compte
 
 - **Profil (web et mobile)** : changer d'adresse e-mail ou de mot de passe (mot de passe actuel requis ;
