@@ -39,7 +39,7 @@ export async function GET(request: NextRequest) {
 
     if (type === "all" || type === "pantry") {
       const { rows: pantry } = await query(
-        `SELECT i.name, pi.quantity, pi.unit, i.category
+        `SELECT i.name, pi.quantity, pi.unit, pi.expires_at, i.category
          FROM pantry_items pi
          JOIN ingredients i ON pi.ingredient_id = i.id
          WHERE pi.user_id = $1`,

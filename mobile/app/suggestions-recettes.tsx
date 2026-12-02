@@ -31,6 +31,7 @@ interface SuggestedRecipe {
   missing_count: number;
   total_ingredients: number;
   missing_ingredient_names: string[];
+  expiring_ingredient_names?: string[];
   /** Portions conseillées pour approcher un tiers des cibles journalières */
   suggested_portions: number;
   /** Ingrédients déjà multipliés par les portions conseillées */
@@ -86,6 +87,7 @@ export default function SuggestionsRecettesScreen() {
           personalize: "dinner",
           maxMissing: filter < 0 ? "all" : String(filter),
           offset: String(offset),
+          today: format(new Date(), "yyyy-MM-dd"),
         });
         if (minutes) query.set("maxMinutes", String(minutes));
         const res = await apiRequest(apiUrl(`/api/suggestions?${query}`));
@@ -291,6 +293,15 @@ export default function SuggestionsRecettesScreen() {
                     </View>
                   )}
 
+                  {(recipe.expiring_ingredient_names?.length ?? 0) > 0 && (
+                    <View style={s.expiringBox}>
+                      <Ionicons name="time-outline" size={14} color={colors.primary[700]} />
+                      <Text style={s.expiringText}>
+                        Utilise des aliments à consommer bientôt : {recipe.expiring_ingredient_names!.join(", ")}
+                      </Text>
+                    </View>
+                  )}
+
                   {recipe.missing_count > 0 && recipe.missing_ingredient_names?.length > 0 && (
                     <View style={s.missingBox}>
                       <View style={{ flexDirection: "row", alignItems: "center", gap: 4, marginBottom: 4 }}>
@@ -373,6 +384,8 @@ const s = StyleSheet.create({
   statsRow: { flexDirection: "row", gap: 16, marginTop: 12 },
   stat: { flexDirection: "row", alignItems: "center", gap: 4 },
   statText: { fontSize: 12, color: colors.gray[500] },
+  expiringBox: { marginTop: 12, flexDirection: "row", gap: 6, backgroundColor: colors.primary[50], borderRadius: 10, padding: 10 },
+  expiringText: { flex: 1, fontSize: 11, color: colors.primary[700] },
   missingBox: { marginTop: 12, backgroundColor: colors.orange[50], borderRadius: 10, padding: 10 },
   missingTitle: { fontSize: 11, fontWeight: "700", color: colors.orange[700] },
   missingList: { fontSize: 11, color: colors.orange[600] },

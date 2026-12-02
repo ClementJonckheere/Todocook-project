@@ -12,6 +12,9 @@ import { useRouter } from "expo-router";
 import { Ionicons } from "@expo/vector-icons";
 import { apiUrl, getHeaders, apiRequest } from "../../src/lib/api";
 import { colors } from "../../src/theme/colors";
+import { compareExpiry, expiryInfo } from "../../src/lib/expiry";
+import { useToday } from "../../src/lib/use-today";
+import { EXPIRY_COLORS, PantryExpiry } from "../../src/components/PantryExpiry";
 
 interface PantryItem {
   id: number;
@@ -20,6 +23,7 @@ interface PantryItem {
   category: string;
   quantity: number;
   unit: string;
+  expires_at: string | null;
 }
 
 interface MissingIngredient {
@@ -38,6 +42,7 @@ export default function GardeMangerScreen() {
   const [tab, setTab] = useState<"pantry" | "missing">("pantry");
   const [filterMissing, setFilterMissing] = useState(0);
   const [showFilter, setShowFilter] = useState(false);
+  const today = useToday();
 
   const loadData = async () => {
     try {
@@ -79,8 +84,14 @@ export default function GardeMangerScreen() {
     }
   };
 
-  // Group pantry by category
-  const grouped = pantryItems.reduce((acc, item) => {
+  // À consommer en priorité : périmés ou expirant dans les prochains jours, du plus urgent au moins urgent
+  const urgent = pantryItems
+    .map((item) => ({ item, info: expiryInfo(item.expires_at, today) }))
+    .filter(({ item, info }) => Number(item.quantity) > 0 && (info.status === "expired" || info.status === "soon"))
+    .sort((a, b) => compareExpiry(a.item.expires_at, b.item.expires_at));
+
+  // Group pantry by category (dans chaque catégorie : dates les plus proches d'abord)
+  const grouped = [...pantryItems].sort((a, b) => compareExpiry(a.expires_at, b.expires_at)).reduce((acc, item) => {
     const cat = item.category || "Autre";
     if (!acc[cat]) acc[cat] = [];
     acc[cat].push(item);
@@ -123,6 +134,24 @@ export default function GardeMangerScreen() {
             )}
           </TouchableOpacity>
         </View>
+
+        {urgent.length > 0 && (
+          <View style={s.urgentCard}>
+            <View style={{ flexDirection: "row", alignItems: "center", gap: 6 }}>
+              <Ionicons name="alert-circle" size={18} color={colors.orange[700]} />
+              <Text style={s.urgentTitle}>À consommer en priorité</Text>
+            </View>
+            {urgent.map(({ item, info }) => (
+              <View key={item.id} style={s.urgentRow}>
+                <Text style={s.urgentName}>{item.name}</Text>
+                <Text style={[s.urgentLabel, { color: EXPIRY_COLORS[info.status].text, backgroundColor: EXPIRY_COLORS[info.status].background }]}>
+                  {info.label}
+                </Text>
+              </View>
+            ))}
+            <Text style={s.urgentHint}>Les suggestions de recettes mettent en avant celles qui les utilisent (hors produits périmés).</Text>
+          </View>
+        )}
 
         {/* Recipe suggestions */}
         <View style={s.suggestCard}>
@@ -184,8 +213,9 @@ export default function GardeMangerScreen() {
                         <Text style={s.itemInfo}>
                           {item.quantity} {item.unit} · {item.calories ?? "?"} kcal/100g
                         </Text>
+                        <PantryExpiry key={item.expires_at ?? "none"} id={item.id} name={item.name} expiresAt={item.expires_at} today={today} onSaved={loadData} />
                       </View>
-                      <TouchableOpacity onPress={() => removeItem(item.id)}>
+                      <TouchableOpacity onPress={() => removeItem(item.id)} accessibilityLabel={`Retirer ${item.name} du garde-manger`} hitSlop={8}>
                         <Ionicons name="trash-outline" size={18} color={colors.red[400]} />
                       </TouchableOpacity>
                     </View>
@@ -245,6 +275,12 @@ const s = StyleSheet.create({
   tabTextActive: { color: colors.white },
   badge: { backgroundColor: colors.red[500], width: 20, height: 20, borderRadius: 10, justifyContent: "center", alignItems: "center" },
   badgeText: { color: colors.white, fontSize: 10, fontWeight: "bold" },
+  urgentCard: { marginHorizontal: 20, marginTop: 16, backgroundColor: colors.orange[50], borderRadius: 16, padding: 16, borderWidth: 1, borderColor: colors.orange[100], gap: 6 },
+  urgentTitle: { fontSize: 14, fontWeight: "700", color: colors.orange[700] },
+  urgentRow: { flexDirection: "row", alignItems: "center", justifyContent: "space-between", gap: 8 },
+  urgentName: { flex: 1, fontSize: 13, color: colors.gray[900] },
+  urgentLabel: { fontSize: 11, fontWeight: "600", borderRadius: 6, paddingHorizontal: 6, paddingVertical: 2, overflow: "hidden" },
+  urgentHint: { fontSize: 11, color: colors.orange[700], marginTop: 2 },
   suggestCard: { marginHorizontal: 20, marginTop: 16, backgroundColor: colors.primary[50], borderRadius: 16, padding: 16, borderWidth: 1, borderColor: colors.primary[200] },
   suggestHeader: { flexDirection: "row", justifyContent: "space-between", alignItems: "center" },
   suggestTitle: { fontSize: 13, fontWeight: "600", color: colors.primary[700] },

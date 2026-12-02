@@ -139,11 +139,21 @@ export const ingredientQuerySchema = z.object({
   search: optionalText(100),
 });
 
+/** Date de péremption : AAAA-MM-JJ, ou null pour l'effacer. */
+const expiryDate = isoDate.nullable();
+
 export const pantryAddSchema = z.object({
   ingredient_id: id,
   quantity: optionalNumber(z.number().positive("La quantité doit être positive").max(100000)),
   unit: optionalText(20),
+  expires_at: expiryDate.optional(),
 });
+
+export const pantryUpdateSchema = z.object({
+  id,
+  quantity: z.number({ error: "Quantité invalide" }).min(0, "La quantité ne peut pas être négative").max(100000).optional(),
+  expires_at: expiryDate.optional(),
+}).refine((value) => value.quantity !== undefined || value.expires_at !== undefined, "Rien à modifier");
 
 export const idQuerySchema = z.object({ id });
 
