@@ -43,17 +43,21 @@ export default function CalendrierPage() {
   const days = Array.from({ length: 7 }, (_, i) => addDays(currentWeek, i));
   const today = useToday();
 
-  const loadMeals = useCallback(async () => {
-    const start = format(currentWeek, "yyyy-MM-dd");
-    const end = format(addDays(currentWeek, 6), "yyyy-MM-dd");
-    const res = await fetch(apiUrl(`/api/meal-plans?startDate=${start}&endDate=${end}`));
-    const data = await res.json();
-    setMeals(Array.isArray(data) ? data : []);
-  }, [currentWeek]);
+  // Incrémenté pour recharger la semaine après une modification
+  const [revision, setRevision] = useState(0);
+  const loadMeals = useCallback(async () => setRevision((n) => n + 1), []);
 
   useEffect(() => {
-    loadMeals();
-  }, [loadMeals]);
+    // Réponse ignorée si l'utilisateur a changé de semaine entre-temps
+    let active = true;
+    const start = format(currentWeek, "yyyy-MM-dd");
+    const end = format(addDays(currentWeek, 6), "yyyy-MM-dd");
+    fetch(apiUrl(`/api/meal-plans?startDate=${start}&endDate=${end}`))
+      .then((res) => res.json())
+      .then((data) => { if (active) setMeals(Array.isArray(data) ? data : []); })
+      .catch(() => { if (active) setMeals([]); });
+    return () => { active = false; };
+  }, [currentWeek, revision]);
 
   const removeMeal = async (id: number) => {
     await fetch(apiUrl(`/api/meal-plans?id=${id}`), { method: "DELETE" });

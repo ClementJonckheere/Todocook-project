@@ -43,7 +43,7 @@ et le profil invite à renseigner âge, poids, taille et activité pour calculer
 | Commande | Rôle |
 | --- | --- |
 | `npm run dev` / `build` / `start` | Next.js |
-| `npm run lint` | ESLint 10 (`eslint-config-next/core-web-vitals`, configuration dans `eslint.config.mjs`) |
+| `npm run lint` | ESLint 10 (`eslint-config-next/core-web-vitals`, configuration dans `eslint.config.mjs`) ; échoue au moindre avertissement (`--max-warnings 0`), en local comme en CI |
 | `npm run typecheck` | Vérification TypeScript |
 | `npm test` | Tests Jest. Les tests d'intégration (routes API, migrations) ne tournent que si `TEST_DATABASE_URL` est défini (**cette base est entièrement vidée**) |
 | `npm run db:migrate` | Applique les migrations en attente |

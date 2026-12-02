@@ -76,7 +76,7 @@ export default function RecommandationsIAPage() {
   const [recipes, setRecipes] = useState<RecommendedRecipe[]>([]);
   const [suggestions, setSuggestions] = useState<IngredientSuggestion[]>([]);
   const [stats, setStats] = useState<Stats | null>(null);
-  const [loading, setLoading] = useState(true);
+
   const [showFilters, setShowFilters] = useState(false);
 
   // Filters
@@ -84,34 +84,28 @@ export default function RecommandationsIAPage() {
   const [mealType, setMealType] = useState<string>("");
   const [highProtein, setHighProtein] = useState(false);
 
+  // Paramètres de la requête : « chargement » tant que la réponse pour ces filtres n'est pas reçue
+  const params = new URLSearchParams({ maxMissing: maxMissing.toString(), limit: "20", includeSuggestions: "true" });
+  if (mealType) params.append("mealType", mealType);
+  if (highProtein) params.append("highProtein", "true");
+  const query = params.toString();
+  const [loadedQuery, setLoadedQuery] = useState<string | null>(null);
+  const loading = loadedQuery !== query;
+
   useEffect(() => {
-    loadRecommendations();
-  }, [maxMissing, mealType, highProtein]);
-
-  const loadRecommendations = async () => {
-    setLoading(true);
-    try {
-      const params = new URLSearchParams({
-        maxMissing: maxMissing.toString(),
-        limit: "20",
-        includeSuggestions: "true",
-      });
-
-      if (mealType) params.append("mealType", mealType);
-      if (highProtein) params.append("highProtein", "true");
-
-      const res = await fetch(apiUrl(`/api/recipes/ml-recommendations?${params}`));
-      const data = await res.json();
-
-      setRecipes(data.recipes || []);
-      setSuggestions(data.ingredientSuggestions || []);
-      setStats(data.stats || null);
-    } catch (error) {
-      console.error("Error loading recommendations:", error);
-    } finally {
-      setLoading(false);
-    }
-  };
+    let active = true;
+    fetch(apiUrl(`/api/recipes/ml-recommendations?${query}`))
+      .then((res) => res.json())
+      .then((data) => {
+        if (!active) return;
+        setRecipes(data.recipes || []);
+        setSuggestions(data.ingredientSuggestions || []);
+        setStats(data.stats || null);
+      })
+      .catch((error) => console.error("Error loading recommendations:", error))
+      .finally(() => { if (active) setLoadedQuery(query); });
+    return () => { active = false; };
+  }, [query]);
 
   const getScoreColor = (score: number) => {
     if (score >= 70) return "text-green-600";
