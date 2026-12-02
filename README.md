@@ -57,7 +57,7 @@ Par défaut, les migrations en attente s'appliquent aussi au premier accès à l
 (`DB_AUTO_MIGRATE=false` pour désactiver ce comportement en production). `npm run db:migrate` et
 `npm run db:seed` appliquent toujours les migrations, quel que soit ce réglage.
 
-**Ajouter une migration** : créer `migrations/012_ma_modification.sql` (numéro suivant) et ne
+**Ajouter une migration** : créer `migrations/013_ma_modification.sql` (numéro suivant) et ne
 jamais modifier une migration déjà appliquée.
 
 Tables et vues utiles pour l'analyse SQL :
@@ -170,7 +170,9 @@ par d'autres ne peut pas redevenir privée.
   stock (convertis dans son unité). Modifier la saisie recalcule le retrait, la supprimer le remet (migration 011).
   Sans `from_pantry`, comme avec les anciennes versions de l'application, rien n'est retiré.
 - **Réversible** : la quantité réellement retirée est enregistrée sur le repas (`meal_plans.pantry_deducted`,
-  migration 008). Ajuster les portions ou annuler la consommation remet d'abord exactement ce qui avait été retiré.
+  migration 008) avec son unité (migration 012). Ajuster les portions ou annuler la consommation remet d'abord ce qui
+  avait été retiré, converti dans l'unité actuelle du stock (100 g rendus à un stock racheté en kg = 0,1 kg) ; si la
+  conversion est impossible, la réponse le signale (`not_restored`). Les quantités sont arrondies à 3 décimales.
 - **Scanner** : la taille de l'emballage fournie par Open Food Facts (« 500 g », « 75 cl », « 4 x 125 g ») est
   enregistrée en g ou ml dans le catalogue (`ingredients.package_quantity` / `package_unit`, migration 010). L'ajout au
   garde-manger se fait en nombre d'emballages (converti en g/ml), ou en poids/volume saisi si la taille est inconnue,

@@ -24,6 +24,7 @@ export function validMeal(value: unknown): value is MealType {
 export interface PantryMovement {
   deducted?: { name: string; amount: number; unit: string }[];
   not_converted?: string[];
+  not_restored?: string[];
 }
 
 /** Message affiché après une saisie du journal prise dans le garde-manger. */
@@ -33,5 +34,6 @@ export function journalPantryMessage(pantry: PantryMovement | undefined): string
   const lines: string[] = [];
   if (parts.length) lines.push(`Retiré du garde-manger : ${parts.join(", ")}.`);
   if (pantry.not_converted?.length) lines.push(`Non retiré du garde-manger (stock dans une autre unité) : ${pantry.not_converted.join(", ")}.`);
+  if (pantry.not_restored?.length) lines.push(`Non remis dans le garde-manger (stock passé dans une autre unité) : ${pantry.not_restored.join(", ")}.`);
   return lines.join(" ");
 }
