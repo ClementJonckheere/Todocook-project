@@ -4,12 +4,16 @@
   "description": "Gérez vos recettes, votre garde-manger et votre nutrition",
   "start_url": "/dashboard",
   "display": "standalone",
-  "background_color": "#f5f5f5",
-  "theme_color": "#16a34a",
+  "background_color": "#F5F6F1",
+  "theme_color": "#1E6B47",
   "orientation": "portrait",
   "scope": "/",
   "lang": "fr",
-  "categories": ["food", "health", "lifestyle"],
+  "categories": [
+    "food",
+    "health",
+    "lifestyle"
+  ],
   "icons": [
     {
       "src": "/icons/icon-72x72.png",
@@ -65,13 +69,23 @@
       "name": "Scanner",
       "short_name": "Scanner",
       "url": "/scanner",
-      "icons": [{ "src": "/icons/icon-96x96.png", "sizes": "96x96" }]
+      "icons": [
+        {
+          "src": "/icons/icon-96x96.png",
+          "sizes": "96x96"
+        }
+      ]
     },
     {
       "name": "Calendrier",
       "short_name": "Calendrier",
       "url": "/calendrier",
-      "icons": [{ "src": "/icons/icon-96x96.png", "sizes": "96x96" }]
+      "icons": [
+        {
+          "src": "/icons/icon-96x96.png",
+          "sizes": "96x96"
+        }
+      ]
     }
   ]
 }
