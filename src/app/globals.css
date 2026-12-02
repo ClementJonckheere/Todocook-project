@@ -1,10 +1,13 @@
+@import "@fontsource-variable/inter";
+@import "@fontsource-variable/bricolage-grotesque";
+
 @tailwind base;
 @tailwind components;
 @tailwind utilities;
 
 :root {
-  --foreground: #1c1917;
-  --background: #fdfaf6;
+  --foreground: #17201B;
+  --background: #F5F6F1;
   --safe-area-inset-top: env(safe-area-inset-top, 0px);
   --safe-area-inset-bottom: env(safe-area-inset-bottom, 0px);
   --safe-area-inset-left: env(safe-area-inset-left, 0px);
@@ -12,14 +15,15 @@
 }
 
 .dark {
-  --foreground: #fafaf9;
-  --background: #1c1917;
+  --foreground: #F2F5F1;
+  --background: #111714;
 }
 
 body {
   color: var(--foreground);
   background: var(--background);
-  font-family: 'Inter', system-ui, -apple-system, sans-serif;
+  font-family: 'Inter Variable', Inter, system-ui, -apple-system, sans-serif;
+  font-feature-settings: "cv11", "ss01";
   -webkit-font-smoothing: antialiased;
   -moz-osx-font-smoothing: grayscale;
   -webkit-tap-highlight-color: transparent;
@@ -65,8 +69,13 @@ textarea {
   }
 
   /* Safe area utilities */
+  /* Espace pour la barre d'onglets flottante (64 px + marge + zone de sécurité) */
   .pb-safe {
-    padding-bottom: max(5rem, calc(4rem + var(--safe-area-inset-bottom)));
+    padding-bottom: max(6.5rem, calc(5.5rem + var(--safe-area-inset-bottom)));
+  }
+
+  .font-numeric {
+    font-variant-numeric: tabular-nums;
   }
 
   .safe-area-inset {
@@ -89,5 +98,14 @@ textarea {
     opacity: 0.7;
     transform: scale(0.97);
     transition: all 0.1s ease;
+  }
+}
+
+/* Animations réduites si l'utilisateur le demande */
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after {
+    animation-duration: 0.01ms !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
   }
 }

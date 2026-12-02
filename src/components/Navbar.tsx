@@ -2,56 +2,63 @@
 
 import Link from "next/link";
 import { usePathname } from "next/navigation";
-import {
-  LayoutDashboard,
-  ScanBarcode,
-  UtensilsCrossed,
-  User,
-  CalendarDays,
-  ShoppingCart,
-} from "lucide-react";
+import { Home, CalendarDays, ScanBarcode, ShoppingBasket, NotebookPen, type LucideIcon } from "lucide-react";
 
-const navItems = [
-  { href: "/dashboard", label: "Accueil", icon: LayoutDashboard },
+interface NavItem {
+  href: string;
+  label: string;
+  icon: LucideIcon;
+  /** Autres pages rattachées à cet onglet (l'onglet reste allumé) */
+  also?: string[];
+}
+
+// Cinq onglets : les courses dépendent du planning, le profil s'ouvre depuis l'accueil
+const navItems: NavItem[] = [
+  { href: "/dashboard", label: "Accueil", icon: Home, also: ["/profile", "/mes-recettes", "/suggestions-recettes", "/recommandations-ia"] },
+  { href: "/calendrier", label: "Planning", icon: CalendarDays, also: ["/liste-courses", "/pense-bete"] },
   { href: "/scanner", label: "Scanner", icon: ScanBarcode },
-  { href: "/calendrier", label: "Planning", icon: CalendarDays },
-  { href: "/garde-manger", label: "Garde-manger", icon: UtensilsCrossed },
-  { href: "/liste-courses", label: "Courses", icon: ShoppingCart },
-  { href: "/profile", label: "Profil", icon: User },
+  { href: "/garde-manger", label: "Stock", icon: ShoppingBasket },
+  { href: "/journal-alimentaire", label: "Journal", icon: NotebookPen },
 ];
+
+const matches = (pathname: string, path: string) => pathname === path || pathname.startsWith(`${path}/`);
 
 export default function Navbar() {
   const pathname = usePathname();
 
-  // Hide navbar on pages that shouldn't show it
-  const hiddenPaths = ["/creation-recette", "/suggestions-recettes", "/login"];
-  if (hiddenPaths.some((p) => pathname.startsWith(p))) {
-    return null;
-  }
+  // Écrans plein cadre, sans barre d'onglets
+  const hiddenPaths = ["/creation-recette", "/suggestions-recettes", "/login", "/mot-de-passe-oublie", "/reinitialiser-mot-de-passe"];
+  if (hiddenPaths.some((p) => pathname.startsWith(p))) return null;
 
   return (
     <nav
-      className="fixed bottom-0 left-0 right-0 bg-white/90 dark:bg-gray-800/90 backdrop-blur-xl shadow-float z-50"
-      style={{ paddingBottom: "env(safe-area-inset-bottom, 0px)" }}
+      aria-label="Navigation principale"
+      className="fixed inset-x-0 z-50 px-4 pointer-events-none"
+      style={{ bottom: "max(12px, env(safe-area-inset-bottom, 0px))" }}
     >
-      <div className="max-w-lg mx-auto flex justify-around items-center h-16">
+      <div className="pointer-events-auto mx-auto flex h-16 max-w-lg items-center justify-around rounded-full bg-ink px-2 shadow-float dark:bg-[#0B100D] dark:ring-1 dark:ring-white/10">
         {navItems.map((item) => {
-          const isActive = pathname === item.href || pathname.startsWith(item.href + "/");
+          const active = matches(pathname, item.href) || (item.also ?? []).some((p) => matches(pathname, p));
           const Icon = item.icon;
+          const central = item.href === "/scanner";
           return (
             <Link
               key={item.href}
               href={item.href}
-              className={`flex flex-col items-center justify-center w-full h-full touch-target touch-active transition-all duration-200 ${
-                isActive
-                  ? "text-primary-500 dark:text-primary-400"
-                  : "text-gray-400 dark:text-gray-500 hover:text-gray-600 dark:hover:text-gray-300"
+              prefetch
+              aria-current={active ? "page" : undefined}
+              className={`flex h-full w-16 flex-col items-center justify-center gap-0.5 text-[11px] transition-colors active:scale-95 ${
+                central ? "font-semibold text-warm-100" : active ? "font-semibold text-white" : "font-medium text-warm-600 hover:text-warm-100"
               }`}
             >
-              <div className={`p-1.5 rounded-xl transition-colors ${isActive ? "bg-primary-50 dark:bg-primary-900/30" : ""}`}>
-                <Icon size={20} strokeWidth={isActive ? 2.5 : 1.8} />
-              </div>
-              <span className={`text-[9px] mt-0.5 ${isActive ? "font-bold" : "font-medium"}`}>{item.label}</span>
+              {central ? (
+                <span className="flex h-10 w-10 items-center justify-center rounded-full bg-primary-500 text-white">
+                  <Icon size={20} strokeWidth={2} aria-hidden="true" />
+                </span>
+              ) : (
+                <Icon size={22} strokeWidth={active ? 2.3 : 1.9} aria-hidden="true" />
+              )}
+              {item.label}
             </Link>
           );
         })}

@@ -195,6 +195,22 @@ ingrédients (`computeRecipeNutrition`, `src/lib/recipe-nutrition.ts`) : créati
 référence (`db:seed`) et migration 006 utilisent le même calcul. L'application divise par le nombre de
 portions pour l'affichage, le planning et le journal.
 
+## Design
+
+Direction « frais, calme, tactile » (maquette de référence partagée séparément) :
+
+- **Couleurs** (`tailwind.config.ts`) : `primary` = vert herbe (actions, progression), `accent` = abricot (péremption,
+  manquants), `warm` = fond sauge et gris doux, `ink` / `muted` pour le texte. Les noms historiques sont conservés :
+  toutes les pages ont adopté la palette.
+- **Typographie** : Inter (texte) et Bricolage Grotesque (titres, `font-display`), servies par le site lui-même
+  (`@fontsource-variable`, compatible avec la CSP) ; chiffres à chasse fixe avec `font-numeric`.
+- **Navigation** : barre flottante à 5 onglets (Accueil, Planning, Scanner, Stock, Journal) ; les courses dépendent du
+  planning, le profil s'ouvre depuis l'avatar de l'accueil.
+- **Composants** : `ui/BottomSheet` (panneau qui remonte, Échap pour fermer), `RecipeSheet` (fiche recette),
+  `home/TonightCard` (carte « Ce soir » à trois états), `home/CalorieRing`.
+- **Fluidité** : mises à jour optimistes (« J'ai mangé » s'affiche avant la réponse du serveur et revient en arrière en
+  cas d'échec), squelettes de chargement, animations courtes désactivées si `prefers-reduced-motion`.
+
 ## Structure
 
 ```
