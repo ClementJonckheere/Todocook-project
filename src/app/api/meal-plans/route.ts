@@ -1,5 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
-import { query } from "@/lib/db";
+import type { PoolClient } from "pg";
+import { getPool, query } from "@/lib/db";
+import { syncPantryWithMeal } from "@/lib/pantry-sync";
 import { getAuthUser, UNAUTHENTICATED_RESPONSE } from "@/lib/auth";
 import { parseJsonBody, parseQuery } from "@/lib/api-validation";
 import { dateRangeQuerySchema, idQuerySchema, mealPlanConsumeSchema, mealPlanCreateSchema } from "@/lib/schemas";
@@ -82,14 +84,23 @@ export async function POST(request: Request) {
   }
 }
 
+/**
+ * Portions réellement mangées d'un repas planifié. Les valeurs nutritionnelles sont figées à la
+ * première consommation, et le garde-manger est ajusté en conséquence (voir syncPantryWithMeal) :
+ * ingrédients retirés quand on mange, remis en stock quand on ajuste à la baisse ou qu'on annule.
+ */
 export async function PATCH(request: Request) {
+  let client: PoolClient | undefined;
   try {
     const user = await getAuthUser(request);
     if (!user) return NextResponse.json(UNAUTHENTICATED_RESPONSE, { status: 401 });
     const parsed = await parseJsonBody(request, mealPlanConsumeSchema);
     if (parsed.response) return parsed.response;
     const { id, portions } = parsed.data;
-    const result = await query(
+
+    client = await (await getPool()).connect();
+    await client.query("BEGIN");
+    const result = await client.query(
       `UPDATE meal_plans mp SET consumed_portions = $3,
         nutrition_per_portion = CASE WHEN $3::float8 = 0 THEN NULL ELSE
           COALESCE(mp.nutrition_per_portion, jsonb_build_object(
@@ -101,10 +112,19 @@ export async function PATCH(request: Request) {
        FROM recipes r WHERE mp.recipe_id = r.id AND mp.id = $1 AND mp.user_id = $2`,
       [id, user.id, portions]
     );
-    if (!result.rowCount) return NextResponse.json({ error: "Repas introuvable" }, { status: 404 });
-    return NextResponse.json({ success: true });
-  } catch {
+    if (!result.rowCount) {
+      await client.query("ROLLBACK");
+      return NextResponse.json({ error: "Repas introuvable" }, { status: 404 });
+    }
+    const pantry = await syncPantryWithMeal(client, id, user.id, portions);
+    await client.query("COMMIT");
+    return NextResponse.json({ success: true, pantry });
+  } catch (error) {
+    await client?.query("ROLLBACK").catch(() => undefined);
+    console.error("PATCH /api/meal-plans error:", error);
     return NextResponse.json({ error: "Enregistrement impossible" }, { status: 500 });
+  } finally {
+    client?.release();
   }
 }
 

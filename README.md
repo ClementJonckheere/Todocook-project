@@ -56,10 +56,10 @@ Par défaut, les migrations en attente s'appliquent aussi au premier accès à l
 (`DB_AUTO_MIGRATE=false` pour désactiver ce comportement en production). `npm run db:migrate` et
 `npm run db:seed` appliquent toujours les migrations, quel que soit ce réglage.
 
-**Ajouter une migration** : créer `migrations/004_ma_modification.sql` (numéro suivant) et ne
+**Ajouter une migration** : créer `migrations/009_ma_modification.sql` (numéro suivant) et ne
 jamais modifier une migration déjà appliquée.
 
-Tables et vues utiles pour l'analyse (Qlik, SQL…) :
+Tables et vues utiles pour l'analyse SQL :
 
 - `consumed_daily_totals` (vue) : calories et macros réellement consommées par utilisateur et par jour
   (repas planifiés marqués comme mangés + journal alimentaire)
@@ -91,7 +91,7 @@ TEST_DATABASE_URL=postgresql://todocook:todocook@localhost:5432/todocook_test np
   Postgres (harnais : `src/__tests__/support/api-harness.ts` ; seul `next/headers` est simulé).
   Ils couvrent l'authentification de chaque route protégée, l'isolation des données entre
   utilisateurs (recettes privées, listes, planning, journal, export, recommandations), le
-  planning et le journal, l'import/export, le scanner (Open Food Facts simulé) et le proxy.
+  planning et le journal, le garde-manger et la liste de courses, l'import/export, le scanner (Open Food Facts simulé) et le proxy.
 - Les tests s'exécutent en série : ils partagent la même base.
 
 ## Gestion du compte
@@ -129,6 +129,17 @@ ingrédients manquants au catalogue la complète (si tous ses ingrédients actue
 ingrédients et recalcule les valeurs nutritionnelles ; les repas déjà consommés gardent les valeurs
 figées au moment du repas, les repas seulement prévus suivent la recette. Une recette publique utilisée
 par d'autres ne peut pas redevenir privée.
+
+## Garde-manger et liste de courses
+
+- **Repas mangé** : marquer un repas planifié comme mangé (`PATCH /api/meal-plans`) retire du garde-manger
+  les ingrédients de la recette, au prorata des portions (`src/lib/pantry-sync.ts`). Les unités sont converties
+  quand c'est possible (g/kg, œufs en pièces ↔ grammes, ml ↔ g pour l'huile et le lait) ; sinon l'ingrédient
+  n'est pas déduit et la réponse le signale. Le stock ne descend jamais sous zéro.
+- **Réversible** : la quantité réellement retirée est enregistrée sur le repas (`meal_plans.pantry_deducted`,
+  migration 008). Ajuster les portions ou annuler la consommation remet d'abord exactement ce qui avait été retiré.
+- **Liste de courses** : seules les portions restant à manger (prévues − consommées) sont comptées, et le stock
+  d'un ingrédient n'est décompté qu'une fois, même s'il apparaît dans plusieurs recettes avec des unités différentes.
 
 ## Valeurs nutritionnelles des recettes
 

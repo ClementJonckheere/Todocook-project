@@ -338,7 +338,7 @@ export default function DashboardScreen() {
                     )}
                   </View>
                   <MealConsumption
-                    key={meal.consumed_portions}
+                    key={meal.id}
                     id={meal.id}
                     planned={meal.planned_portions}
                     consumed={meal.consumed_portions}

@@ -1,5 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
-import { gramsPerUnit } from "@/lib/recipe-portions";
+import { convertQuantity } from "@/lib/pantry-sync";
 import { query } from "@/lib/db";
 import { getAuthUser, UNAUTHENTICATED_RESPONSE } from "@/lib/auth";
 import { parseQuery } from "@/lib/api-validation";
@@ -20,38 +20,62 @@ export async function GET(request: NextRequest) {
       return NextResponse.json({ error: "startDate et endDate sont requis" }, { status: 400 });
     }
 
-    const { rows } = await query(
-      `SELECT i.id, i.name, i.category, i.unit, i.barcode, ri.unit AS recipe_unit,
-              SUM(ri.quantity * mp.planned_portions / GREATEST(r.servings, 1)) AS needed,
-              pi.quantity AS stock, pi.unit AS stock_unit
+    // Besoins : seulement les portions encore à manger (un repas déjà mangé n'est plus à acheter)
+    const { rows } = await query<{
+      id: number; name: string; category: string; unit: string; barcode: string | null;
+      recipe_unit: string; needed: number;
+    }>(
+      `SELECT i.id, i.name, i.category, i.unit, i.barcode, COALESCE(ri.unit, 'g') AS recipe_unit,
+              SUM(ri.quantity * GREATEST(mp.planned_portions - mp.consumed_portions, 0) / GREATEST(r.servings, 1)) AS needed
        FROM meal_plans mp
        JOIN recipes r ON mp.recipe_id = r.id
        JOIN recipe_ingredients ri ON r.id = ri.recipe_id
        JOIN ingredients i ON ri.ingredient_id = i.id
-       LEFT JOIN pantry_items pi ON pi.user_id = mp.user_id AND pi.ingredient_id = i.id
        WHERE mp.user_id = $1 AND mp.date BETWEEN $2 AND $3
-       GROUP BY i.id, ri.unit, pi.id ORDER BY i.category, i.name`,
+         AND mp.planned_portions > mp.consumed_portions
+       GROUP BY i.id, COALESCE(ri.unit, 'g')
+       ORDER BY i.category, i.name`,
       [userId, startDate, endDate]
     );
+    const { rows: pantryRows } = await query<{ ingredient_id: number; quantity: number; unit: string }>(
+      "SELECT ingredient_id, quantity, unit FROM pantry_items WHERE user_id = $1 AND ingredient_id = ANY($2)",
+      [userId, [...new Set(rows.map((row) => row.id))]]
+    );
+    // Stock restant par ingrédient, dans l'unité du garde-manger : consommé une seule fois,
+    // même si l'ingrédient apparaît dans plusieurs unités (ex. g et pièce)
+    const stock = new Map(pantryRows.map((row) => [row.ingredient_id, { left: Number(row.quantity) || 0, unit: row.unit || "g" }]));
+
     const items = new Map<string, { id: number; name: string; category: string; unit: string;
       total_needed: number; in_pantry: number }>();
     for (const row of rows) {
       const ingredient = { name: row.name, unit: row.unit, barcode: row.barcode };
-      const source = gramsPerUnit(ingredient, row.recipe_unit);
-      const target = gramsPerUnit(ingredient, row.unit);
-      const unit = source && target ? row.unit : row.recipe_unit;
+      // Unité d'affichage : celle du catalogue si la conversion est possible, sinon celle de la recette
+      const converted = convertQuantity(ingredient, Number(row.needed), row.recipe_unit, row.unit);
+      const unit = converted === null ? row.recipe_unit : row.unit;
+      const needed = converted ?? Number(row.needed);
       const key = JSON.stringify([row.id, unit]);
-      const stockFactor = gramsPerUnit(ingredient, row.stock_unit);
-      const available = row.stock_unit === unit ? row.stock :
-        stockFactor && target && unit === row.unit ? row.stock * stockFactor / target : 0;
-      const item = items.get(key) ?? { id: row.id, name: row.name, category: row.category,
-        unit, total_needed: 0, in_pantry: available ?? 0 };
-      item.total_needed += source && target ? row.needed * source / target : row.needed;
+      const item = items.get(key) ?? { id: row.id, name: row.name, category: row.category, unit, total_needed: 0, in_pantry: 0 };
+      item.total_needed += needed;
       items.set(key, item);
     }
-    const shoppingList = Array.from(items.values(), item => ({
-      ...item, to_buy: Math.max(0, item.total_needed - item.in_pantry),
-    })).filter(item => item.to_buy > 0);
+    for (const item of items.values()) {
+      const available = stock.get(item.id);
+      if (!available || available.left <= 0) continue;
+      const ingredient = rows.find((row) => row.id === item.id)!;
+      const measure = { name: ingredient.name, unit: ingredient.unit, barcode: ingredient.barcode };
+      const inItemUnit = convertQuantity(measure, available.left, available.unit, item.unit);
+      if (inItemUnit === null) continue;
+      const used = Math.min(inItemUnit, item.total_needed);
+      item.in_pantry = used;
+      available.left -= convertQuantity(measure, used, item.unit, available.unit) ?? 0;
+    }
+    const round = (value: number) => Math.round(value * 100) / 100;
+    const shoppingList = Array.from(items.values(), (item) => ({
+      ...item,
+      total_needed: round(item.total_needed),
+      in_pantry: round(item.in_pantry),
+      to_buy: round(Math.max(0, item.total_needed - item.in_pantry)),
+    })).filter((item) => item.to_buy > 0);
 
     return NextResponse.json(shoppingList);
   } catch (error) {
