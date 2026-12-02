@@ -3,6 +3,7 @@
 import { useState, useEffect, useRef } from "react";
 import { ScanBarcode, Check, AlertCircle, X, Keyboard } from "lucide-react";
 import Link from "next/link";
+import Image from "next/image";
 import { journalDate } from "@/lib/food-journal";
 import { apiUrl } from "@/lib/api";
 import { useToday } from "@/lib/use-today";
@@ -30,11 +31,12 @@ export default function ScannerPage() {
   const [scanning, setScanning] = useState(false);
   const [manualBarcode, setManualBarcode] = useState("");
   const [showManual, setShowManual] = useState(false);
-  const [journalDay, setJournalDay] = useState("");
-  useEffect(() => {
-    const value = new URLSearchParams(window.location.search).get("date");
-    if (journalDate(value)) setJournalDay(value);
-  }, []);
+  // Jour du journal quand le scanner est ouvert depuis le journal (?date=…). Lu au premier rendu côté
+  // navigateur : il ne sert qu'au lien affiché après un scan, absent du rendu serveur.
+  const [journalDay] = useState(() => {
+    const value = typeof window === "undefined" ? null : new URLSearchParams(window.location.search).get("date");
+    return journalDate(value) ? value : "";
+  });
   const [product, setProduct] = useState<Product | null>(null);
   const [nutritionComplete, setNutritionComplete] = useState(true);
   const [status, setStatus] = useState<"idle" | "scanning" | "found" | "not_found" | "added" | "error">("idle");
@@ -223,12 +225,10 @@ export default function ScannerPage() {
         {status === "found" && product && (
           <div className="bg-white rounded-xl shadow-sm overflow-hidden">
             {product.image_url && (
-              <div className="h-40 bg-gray-100 flex items-center justify-center">
-                <img
-                  src={product.image_url}
-                  alt={product.name}
-                  className="h-full object-contain"
-                />
+              <div className="relative h-40 bg-gray-100">
+                {/* Photo déjà redimensionnée par Open Food Facts : pas de passage par l'optimiseur
+                    d'images du serveur, qui refuserait un domaine non déclaré dans next.config. */}
+                <Image src={product.image_url} alt={product.name} fill unoptimized sizes="100vw" className="object-contain" />
               </div>
             )}
             <div className="p-4">

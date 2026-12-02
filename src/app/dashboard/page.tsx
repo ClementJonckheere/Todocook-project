@@ -3,7 +3,7 @@
 import { useState, useEffect, useCallback } from "react";
 import { Search, Plus, ChevronLeft, ChevronRight, X, Flame, Heart, Star, ClipboardList, BookOpen, Sparkles, ShoppingCart } from "lucide-react";
 import Link from "next/link";
-import { format, addDays, startOfWeek } from "date-fns";
+import { format, addDays, startOfWeek, parseISO } from "date-fns";
 import { fr } from "date-fns/locale";
 import { MealConsumption } from "@/components/MealConsumption";
 import { apiUrl } from "@/lib/api";
@@ -60,7 +60,8 @@ export default function DashboardPage() {
   const [user, setUser] = useState<User | null>(null);
   const [todayCalories, setTodayCalories] = useState(0);
   const [searchQuery, setSearchQuery] = useState("");
-  const [searchResults, setSearchResults] = useState<Recipe[]>([]);
+  // Résultats rattachés à la recherche qui les a produits : ceux d'une saisie précédente ne s'affichent pas
+  const [search, setSearch] = useState<{ query: string; recipes: Recipe[] }>({ query: "", recipes: [] });
   const [showSearch, setShowSearch] = useState(false);
   const [selectedRecipe, setSelectedRecipe] = useState<Recipe | null>(null);
   const [selectedDate, setSelectedDate] = useState<string>(format(new Date(), "yyyy-MM-dd"));
@@ -71,8 +72,14 @@ export default function DashboardPage() {
 
   const today = useToday();
 
-  const loadTodayData = useCallback(async () => {
-    try {
+  // Incrémenté pour recharger la journée après une modification
+  const [revision, setRevision] = useState(0);
+  const loadTodayData = useCallback(async () => setRevision((n) => n + 1), []);
+
+  useEffect(() => {
+    // Réponse ignorée si la journée a changé entre-temps (passage de minuit)
+    let active = true;
+    (async () => {
       const [userRes, mealsRes, logRes] = await Promise.all([
         fetch(apiUrl("/api/users")),
         fetch(apiUrl(`/api/meal-plans?startDate=${today}&endDate=${today}`)),
@@ -80,37 +87,29 @@ export default function DashboardPage() {
       ]);
       const userData = await userRes.json();
       const mealsData = await mealsRes.json();
+      const logs = logRes.ok ? await logRes.json() : null;
+      if (!active) return;
       setUser(userData);
       setTodayMeals(Array.isArray(mealsData) ? mealsData : []);
-      if (logRes.ok) {
-        const logs = await logRes.json();
-        setTodayCalories(logs[0]?.calories ?? 0);
+      if (logs) setTodayCalories(logs[0]?.calories ?? 0);
+    })().catch((err) => console.error("Failed to load today's data:", err));
+    return () => { active = false; };
+  }, [today, revision]);
+
+  useEffect(() => {
+    if (searchQuery.length < 2) return;
+    const timer = setTimeout(async () => {
+      try {
+        const res = await fetch(apiUrl(`/api/recipes?search=${encodeURIComponent(searchQuery)}`));
+        const data = await res.json();
+        setSearch({ query: searchQuery, recipes: Array.isArray(data) ? data : [] });
+      } catch {
+        setSearch({ query: searchQuery, recipes: [] });
       }
-    } catch (err) {
-      console.error("Failed to load today's data:", err);
-    }
-  }, [today]);
-
-  useEffect(() => {
-    loadTodayData();
-  }, [loadTodayData]);
-
-  useEffect(() => {
-    if (searchQuery.length >= 2) {
-      const timer = setTimeout(async () => {
-        try {
-          const res = await fetch(apiUrl(`/api/recipes?search=${encodeURIComponent(searchQuery)}`));
-          const data = await res.json();
-          setSearchResults(Array.isArray(data) ? data : []);
-        } catch {
-          setSearchResults([]);
-        }
-      }, 300);
-      return () => clearTimeout(timer);
-    } else {
-      setSearchResults([]);
-    }
+    }, 300);
+    return () => clearTimeout(timer);
   }, [searchQuery]);
+  const searchResults = searchQuery.length >= 2 && search.query === searchQuery ? search.recipes : [];
 
   const toggleFavorite = async (recipeId: number, isFavorite: boolean) => {
     try {
@@ -123,9 +122,10 @@ export default function DashboardPage() {
           body: JSON.stringify({ recipe_id: recipeId }),
         });
       }
-      setSearchResults((prev) =>
-        prev.map((r) => (r.id === recipeId ? { ...r, is_favorite: !isFavorite } : r))
-      );
+      setSearch((prev) => ({
+        ...prev,
+        recipes: prev.recipes.map((r) => (r.id === recipeId ? { ...r, is_favorite: !isFavorite } : r)),
+      }));
     } catch (err) {
       console.error("Failed to toggle favorite:", err);
     }
@@ -410,19 +410,22 @@ export default function DashboardPage() {
 
 function WeekOverview() {
   const [weekMeals, setWeekMeals] = useState<MealPlan[]>([]);
-  const monday = startOfWeek(new Date(), { weekStartsOn: 1 });
+  const today = useToday();
+  // Semaine du jour courant (change le lundi à minuit)
+  const monday = startOfWeek(parseISO(today), { weekStartsOn: 1 });
+  const start = format(monday, "yyyy-MM-dd");
 
   useEffect(() => {
-    const start = format(monday, "yyyy-MM-dd");
-    const end = format(addDays(monday, 6), "yyyy-MM-dd");
+    let active = true;
+    const end = format(addDays(parseISO(start), 6), "yyyy-MM-dd");
     fetch(apiUrl(`/api/meal-plans?startDate=${start}&endDate=${end}`))
       .then((r) => r.json())
-      .then((data) => setWeekMeals(Array.isArray(data) ? data : []))
-      .catch(() => setWeekMeals([]));
-  }, []);
+      .then((data) => { if (active) setWeekMeals(Array.isArray(data) ? data : []); })
+      .catch(() => { if (active) setWeekMeals([]); });
+    return () => { active = false; };
+  }, [start]);
 
   const days = Array.from({ length: 7 }, (_, i) => addDays(monday, i));
-  const today = useToday();
 
   return (
     <div className="flex gap-2 overflow-x-auto scrollbar-hide pb-2">

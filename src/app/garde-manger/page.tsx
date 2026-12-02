@@ -40,24 +40,26 @@ export default function GardeMangerPage() {
   const [tab, setTab] = useState<"pantry" | "missing">("pantry");
   const today = useToday();
 
-  const loadData = useCallback(async () => {
-    try {
-      const [pantryRes, missingRes] = await Promise.all([
-        fetch(apiUrl("/api/pantry")),
-        fetch(apiUrl("/api/pantry/missing")),
-      ]);
-      const [pantryData, missingData] = await Promise.all([pantryRes.json(), missingRes.json()]);
-      setPantryItems(Array.isArray(pantryData) ? pantryData : []);
-      setMissingItems(Array.isArray(missingData) ? missingData : []);
-    } catch {
-      setPantryItems([]);
-      setMissingItems([]);
-    }
-  }, []);
+  // Incrémenté pour recharger après une modification
+  const [revision, setRevision] = useState(0);
+  const loadData = useCallback(async () => setRevision((n) => n + 1), []);
 
   useEffect(() => {
-    loadData();
-  }, [loadData]);
+    let active = true;
+    Promise.all([fetch(apiUrl("/api/pantry")), fetch(apiUrl("/api/pantry/missing"))])
+      .then((responses) => Promise.all(responses.map((res) => res.json())))
+      .then(([pantryData, missingData]) => {
+        if (!active) return;
+        setPantryItems(Array.isArray(pantryData) ? pantryData : []);
+        setMissingItems(Array.isArray(missingData) ? missingData : []);
+      })
+      .catch(() => {
+        if (!active) return;
+        setPantryItems([]);
+        setMissingItems([]);
+      });
+    return () => { active = false; };
+  }, [revision]);
 
   const removeItem = async (id: number) => {
     await fetch(apiUrl(`/api/pantry?id=${id}`), { method: "DELETE" });

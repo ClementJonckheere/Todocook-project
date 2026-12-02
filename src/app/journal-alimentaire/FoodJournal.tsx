@@ -61,8 +61,8 @@ function DayEntries({ day, initialFood }: { day: string; initialFood: Food | nul
   const [listError, setListError] = useState(false);
   const [food, setFood] = useState<Food | null>(initialFood);
   const [search, setSearch] = useState("");
-  const [matches, setMatches] = useState<Food[]>([]);
-  const [searchStatus, setSearchStatus] = useState("");
+  // Résultat rattaché au terme recherché : celui d'une saisie précédente ne s'affiche pas
+  const [results, setResults] = useState<{ term: string; items: Food[]; status: string }>({ term: "", items: [], status: "" });
   const [editing, setEditing] = useState<Entry | null>(null);
   const [amount, setAmount] = useState("100");
   const [meal, setMeal] = useState<MealType>("collation");
@@ -98,11 +98,15 @@ function DayEntries({ day, initialFood }: { day: string; initialFood: Food | nul
     return () => abort.abort();
   }, [day, revision]);
 
+  const searchTerm = search.trim();
+  const searching = searchTerm.length >= 2 && !food && !editing;
+  const current = searching && results.term === searchTerm ? results : null;
+  const matches = current?.items ?? [];
+  const searchStatus = current?.status ?? "";
+
   useEffect(() => {
-    const term = search.trim();
-    setMatches([]);
-    setSearchStatus("");
-    if (term.length < 2 || food || editing) return;
+    const term = searchTerm;
+    if (!searching) return;
     const abort = new AbortController();
     const timer = setTimeout(async () => {
       try {
@@ -110,15 +114,14 @@ function DayEntries({ day, initialFood }: { day: string; initialFood: Food | nul
         if (!response.ok) throw new Error();
         const data: Food[] = await response.json();
         if (!abort.signal.aborted) {
-          setMatches(data);
-          if (!data.length) setSearchStatus("Aucun aliment trouvé. Vous pouvez aussi scanner son code-barres.");
+          setResults({ term, items: data, status: data.length ? "" : "Aucun aliment trouvé. Vous pouvez aussi scanner son code-barres." });
         }
       } catch {
-        if (!abort.signal.aborted) setSearchStatus("Recherche indisponible. Réessayez.");
+        if (!abort.signal.aborted) setResults({ term, items: [], status: "Recherche indisponible. Réessayez." });
       }
     }, 200);
     return () => { clearTimeout(timer); abort.abort(); };
-  }, [search, food, editing]);
+  }, [searchTerm, searching]);
 
   function clearForm() {
     setEditing(null); setFood(null); setSearch(""); setAmount("100"); setMeal("collation"); setFromPantry(null);

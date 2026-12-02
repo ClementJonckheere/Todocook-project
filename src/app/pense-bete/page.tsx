@@ -46,21 +46,18 @@ export default function PenseBetePage() {
   const [editingTitle, setEditingTitle] = useState<number | null>(null);
   const [editTitle, setEditTitle] = useState("");
 
-  const loadLists = async () => {
-    try {
-      const res = await fetch(apiUrl("/api/shopping-lists?userId=1"));
-      if (res.ok) {
-        const data = await res.json();
-        setLists(Array.isArray(data) ? data : []);
-      }
-    } catch (err) {
-      console.error("Load lists error:", err);
-    }
-    setLoading(false);
-  };
-
   useEffect(() => {
-    loadLists();
+    let active = true;
+    fetch(apiUrl("/api/shopping-lists"))
+      .then(async (res) => {
+        if (res.ok && active) {
+          const data = await res.json();
+          if (active) setLists(Array.isArray(data) ? data : []);
+        }
+      })
+      .catch((err) => console.error("Load lists error:", err))
+      .finally(() => { if (active) setLoading(false); });
+    return () => { active = false; };
   }, []);
 
   const createList = async () => {
@@ -69,7 +66,7 @@ export default function PenseBetePage() {
       const res = await fetch(apiUrl("/api/shopping-lists"), {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ user_id: 1, title: newListTitle.trim() }),
+        body: JSON.stringify({ title: newListTitle.trim() }),
       });
       if (res.ok) {
         const newList = await res.json();

@@ -46,33 +46,37 @@ interface AuthContextType {
 
 const AuthContext = createContext<AuthContextType | null>(null);
 
+/** Utilisateur de la session courante (null si aucune session valide ou en cas d'erreur réseau). */
+async function fetchSession(): Promise<{ user: User | null; status: number }> {
+  try {
+    const res = await fetch(apiUrl("/api/auth/me"));
+    return { user: res.ok ? await res.json() : null, status: res.status };
+  } catch {
+    return { user: null, status: 0 };
+  }
+}
+
 export function AuthProvider({ children }: { children: ReactNode }) {
   const [user, setUser] = useState<User | null>(null);
   const [loading, setLoading] = useState(true);
 
-  const refreshUser = useCallback(async () => {
-    try {
-      const res = await fetch(apiUrl("/api/auth/me"));
-      if (res.ok) {
-        const data = await res.json();
-        setUser(data);
-      } else {
-        setUser(null);
-        // Session expirée ou révoquée (l'API a effacé le cookie) : retour à la connexion
-        if (res.status === 401 && !isPublicPage(window.location.pathname)) {
-          window.location.replace("/login");
-        }
-      }
-    } catch {
-      setUser(null);
-    } finally {
-      setLoading(false);
-    }
+  // Applique la réponse de /api/auth/me ; session expirée ou révoquée (l'API a effacé le cookie) :
+  // retour à la connexion, sauf sur les pages publiques
+  const applySession = useCallback((session: { user: User | null; status: number }) => {
+    setUser(session.user);
+    setLoading(false);
+    if (session.status === 401 && !isPublicPage(window.location.pathname)) window.location.replace("/login");
   }, []);
 
+  const refreshUser = useCallback(async () => {
+    applySession(await fetchSession());
+  }, [applySession]);
+
   useEffect(() => {
-    refreshUser();
-  }, [refreshUser]);
+    let active = true;
+    fetchSession().then((session) => { if (active) applySession(session); });
+    return () => { active = false; };
+  }, [applySession]);
 
   const login = async (email: string, password: string) => {
     try {

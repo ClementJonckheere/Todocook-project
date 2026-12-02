@@ -61,7 +61,8 @@ function RecipeEditor() {
   const [servings, setServings] = useState("2");
   const [recipeIngredients, setRecipeIngredients] = useState<RecipeIngredient[]>([]);
   const [searchQuery, setSearchQuery] = useState("");
-  const [searchResults, setSearchResults] = useState<Ingredient[]>([]);
+  // Résultats rattachés à la recherche qui les a produits : ceux d'une saisie précédente ne s'affichent pas
+  const [search, setSearch] = useState<{ query: string; ingredients: Ingredient[] }>({ query: "", ingredients: [] });
   const [showSearch, setShowSearch] = useState(false);
   const [saveError, setSaveError] = useState("");
   const [saving, setSaving] = useState(false);
@@ -100,17 +101,19 @@ function RecipeEditor() {
   }, [editId]);
 
   useEffect(() => {
-    if (searchQuery.length >= 2) {
-      const timer = setTimeout(async () => {
+    if (searchQuery.length < 2) return;
+    const timer = setTimeout(async () => {
+      try {
         const res = await fetch(apiUrl(`/api/ingredients?search=${encodeURIComponent(searchQuery)}`));
         const data = await res.json();
-        setSearchResults(data);
-      }, 300);
-      return () => clearTimeout(timer);
-    } else {
-      setSearchResults([]);
-    }
+        setSearch({ query: searchQuery, ingredients: Array.isArray(data) ? data : [] });
+      } catch {
+        setSearch({ query: searchQuery, ingredients: [] });
+      }
+    }, 300);
+    return () => clearTimeout(timer);
   }, [searchQuery]);
+  const searchResults = searchQuery.length >= 2 && search.query === searchQuery ? search.ingredients : [];
 
   const addIngredient = (ingredient: Ingredient) => {
     if (recipeIngredients.find((ri) => ri.ingredient.id === ingredient.id)) return;

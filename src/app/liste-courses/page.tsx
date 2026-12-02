@@ -22,27 +22,23 @@ interface ShoppingItem {
 export default function ListeCoursesPage() {
   const router = useRouter();
   const [currentWeek, setCurrentWeek] = useState(startOfWeek(new Date(), { weekStartsOn: 1 }));
-  const [items, setItems] = useState<ShoppingItem[]>([]);
-  const [loading, setLoading] = useState(true);
+  // Liste rattachée à la semaine qu'elle concerne : « chargement » tant que la semaine affichée n'est pas reçue
+  const [list, setList] = useState<{ week: string; items: ShoppingItem[] } | null>(null);
   const [checkedItems, setCheckedItems] = useState<Set<number>>(new Set());
 
-  useEffect(() => {
-    loadShoppingList();
-  }, [currentWeek]);
+  const week = format(currentWeek, "yyyy-MM-dd");
+  const loading = list?.week !== week;
+  const items = loading ? [] : list!.items;
 
-  const loadShoppingList = async () => {
-    setLoading(true);
-    const start = format(currentWeek, "yyyy-MM-dd");
-    const end = format(addDays(currentWeek, 6), "yyyy-MM-dd");
-    try {
-      const res = await fetch(apiUrl(`/api/shopping-list?startDate=${start}&endDate=${end}`));
-      const data = await res.json();
-      setItems(Array.isArray(data) ? data : []);
-    } catch {
-      setItems([]);
-    }
-    setLoading(false);
-  };
+  useEffect(() => {
+    let active = true;
+    const end = format(addDays(new Date(`${week}T00:00:00`), 6), "yyyy-MM-dd");
+    fetch(apiUrl(`/api/shopping-list?startDate=${week}&endDate=${end}`))
+      .then((res) => res.json())
+      .then((data) => { if (active) setList({ week, items: Array.isArray(data) ? data : [] }); })
+      .catch(() => { if (active) setList({ week, items: [] }); });
+    return () => { active = false; };
+  }, [week]);
 
   const toggleItem = (id: number) => {
     setCheckedItems((prev) => {
