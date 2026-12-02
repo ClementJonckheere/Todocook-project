@@ -1,241 +1,274 @@
 "use client";
 
-import { useState, useEffect, useCallback } from "react";
-import {
-  ChevronLeft, ChevronRight, Flame, X, Clock, Users,
-} from "lucide-react";
+import { useCallback, useEffect, useState } from "react";
 import Link from "next/link";
-import { format, addDays, startOfWeek, addWeeks, subWeeks } from "date-fns";
+import { Check, ChevronLeft, ChevronRight, ClipboardList, MoreHorizontal, NotebookPen, Plus, ShoppingCart } from "lucide-react";
+import { addDays, addWeeks, format, parseISO, startOfWeek } from "date-fns";
 import { fr } from "date-fns/locale";
-import { MealConsumption } from "@/components/MealConsumption";
 import { apiUrl } from "@/lib/api";
 import { useToday } from "@/lib/use-today";
+import { capitalize } from "@/lib/units";
+import { pantryNotice } from "@/components/MealConsumption";
+import { RecipeSheet } from "@/components/RecipeSheet";
+import { RecipeSearchSheet } from "@/components/home/RecipeSearchSheet";
+import { MealActionsSheet, type PlannedMeal } from "@/components/planning/MealActionsSheet";
+import { Toast, type ToastAction } from "@/components/ui/Toast";
 
-interface MealPlan {
-  consumed_portions: number;
-  planned_portions: number;
-  id: number;
-  recipe_id: number;
-  recipe_name: string;
-  date: string;
-  meal_type: string;
-  calories: number;
-  protein: number;
-  carbs: number;
-  fat: number;
-  prep_time: number;
-  cook_time: number;
-  servings: number;
+interface Meal extends PlannedMeal {
+  prep_time: number | null;
+  cook_time: number | null;
 }
 
-const MEAL_TYPES = [
-  { value: "petit-dejeuner", label: "Petit-déj", color: "bg-amber-100 text-amber-700" },
-  { value: "dejeuner", label: "Déjeuner", color: "bg-primary-100 text-primary-700" },
-  { value: "diner", label: "Dîner", color: "bg-purple-100 text-purple-700" },
-  { value: "collation", label: "Collation", color: "bg-blue-100 text-blue-700" },
-];
+const MEAL_LABELS: Record<string, string> = {
+  "petit-dejeuner": "Petit-déjeuner",
+  dejeuner: "Déjeuner",
+  collation: "Collation",
+  diner: "Dîner",
+};
+const MEAL_ORDER = ["petit-dejeuner", "dejeuner", "collation", "diner"];
 
-export default function CalendrierPage() {
-  const [currentWeek, setCurrentWeek] = useState(startOfWeek(new Date(), { weekStartsOn: 1 }));
-  const [meals, setMeals] = useState<MealPlan[]>([]);
-  const [selectedDay, setSelectedDay] = useState<string | null>(null);
+const iso = (date: Date) => format(date, "yyyy-MM-dd");
+const portionsLabel = (value: number) => `${value.toLocaleString("fr-FR")} portion${value > 1 ? "s" : ""}`;
+const kcal = (value: number) => Math.round(value).toLocaleString("fr-FR");
 
-  const days = Array.from({ length: 7 }, (_, i) => addDays(currentWeek, i));
+export default function PlanningPage() {
   const today = useToday();
-
-  // Incrémenté pour recharger la semaine après une modification
+  const [weekStart, setWeekStart] = useState(() => iso(startOfWeek(parseISO(today), { weekStartsOn: 1 })));
+  const [pickedDay, setPickedDay] = useState<string | null>(null);
+  const [data, setData] = useState<{ week: string; meals: Meal[] } | null>(null);
+  const [toBuy, setToBuy] = useState<{ week: string; count: number } | null>(null);
   const [revision, setRevision] = useState(0);
-  const loadMeals = useCallback(async () => setRevision((n) => n + 1), []);
+  const reload = () => setRevision((n) => n + 1);
+  // Portions mangées affichées tout de suite (mise à jour optimiste), avant la réponse du serveur
+  const [optimistic, setOptimistic] = useState<Record<number, number>>({});
+  const [toast, setToast] = useState<{ message: string; detail?: string; actions: ToastAction[] } | null>(null);
+  const [actionsMeal, setActionsMeal] = useState<Meal | null>(null);
+  const [recipe, setRecipe] = useState<{ id: number; portions: number } | null>(null);
+  const [searchOpen, setSearchOpen] = useState(false);
+  const dismissToast = useCallback(() => setToast(null), []);
+
+  const days = Array.from({ length: 7 }, (_, i) => iso(addDays(parseISO(weekStart), i)));
+  const weekEnd = days[6];
+  // Jour affiché : celui choisi s'il est dans la semaine, sinon aujourd'hui, sinon le lundi
+  const selected = pickedDay && days.includes(pickedDay) ? pickedDay : days.includes(today) ? today : weekStart;
 
   useEffect(() => {
-    // Réponse ignorée si l'utilisateur a changé de semaine entre-temps
     let active = true;
-    const start = format(currentWeek, "yyyy-MM-dd");
-    const end = format(addDays(currentWeek, 6), "yyyy-MM-dd");
-    fetch(apiUrl(`/api/meal-plans?startDate=${start}&endDate=${end}`))
-      .then((res) => res.json())
-      .then((data) => { if (active) setMeals(Array.isArray(data) ? data : []); })
-      .catch(() => { if (active) setMeals([]); });
+    fetch(apiUrl(`/api/meal-plans?startDate=${weekStart}&endDate=${weekEnd}`))
+      .then((res) => (res.ok ? res.json() : []))
+      .then((meals) => {
+        if (!active) return;
+        setData({ week: weekStart, meals: Array.isArray(meals) ? meals : [] });
+        setOptimistic({});
+      })
+      .catch(() => { if (active) setData({ week: weekStart, meals: [] }); });
+    fetch(apiUrl(`/api/shopping-list?startDate=${weekStart}&endDate=${weekEnd}`))
+      .then((res) => (res.ok ? res.json() : []))
+      .then((items) => { if (active) setToBuy({ week: weekStart, count: Array.isArray(items) ? items.length : 0 }); })
+      .catch(() => undefined);
     return () => { active = false; };
-  }, [currentWeek, revision]);
+  }, [weekStart, weekEnd, revision]);
 
-  const removeMeal = async (id: number) => {
-    await fetch(apiUrl(`/api/meal-plans?id=${id}`), { method: "DELETE" });
-    loadMeals();
+  const loading = data?.week !== weekStart;
+  const meals = (loading ? [] : data!.meals).map((meal) => ({ ...meal, consumed_portions: optimistic[meal.id] ?? meal.consumed_portions }));
+  const mealsOf = (day: string) =>
+    meals.filter((meal) => meal.date === day).sort((a, b) => MEAL_ORDER.indexOf(a.meal_type) - MEAL_ORDER.indexOf(b.meal_type));
+  const dayMeals = mealsOf(selected);
+  const dayKcal = dayMeals.reduce((sum, meal) => sum + meal.calories * (meal.consumed_portions || meal.planned_portions), 0);
+  const canEat = selected <= today;
+  const plannedDays = days.filter((day) => mealsOf(day).length > 0).length;
+  const weekKcal = meals.reduce((sum, meal) => sum + meal.calories * meal.planned_portions, 0);
+
+  const savePortions = async (meal: Meal, portions: number, confirm = true) => {
+    const previous = meal.consumed_portions;
+    setOptimistic((current) => ({ ...current, [meal.id]: portions }));
+    try {
+      const res = await fetch(apiUrl("/api/meal-plans"), {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ id: meal.id, portions }),
+      });
+      if (!res.ok) throw new Error();
+      const result = await res.json().catch(() => ({}));
+      if (confirm) {
+        setToast(portions > 0
+          ? {
+              message: `${portionsLabel(portions)} ${portions > 1 ? "enregistrées" : "enregistrée"}`,
+              detail: pantryNotice(portions, result.pantry) || undefined,
+              actions: [
+                { label: "Modifier", onClick: () => setActionsMeal({ ...meal, consumed_portions: portions }) },
+                { label: "Annuler", onClick: () => savePortions({ ...meal, consumed_portions: portions }, 0, false) },
+              ],
+            }
+          : { message: "Repas marqué comme non mangé", detail: pantryNotice(0, result.pantry) || undefined, actions: [] });
+      }
+      reload();
+    } catch {
+      setOptimistic((current) => ({ ...current, [meal.id]: previous }));
+      setToast({ message: "Le repas n’a pas pu être enregistré. Réessayez.", actions: [] });
+    }
   };
 
-  // Week totals
-  const weekCalories = meals.reduce((sum, m) => sum + (m.calories || 0) * m.planned_portions, 0);
-  const weekProtein = meals.reduce((sum, m) => sum + (m.protein || 0) * m.planned_portions, 0);
-  const weekCarbs = meals.reduce((sum, m) => sum + (m.carbs || 0) * m.planned_portions, 0);
-  const weekFat = meals.reduce((sum, m) => sum + (m.fat || 0) * m.planned_portions, 0);
+  const removeMeal = async (meal: Meal) => {
+    setActionsMeal(null);
+    const res = await fetch(apiUrl(`/api/meal-plans?id=${meal.id}`), { method: "DELETE" }).catch(() => null);
+    setToast({ message: res?.ok ? `« ${meal.recipe_name} » retiré du planning` : "Le repas n’a pas pu être retiré.", actions: [] });
+    reload();
+  };
+
+  const moveWeek = (delta: number) => {
+    setWeekStart(iso(addWeeks(parseISO(weekStart), delta)));
+    setPickedDay(null);
+  };
 
   return (
-    <div className="min-h-screen bg-gray-50 pb-24">
-      {/* Header */}
-      <div className="bg-white px-4 pt-12 pb-4 shadow-sm">
-        <h1 className="text-xl font-bold text-gray-900">Calendrier</h1>
-
-        {/* Week navigation */}
-        <div className="flex items-center justify-between mt-3">
-          <button
-            onClick={() => setCurrentWeek(subWeeks(currentWeek, 1))}
-            className="p-2 rounded-lg bg-gray-100"
-          >
-            <ChevronLeft size={18} />
+    <div className="min-h-screen bg-warm-50 px-5 pb-8 pt-12 text-ink dark:bg-gray-950 dark:text-white">
+      <header className="flex items-center justify-between gap-3">
+        <div className="flex flex-col gap-0.5">
+          <h1 className="font-display text-[30px] font-bold leading-tight tracking-tight">Planning</h1>
+          <span className="text-[13px] text-muted dark:text-gray-400">
+            Semaine du {format(parseISO(weekStart), "d MMMM", { locale: fr })}
+          </span>
+        </div>
+        <div className="flex gap-2">
+          <button type="button" onClick={() => moveWeek(-1)} aria-label="Semaine précédente" className="flex h-11 w-11 items-center justify-center rounded-full bg-white dark:bg-gray-900">
+            <ChevronLeft size={18} aria-hidden="true" />
           </button>
-          <div className="text-center">
-            <p className="text-sm font-medium text-gray-900">
-              {format(currentWeek, "d MMM", { locale: fr })} -{" "}
-              {format(addDays(currentWeek, 6), "d MMM yyyy", { locale: fr })}
-            </p>
-          </div>
-          <button
-            onClick={() => setCurrentWeek(addWeeks(currentWeek, 1))}
-            className="p-2 rounded-lg bg-gray-100"
-          >
-            <ChevronRight size={18} />
+          <button type="button" onClick={() => moveWeek(1)} aria-label="Semaine suivante" className="flex h-11 w-11 items-center justify-center rounded-full bg-white dark:bg-gray-900">
+            <ChevronRight size={18} aria-hidden="true" />
           </button>
         </div>
+      </header>
 
-        <p className="mt-3 text-sm font-medium">Apports prévus cette semaine</p>
-        <div className="grid grid-cols-4 gap-2 mt-3">
-          <div className="bg-orange-50 rounded-lg p-2 text-center">
-            <p className="text-sm font-bold text-orange-600">{Math.round(weekCalories)}</p>
-            <p className="text-[10px] text-orange-400">kcal</p>
-          </div>
-          <div className="bg-red-50 rounded-lg p-2 text-center">
-            <p className="text-sm font-bold text-red-600">{Math.round(weekProtein)}g</p>
-            <p className="text-[10px] text-red-400">Prot.</p>
-          </div>
-          <div className="bg-amber-50 rounded-lg p-2 text-center">
-            <p className="text-sm font-bold text-amber-600">{Math.round(weekCarbs)}g</p>
-            <p className="text-[10px] text-amber-400">Gluc.</p>
-          </div>
-          <div className="bg-blue-50 rounded-lg p-2 text-center">
-            <p className="text-sm font-bold text-blue-600">{Math.round(weekFat)}g</p>
-            <p className="text-[10px] text-blue-400">Lip.</p>
-          </div>
-        </div>
-      </div>
-
-      {/* Day cards */}
-      <div className="px-4 mt-4 space-y-3">
+      <div role="tablist" aria-label="Jours de la semaine" className="mt-5 grid grid-cols-7 gap-1.5">
         {days.map((day) => {
-          const dateStr = format(day, "yyyy-MM-dd");
-          const dayMeals = meals.filter((m) => m.date === dateStr);
-          const isToday = dateStr === today;
-          const isSelected = selectedDay === dateStr;
-          const dayCalories = dayMeals.reduce((sum, m) => sum + (m.calories || 0) * m.planned_portions, 0);
-
+          const on = day === selected;
+          const planned = mealsOf(day).length > 0;
           return (
-            <div key={dateStr}>
-              <button
-                onClick={() => setSelectedDay(isSelected ? null : dateStr)}
-                className={`w-full rounded-xl p-3 text-left transition-colors ${
-                  isToday
-                    ? "bg-primary-50 border-2 border-primary-500"
-                    : "bg-white border border-gray-100"
-                }`}
-              >
-                <div className="flex items-center justify-between">
-                  <div className="flex items-center gap-3">
-                    <div
-                      className={`w-10 h-10 rounded-lg flex items-center justify-center text-sm font-bold ${
-                        isToday
-                          ? "bg-primary-500 text-white"
-                          : "bg-gray-100 text-gray-700"
-                      }`}
-                    >
-                      {format(day, "d")}
-                    </div>
-                    <div>
-                      <p className={`text-sm font-medium capitalize ${isToday ? "text-primary-700" : "text-gray-900"}`}>
-                        {format(day, "EEEE", { locale: fr })}
-                      </p>
-                      <p className="text-xs text-gray-500">
-                        {dayMeals.length} repas
-                      </p>
-                    </div>
-                  </div>
-                  <div className="flex items-center gap-1">
-                    <Flame size={14} className="text-orange-500" />
-                    <span className="text-sm font-medium text-orange-600">
-                      {Math.round(dayCalories)} kcal
-                    </span>
-                  </div>
-                </div>
-
-                {/* Meal type pills */}
-                {dayMeals.length > 0 && (
-                  <div className="flex flex-wrap gap-1 mt-2">
-                    {dayMeals.map((meal) => {
-                      const type = MEAL_TYPES.find((t) => t.value === meal.meal_type);
-                      return (
-                        <span
-                          key={meal.id}
-                          className={`text-[10px] px-2 py-0.5 rounded-full ${type?.color || "bg-gray-100 text-gray-600"}`}
-                        >
-                          {meal.recipe_name}
-                        </span>
-                      );
-                    })}
-                  </div>
-                )}
-              </button>
-
-              {isSelected && dateStr <= today && <Link href={`/journal-alimentaire?date=${dateStr}`}
-                className="my-2 inline-block rounded-lg bg-white px-3 py-2 text-sm font-medium text-primary-700">
-                Voir ou saisir les aliments consommés
-              </Link>}
-              {/* Expanded day detail */}
-              {isSelected && dayMeals.length > 0 && (
-                <div className="mt-1 space-y-2 pl-2">
-                  {dayMeals.map((meal) => {
-                    const type = MEAL_TYPES.find((t) => t.value === meal.meal_type);
-                    return (
-                      <div
-                        key={meal.id}
-                        className="bg-white rounded-lg p-3 flex items-center justify-between border border-gray-100"
-                      >
-                        <div>
-                          <span
-                            className={`text-[10px] px-2 py-0.5 rounded-full ${type?.color || "bg-gray-100 text-gray-600"}`}
-                          >
-                            {type?.label || meal.meal_type}
-                          </span>
-                          <p className="font-medium text-sm text-gray-900 mt-1">{meal.recipe_name}</p>
-                          <div className="flex gap-3 mt-1">
-                            <span className="text-xs text-gray-500">
-                              {Math.round(meal.calories)} kcal / portion
-                            </span>
-                            {meal.prep_time && (
-                              <span className="text-xs text-gray-500 flex items-center gap-0.5">
-                                <Clock size={10} /> {(meal.prep_time || 0) + (meal.cook_time || 0)} min
-                              </span>
-                            )}
-                            <span className="text-xs text-gray-500 flex items-center gap-0.5">
-                              <Users size={10} /> {meal.planned_portions.toLocaleString("fr-FR")} portion(s) prévue(s)
-                            </span>
-                          </div>
-                          {dateStr <= today && <MealConsumption key={meal.id} id={meal.id} planned={meal.planned_portions} portions={meal.consumed_portions} onChange={loadMeals} />}
-                        </div>
-                        <button
-                          aria-label="Supprimer le repas" disabled={meal.consumed_portions > 0}
-                          onClick={() => removeMeal(meal.id)}
-                          className="text-red-400 hover:text-red-600 p-1"
-                        >
-                          <X size={16} />
-                        </button>
-                      </div>
-                    );
-                  })}
-                </div>
-              )}
-            </div>
+            <button
+              key={day}
+              type="button"
+              role="tab"
+              aria-selected={on}
+              aria-label={`${capitalize(format(parseISO(day), "EEEE d MMMM", { locale: fr }))}${planned ? ", repas prévus" : ""}${day === today ? ", aujourd’hui" : ""}`}
+              onClick={() => setPickedDay(day)}
+              className={`flex h-[72px] flex-col items-center justify-center gap-0.5 rounded-[18px] transition active:scale-95 ${
+                on ? "bg-primary-500 text-white" : "bg-white text-ink dark:bg-gray-900 dark:text-white"
+              } ${day === today && !on ? "ring-[1.5px] ring-inset ring-primary-500" : ""}`}
+            >
+              <span className="text-[11px] font-medium opacity-80">{capitalize(format(parseISO(day), "EEE", { locale: fr })).replace(".", "")}</span>
+              <span className="font-numeric text-[17px] font-semibold">{format(parseISO(day), "d")}</span>
+              <span aria-hidden="true" className={`h-[5px] w-[5px] rounded-full ${planned ? (on ? "bg-white" : "bg-primary-500") : "bg-transparent"}`} />
+            </button>
           );
         })}
       </div>
+
+      <section aria-labelledby="jour" className="mt-6 flex flex-col gap-3">
+        <div className="flex items-baseline justify-between gap-3">
+          <h2 id="jour" className="font-display text-xl font-semibold">
+            {selected === today ? "Aujourd’hui" : capitalize(format(parseISO(selected), "EEEE d MMMM", { locale: fr }))}
+          </h2>
+          {!loading && dayMeals.length > 0 && <span className="font-numeric text-[13px] text-muted dark:text-gray-400">{kcal(dayKcal)} kcal</span>}
+        </div>
+
+        {loading ? (
+          [0, 1].map((i) => <div key={i} aria-hidden="true" className="h-[80px] animate-shimmer rounded-[20px] bg-white dark:bg-gray-900" />)
+        ) : (
+          <ul className="flex flex-col gap-2.5" aria-busy={loading}>
+            {dayMeals.map((meal) => {
+              const eaten = meal.consumed_portions > 0;
+              const pending = canEat && !eaten;
+              return (
+                <li
+                  key={meal.id}
+                  className={`flex items-center gap-3.5 rounded-[20px] bg-white p-3.5 dark:bg-gray-900 ${
+                    pending && meal.meal_type === "diner" && selected === today ? "ring-2 ring-inset ring-primary-500" : ""
+                  }`}
+                >
+                  <button type="button" onClick={() => setRecipe({ id: meal.recipe_id, portions: meal.consumed_portions || meal.planned_portions })} className="flex min-w-0 flex-1 items-center text-left">
+                    <span className="flex min-w-0 flex-col gap-0.5 pl-0.5">
+                      <span className="text-xs font-semibold text-primary-700 dark:text-primary-300">{MEAL_LABELS[meal.meal_type] ?? meal.meal_type}</span>
+                      <span className="line-clamp-2 text-[15px] font-semibold leading-snug">{meal.recipe_name}</span>
+                      <span className="whitespace-nowrap text-xs text-muted dark:text-gray-400">
+                        {portionsLabel(meal.consumed_portions || meal.planned_portions)} · {kcal(meal.calories * (meal.consumed_portions || meal.planned_portions))} kcal
+                      </span>
+                    </span>
+                  </button>
+                  {eaten ? (
+                    <span className="inline-flex shrink-0 items-center gap-1 text-xs font-semibold text-primary-500 dark:text-primary-300">
+                      <Check size={16} strokeWidth={2.5} aria-hidden="true" /> Mangé
+                    </span>
+                  ) : canEat ? (
+                    <button type="button" onClick={() => savePortions(meal, meal.planned_portions)} className="h-10 shrink-0 rounded-full bg-primary-500 px-3.5 text-[13px] font-semibold text-white active:scale-[0.97]">
+                      J’ai mangé
+                    </button>
+                  ) : null}
+                  <button type="button" onClick={() => setActionsMeal(meal)} aria-label={`Options de ${meal.recipe_name}`} className="-mr-1 flex h-10 w-8 shrink-0 items-center justify-center rounded-full text-muted dark:text-gray-400">
+                    <MoreHorizontal size={20} aria-hidden="true" />
+                  </button>
+                </li>
+              );
+            })}
+            {dayMeals.length === 0 && (
+              <li className="rounded-[20px] bg-white px-4 py-5 text-center text-sm text-muted dark:bg-gray-900 dark:text-gray-400">Rien de prévu ce jour-là.</li>
+            )}
+          </ul>
+        )}
+
+        <div className="flex gap-2.5">
+          <button
+            type="button"
+            onClick={() => setSearchOpen(true)}
+            className="flex h-[52px] flex-1 items-center justify-center gap-2 rounded-[20px] border-[1.5px] border-dashed border-warm-500 text-sm font-semibold text-ink dark:border-gray-600 dark:text-white"
+          >
+            <Plus size={18} aria-hidden="true" /> Ajouter un repas
+          </button>
+          {canEat && (
+            <Link href={`/journal-alimentaire?date=${selected}`} className="flex h-[52px] items-center justify-center gap-2 rounded-[20px] bg-white px-4 text-sm font-semibold dark:bg-gray-900">
+              <NotebookPen size={18} className="text-primary-500 dark:text-primary-300" aria-hidden="true" /> Journal
+            </Link>
+          )}
+        </div>
+      </section>
+
+      <section aria-label="Bilan de la semaine" className="mt-6 flex flex-col gap-3.5 rounded-card bg-ink p-[18px] text-white dark:bg-[#0B100D] dark:ring-1 dark:ring-white/10">
+        <div className="flex items-baseline justify-between gap-3">
+          <span className="text-[15px] font-semibold">Semaine du {format(parseISO(weekStart), "d MMM", { locale: fr })}</span>
+          <span className="text-[13px] text-warm-400">
+            {loading ? "…" : `${meals.length} repas prévu${meals.length > 1 ? "s" : ""}`}
+          </span>
+        </div>
+        {!loading && plannedDays > 0 && (
+          <span className="font-numeric text-[13px] text-warm-400">≈ {kcal(weekKcal / plannedDays)} kcal prévues par jour planifié</span>
+        )}
+        <Link href="/liste-courses" className="flex h-12 items-center justify-center gap-2 rounded-full bg-white text-[15px] font-semibold text-ink">
+          <ShoppingCart size={18} aria-hidden="true" />
+          Liste de courses{toBuy?.week === weekStart ? ` · ${toBuy.count} article${toBuy.count > 1 ? "s" : ""}` : ""}
+        </Link>
+        <Link href="/pense-bete" className="flex h-11 items-center justify-center gap-2 text-sm font-semibold text-warm-300">
+          <ClipboardList size={16} aria-hidden="true" /> Pense-bête
+        </Link>
+      </section>
+
+      <MealActionsSheet
+        meal={actionsMeal}
+        canEat={actionsMeal ? actionsMeal.date <= today : false}
+        onClose={() => setActionsMeal(null)}
+        onOpenRecipe={(meal) => { setActionsMeal(null); setRecipe({ id: meal.recipe_id, portions: meal.consumed_portions || meal.planned_portions }); }}
+        onSavePortions={(meal, portions) => { setActionsMeal(null); savePortions(meal as Meal, portions); }}
+        onRemove={(meal) => removeMeal(meal as Meal)}
+      />
+      <RecipeSheet recipeId={recipe?.id ?? null} portions={recipe?.portions} onClose={() => setRecipe(null)} />
+      <RecipeSearchSheet
+        open={searchOpen}
+        today={today}
+        days={days}
+        initialDay={selected}
+        onClose={() => setSearchOpen(false)}
+        onPlanned={(message) => { setToast({ message, actions: [] }); reload(); }}
+      />
+      <Toast message={toast?.message ?? null} detail={toast?.detail} actions={toast?.actions} onDismiss={dismissToast} />
     </div>
   );
 }

@@ -2,6 +2,7 @@
 
 import { useState } from "react";
 import { apiUrl } from "@/lib/api";
+import { unitLabel } from "@/lib/units";
 
 export function MealConsumption({ id, portions, planned, onChange }: {
   id: number;
@@ -64,7 +65,7 @@ export function pantryNotice(portions: number, pantry?: PantryChange): string {
     ? ` Non remis (stock passé dans une autre unité) : ${pantry.not_restored.join(", ")}.` : "";
   if (portions === 0) return `Les ingrédients retirés du garde-manger y ont été remis.${notRestored}`;
   const parts = (pantry.deducted ?? []).filter(d => d.amount > 0)
-    .map(d => `${d.amount.toLocaleString("fr-FR")} ${d.unit} de ${d.name}`);
+    .map(d => `${d.amount.toLocaleString("fr-FR")} ${unitLabel(d.unit, d.amount)} de ${d.name}`);
   const lines: string[] = [];
   if (parts.length) lines.push(`Retiré du garde-manger : ${parts.join(", ")}.`);
   if (pantry.not_converted?.length) lines.push(`Non déduit (unité incompatible) : ${pantry.not_converted.join(", ")}.`);

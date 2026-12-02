@@ -6,6 +6,7 @@ import { addDays, format, parseISO } from "date-fns";
 import { fr } from "date-fns/locale";
 import { apiUrl } from "@/lib/api";
 import { BottomSheet } from "@/components/ui/BottomSheet";
+import { capitalize } from "@/lib/units";
 
 interface Recipe {
   id: number;
@@ -29,9 +30,13 @@ const chip = (on: boolean) =>
     : "border-[1.5px] border-warm-300 bg-white text-ink dark:border-gray-700 dark:bg-gray-900 dark:text-white"}`;
 
 /** Recherche d'une recette puis ajout au planning (jour et repas) dans le même panneau. */
-export function RecipeSearchSheet({ open, today, onClose, onPlanned }: {
+export function RecipeSearchSheet({ open, today, days: dayOptions, initialDay, onClose, onPlanned }: {
   open: boolean;
   today: string;
+  /** Jours proposés (par défaut : aujourd'hui et les 6 suivants) */
+  days?: string[];
+  /** Jour présélectionné (par défaut : le premier proposé) */
+  initialDay?: string;
   onClose: () => void;
   onPlanned: (message: string) => void;
 }) {
@@ -94,7 +99,8 @@ export function RecipeSearchSheet({ open, today, onClose, onPlanned }: {
     }
   };
 
-  const days = Array.from({ length: 7 }, (_, i) => format(addDays(parseISO(today), i), "yyyy-MM-dd"));
+  const days = dayOptions ?? Array.from({ length: 7 }, (_, i) => format(addDays(parseISO(today), i), "yyyy-MM-dd"));
+  const startDay = initialDay && days.includes(initialDay) ? initialDay : days[0];
 
   return (
     <BottomSheet open={open} title={selected ? "Ajouter au planning" : "Rechercher une recette"} onClose={close}>
@@ -116,7 +122,7 @@ export function RecipeSearchSheet({ open, today, onClose, onPlanned }: {
           <ul className="divide-y divide-warm-100 dark:divide-gray-800">
             {recipes.map((recipe) => (
               <li key={recipe.id} className="flex items-center gap-2 py-1">
-                <button type="button" onClick={() => { setSelected(recipe); setDay(today); }} className="flex min-h-[52px] flex-1 flex-col justify-center text-left">
+                <button type="button" onClick={() => { setSelected(recipe); setDay(startDay); }} className="flex min-h-[52px] flex-1 flex-col justify-center text-left">
                   <span className="text-[15px] font-semibold text-ink dark:text-white">{recipe.name}</span>
                   <span className="flex items-center gap-2 text-xs text-muted dark:text-gray-400">
                     {Math.round(recipe.calories / Math.max(recipe.servings || 1, 1))} kcal / portion
@@ -146,7 +152,7 @@ export function RecipeSearchSheet({ open, today, onClose, onPlanned }: {
             <div className="-mx-5 flex gap-2 overflow-x-auto px-5 scrollbar-hide">
               {days.map((value) => (
                 <button key={value} type="button" aria-pressed={value === day} onClick={() => setDay(value)} className={chip(value === day)}>
-                  {value === today ? "Aujourd’hui" : format(parseISO(value), "EEE d", { locale: fr })}
+                  {value === today ? "Aujourd’hui" : capitalize(format(parseISO(value), "EEE d", { locale: fr }).replace(".", ""))}
                 </button>
               ))}
             </div>
