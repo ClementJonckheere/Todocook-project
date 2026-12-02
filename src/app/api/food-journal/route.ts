@@ -1,11 +1,29 @@
 import { NextResponse } from "next/server";
+import type { PoolClient } from "pg";
 import { getAuthUser, UNAUTHENTICATED_RESPONSE } from "@/lib/auth";
-import { query } from "@/lib/db";
+import { getPool, query } from "@/lib/db";
 import { parseJsonBody, parseQuery } from "@/lib/api-validation";
 import { hasNutrition } from "@/lib/open-food-facts";
+import { restorePantry, syncPantryWithJournalEntry } from "@/lib/pantry-sync";
 import { dateQuerySchema, foodJournalCreateSchema, foodJournalUpdateSchema, idQuerySchema } from "@/lib/schemas";
 
 export const dynamic = "force-dynamic";
+
+/** Exécute `work` dans une transaction ; ROLLBACK en cas d'erreur ou si `work` le demande. */
+async function inTransaction<T>(work: (client: PoolClient) => Promise<{ commit: boolean; result: T }>): Promise<T> {
+  const client = await (await getPool()).connect();
+  try {
+    await client.query("BEGIN");
+    const { commit, result } = await work(client);
+    await client.query(commit ? "COMMIT" : "ROLLBACK");
+    return result;
+  } catch (error) {
+    await client.query("ROLLBACK").catch(() => undefined);
+    throw error;
+  } finally {
+    client.release();
+  }
+}
 
 export async function GET(request: Request) {
   const user = await getAuthUser(request);
@@ -14,7 +32,7 @@ export async function GET(request: Request) {
   if (parsed.response) return parsed.response;
   const day = parsed.data.date;
   const result = await query(
-    `SELECT id, name, brand, grams, meal_type, calories_100g, protein_100g, carbs_100g, fat_100g
+    `SELECT id, ingredient_id, name, brand, grams, meal_type, calories_100g, protein_100g, carbs_100g, fat_100g, from_pantry
      FROM food_journal WHERE user_id = $1 AND date = $2 ORDER BY id`, [user.id, day]
   );
   return NextResponse.json(result.rows);
@@ -27,15 +45,24 @@ export async function POST(request: Request) {
   if (parsed.response) return parsed.response;
   const body = parsed.data;
   const params = [user.id, body.entry_key, body.date, body.meal_type, body.grams, body.ingredient_id];
-  const inserted = await query(
-    `INSERT INTO food_journal(user_id, entry_key, date, meal_type, grams, ingredient_id, name, brand,
-        calories_100g, protein_100g, carbs_100g, fat_100g)
-     SELECT $1, $2, $3, $4, $5, id, name, brand, calories, protein, carbs, fat
-     FROM ingredients WHERE id = $6 AND calories IS NOT NULL AND protein IS NOT NULL
-       AND carbs IS NOT NULL AND fat IS NOT NULL
-     ON CONFLICT (user_id, entry_key) DO NOTHING RETURNING id`, params
-  );
-  if (inserted.rowCount) return NextResponse.json(inserted.rows[0], { status: 201 });
+
+  // Saisie et retrait du garde-manger ensemble : tout ou rien
+  const created = await inTransaction(async (client) => {
+    const inserted = await client.query<{ id: number }>(
+      `INSERT INTO food_journal(user_id, entry_key, date, meal_type, grams, ingredient_id, name, brand,
+          calories_100g, protein_100g, carbs_100g, fat_100g, from_pantry)
+       SELECT $1, $2, $3, $4, $5, id, name, brand, calories, protein, carbs, fat, $7
+       FROM ingredients WHERE id = $6 AND calories IS NOT NULL AND protein IS NOT NULL
+         AND carbs IS NOT NULL AND fat IS NOT NULL
+       ON CONFLICT (user_id, entry_key) DO NOTHING RETURNING id`, [...params, body.from_pantry ?? false]
+    );
+    if (!inserted.rowCount) return { commit: false, result: null };
+    const pantry = await syncPantryWithJournalEntry(client, inserted.rows[0].id, user.id);
+    return { commit: true, result: { id: inserted.rows[0].id, pantry } };
+  });
+  if (created) return NextResponse.json(created, { status: 201 });
+
+  // Renvoi de la même saisie (coupure réseau) : rien n'est retiré une seconde fois
   const previous = await query(
     "SELECT id FROM food_journal WHERE user_id=$1 AND entry_key=$2 AND date=$3 AND meal_type=$4 AND grams=$5 AND ingredient_id=$6", params
   );
@@ -57,10 +84,17 @@ export async function PATCH(request: Request) {
   const parsed = await parseJsonBody(request, foodJournalUpdateSchema);
   if (parsed.response) return parsed.response;
   const body = parsed.data;
-  const result = await query("UPDATE food_journal SET grams=$3, meal_type=$4 WHERE user_id=$1 AND id=$2",
-    [user.id, body.id, body.grams, body.meal_type]);
-  if (!result.rowCount) return NextResponse.json({ error: "Aliment introuvable." }, { status: 404 });
-  return NextResponse.json({ success: true });
+  // Nouvelle quantité (ou choix « pris dans le garde-manger ») : le retrait est recalculé
+  const pantry = await inTransaction(async (client) => {
+    const result = await client.query(
+      "UPDATE food_journal SET grams=$3, meal_type=$4, from_pantry=COALESCE($5, from_pantry) WHERE user_id=$1 AND id=$2",
+      [user.id, body.id, body.grams, body.meal_type, body.from_pantry ?? null]
+    );
+    if (!result.rowCount) return { commit: false, result: null };
+    return { commit: true, result: await syncPantryWithJournalEntry(client, body.id, user.id) };
+  });
+  if (!pantry) return NextResponse.json({ error: "Aliment introuvable." }, { status: 404 });
+  return NextResponse.json({ success: true, pantry });
 }
 
 export async function DELETE(request: Request) {
@@ -69,6 +103,13 @@ export async function DELETE(request: Request) {
   const parsed = parseQuery(request, idQuerySchema);
   if (parsed.response) return parsed.response;
   const { id } = parsed.data;
-  await query("DELETE FROM food_journal WHERE user_id=$1 AND id=$2", [user.id, id]);
+  // Ce qui avait été retiré du garde-manger y est remis
+  await inTransaction(async (client) => {
+    const { rows } = await client.query<{ pantry_deducted: Record<string, number> }>(
+      "DELETE FROM food_journal WHERE user_id=$1 AND id=$2 RETURNING pantry_deducted", [user.id, id]
+    );
+    if (rows[0]) await restorePantry(client, rows[0].pantry_deducted, user.id);
+    return { commit: true, result: null };
+  });
   return NextResponse.json({ success: true });
 }

@@ -48,10 +48,8 @@ export async function syncPantryWithMeal(
   );
   if (!plans[0]) return { deducted: [], not_converted: [] };
 
-  // 1. Remise en stock de la déduction précédente (articles supprimés entre-temps : ignorés)
-  for (const [pantryItemId, amount] of Object.entries(plans[0].pantry_deducted ?? {})) {
-    await client.query("UPDATE pantry_items SET quantity = quantity + $1 WHERE id = $2 AND user_id = $3", [amount, Number(pantryItemId), userId]);
-  }
+  // 1. Remise en stock de la déduction précédente
+  await restorePantry(client, plans[0].pantry_deducted, userId);
 
   const deducted: Record<string, number> = {};
   const changes: PantryChange[] = [];
@@ -94,5 +92,57 @@ export async function syncPantryWithMeal(
   }
 
   await client.query("UPDATE meal_plans SET pantry_deducted = $1 WHERE id = $2", [JSON.stringify(deducted), mealPlanId]);
+  return { deducted: changes, not_converted: notConverted };
+}
+
+/** Remet en stock une déduction enregistrée (articles supprimés du garde-manger entre-temps : ignorés). */
+export async function restorePantry(client: PoolClient, deducted: Record<string, number> | null | undefined, userId: number): Promise<void> {
+  for (const [pantryItemId, amount] of Object.entries(deducted ?? {})) {
+    await client.query("UPDATE pantry_items SET quantity = quantity + $1 WHERE id = $2 AND user_id = $3", [amount, Number(pantryItemId), userId]);
+  }
+}
+
+/**
+ * Même principe pour une saisie du journal alimentaire (dans la transaction de l'appelant) :
+ * la déduction précédente est remise en stock, puis, si l'aliment est « pris dans le garde-manger »,
+ * ses grammes sont retirés (convertis dans l'unité du stock, jamais sous zéro).
+ */
+export async function syncPantryWithJournalEntry(client: PoolClient, entryId: number, userId: number): Promise<PantrySyncResult> {
+  const { rows: entries } = await client.query<{ grams: number; ingredient_id: number | null; from_pantry: boolean; pantry_deducted: Record<string, number> }>(
+    "SELECT grams, ingredient_id, from_pantry, pantry_deducted FROM food_journal WHERE id = $1 AND user_id = $2 FOR UPDATE",
+    [entryId, userId]
+  );
+  const entry = entries[0];
+  if (!entry) return { deducted: [], not_converted: [] };
+  await restorePantry(client, entry.pantry_deducted, userId);
+
+  const deducted: Record<string, number> = {};
+  const changes: PantryChange[] = [];
+  const notConverted: string[] = [];
+  if (entry.from_pantry && entry.ingredient_id !== null) {
+    const { rows } = await client.query<{ pantry_id: number; stock: number; stock_unit: string | null; name: string; unit: string | null; barcode: string | null }>(
+      `SELECT pi.id AS pantry_id, pi.quantity AS stock, pi.unit AS stock_unit, i.name, i.unit, i.barcode
+       FROM pantry_items pi JOIN ingredients i ON i.id = pi.ingredient_id
+       WHERE pi.user_id = $1 AND pi.ingredient_id = $2
+       FOR UPDATE OF pi`,
+      [userId, entry.ingredient_id]
+    );
+    const item = rows[0];
+    if (item) {
+      const stockUnit = item.stock_unit || "g";
+      const needed = convertQuantity({ name: item.name, unit: item.unit ?? "g", barcode: item.barcode }, entry.grams, "g", stockUnit);
+      if (needed === null) {
+        notConverted.push(item.name);
+      } else {
+        const amount = round(Math.min(Math.max(item.stock, 0), needed));
+        if (amount > 0) {
+          await client.query("UPDATE pantry_items SET quantity = quantity - $1 WHERE id = $2", [amount, item.pantry_id]);
+          deducted[item.pantry_id] = amount;
+          changes.push({ name: item.name, amount, unit: stockUnit });
+        }
+      }
+    }
+  }
+  await client.query("UPDATE food_journal SET pantry_deducted = $1 WHERE id = $2", [JSON.stringify(deducted), entryId]);
   return { deducted: changes, not_converted: notConverted };
 }
