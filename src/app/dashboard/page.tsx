@@ -7,6 +7,7 @@ import { format, addDays, startOfWeek } from "date-fns";
 import { fr } from "date-fns/locale";
 import { MealConsumption } from "@/components/MealConsumption";
 import { apiUrl } from "@/lib/api";
+import { useToday } from "@/lib/use-today";
 
 interface User {
   id: number;
@@ -68,7 +69,7 @@ export default function DashboardPage() {
   const [showCalendar, setShowCalendar] = useState(false);
   const [calendarMonth, setCalendarMonth] = useState(new Date());
 
-  const today = format(new Date(), "yyyy-MM-dd");
+  const today = useToday();
 
   const loadTodayData = useCallback(async () => {
     try {
@@ -421,7 +422,7 @@ function WeekOverview() {
   }, []);
 
   const days = Array.from({ length: 7 }, (_, i) => addDays(monday, i));
-  const today = format(new Date(), "yyyy-MM-dd");
+  const today = useToday();
 
   return (
     <div className="flex gap-2 overflow-x-auto scrollbar-hide pb-2">

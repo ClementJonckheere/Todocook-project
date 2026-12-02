@@ -11,6 +11,7 @@ import {
   Calculator, RefreshCw, BookOpen,
 } from "lucide-react";
 import { apiUrl } from "@/lib/api";
+import { format } from "date-fns";
 import { useTheme } from "@/contexts/ThemeContext";
 import {
   ACTIVITY_LEVELS,
@@ -66,7 +67,7 @@ export default function ProfilePage() {
   useEffect(() => {
     Promise.all([
       fetch(apiUrl("/api/users")).then((r) => r.json()),
-      fetch(apiUrl("/api/daily-logs?days=30")).then((r) => r.json()),
+      fetch(apiUrl(`/api/daily-logs?days=30&end=${format(new Date(), "yyyy-MM-dd")}`)).then((r) => r.json()),
     ]).then(([userData, logsData]) => {
       setUser(userData);
       setForm(userData);

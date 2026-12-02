@@ -2,10 +2,10 @@
 
 import { FormEvent, useEffect, useRef, useState } from "react";
 import Link from "next/link";
-import { format } from "date-fns";
 import { apiUrl } from "@/lib/api";
 import { MEAL_LABELS, validFoodAmount, type MealType } from "@/lib/food-journal";
 import { hasNutrition } from "@/lib/open-food-facts";
+import { useToday } from "@/lib/use-today";
 
 interface Food {
   id: number;
@@ -36,7 +36,7 @@ function label(food: Pick<Food, "name" | "brand">) {
 const fieldClass = "mt-1 w-full rounded-lg border bg-white px-3 py-2 dark:border-gray-600 dark:bg-gray-800";
 
 export function FoodJournal({ initialFood, initialDate }: { initialFood: Food | null; initialDate: string | null }) {
-  const today = format(new Date(), "yyyy-MM-dd");
+  const today = useToday();
   const [day, setDay] = useState(initialDate && initialDate <= today ? initialDate : today);
   return (
     <section className="space-y-4 px-4 pb-24 pt-8 text-gray-900 dark:text-white">

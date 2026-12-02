@@ -69,6 +69,18 @@ Tables et vues utiles pour l'analyse SQL :
 
 Toutes les colonnes `date` sont de type `DATE`.
 
+### Dates et fuseau horaire
+
+- Les jours (planning, journal, totaux) sont des dates calendaires **dans le fuseau de l'utilisateur** :
+  c'est toujours le client (web ou mobile) qui calcule « aujourd'hui » et l'envoie à l'API
+  (`date`, `startDate`/`endDate`, `end` pour `/api/daily-logs?days=N`). Le serveur n'utilise jamais
+  `CURRENT_DATE`, qui dépend du fuseau du serveur Postgres.
+- Le driver renvoie les colonnes `DATE` telles quelles (`AAAA-MM-JJ`), sans conversion en objet `Date`.
+- Quand le client ne fournit pas de date (ancienne version de l'application, données de démo), le serveur
+  utilise le fuseau `APP_TIMEZONE` (par défaut `Europe/Paris`, `src/lib/timezone.ts`).
+- Les écrans qui restent ouverts passent au jour suivant à minuit et au retour de l'application au premier
+  plan (`useToday`, web et mobile).
+
 ## Authentification
 
 - Sessions opaques stockées en base (`sessions`, seule l'empreinte SHA-256 du token est conservée),
