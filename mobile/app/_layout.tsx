@@ -20,9 +20,10 @@ export default function RootLayout() {
 
   useEffect(() => {
     if (!ready) return;
-    const onLogin = segments[0] === "login";
-    if (!hasSession() && !onLogin) router.replace("/login");
-    if (hasSession() && onLogin) router.replace("/(tabs)");
+    // Écrans accessibles sans session
+    const onPublicScreen = segments[0] === "login" || segments[0] === "inscription";
+    if (!hasSession() && !onPublicScreen) router.replace("/login");
+    if (hasSession() && onPublicScreen) router.replace("/(tabs)");
   }, [ready, segments, router]);
 
   if (!ready) {
@@ -39,6 +40,7 @@ export default function RootLayout() {
       <Stack screenOptions={{ headerShown: false }}>
         <Stack.Screen name="(tabs)" />
         <Stack.Screen name="login" />
+        <Stack.Screen name="inscription" options={{ animation: "slide_from_right" }} />
         <Stack.Screen
           name="creation-recette"
           options={{

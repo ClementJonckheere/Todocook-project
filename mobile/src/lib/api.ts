@@ -114,6 +114,39 @@ export async function login(email: string, password: string): Promise<void> {
   await saveSession(data.token);
 }
 
+export interface RegisterInput {
+  first_name: string;
+  last_name: string;
+  email: string;
+  password: string;
+}
+
+/**
+ * Inscription : même route que le site ; le serveur ouvre directement une session mobile
+ * et renvoie son token. Les erreurs de validation (email déjà utilisé…) sont renvoyées telles quelles.
+ */
+export async function register(input: RegisterInput): Promise<void> {
+  const res = await fetch(apiUrl("/api/auth/register"), {
+    method: "POST",
+    headers: { "Content-Type": "application/json", "X-Client": "mobile" },
+    body: JSON.stringify(input),
+  });
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok || !data.token) {
+    const first = data.errors?.[0];
+    throw new RegisterError(first?.message || data.error || "Inscription impossible", first?.field);
+  }
+  await saveSession(data.token);
+}
+
+/** Erreur d'inscription, avec le champ concerné quand le serveur le précise (ex. « email »). */
+export class RegisterError extends Error {
+  constructor(message: string, readonly field?: string) {
+    super(message);
+    this.name = "RegisterError";
+  }
+}
+
 export async function logout(): Promise<void> {
   try {
     await apiRequest(apiUrl("/api/auth/logout"), { method: "POST" });
