@@ -213,7 +213,7 @@ export default function CalendrierPage() {
                               <Users size={10} /> {meal.planned_portions.toLocaleString("fr-FR")} portion(s) prévue(s)
                             </span>
                           </div>
-                          {dateStr <= today && <MealConsumption key={meal.consumed_portions} id={meal.id} planned={meal.planned_portions} portions={meal.consumed_portions} onChange={loadMeals} />}
+                          {dateStr <= today && <MealConsumption key={meal.id} id={meal.id} planned={meal.planned_portions} portions={meal.consumed_portions} onChange={loadMeals} />}
                         </div>
                         <button
                           aria-label="Supprimer le repas" disabled={meal.consumed_portions > 0}

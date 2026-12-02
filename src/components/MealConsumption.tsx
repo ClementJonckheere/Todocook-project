@@ -12,9 +12,17 @@ export function MealConsumption({ id, portions, planned, onChange }: {
   const [amount, setAmount] = useState(String(portions || planned));
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
+  const [notice, setNotice] = useState("");
+  // Les portions consommées ont changé (après enregistrement) : on resynchronise le champ
+  const [syncedPortions, setSyncedPortions] = useState(portions);
+  if (syncedPortions !== portions) {
+    setSyncedPortions(portions);
+    setAmount(String(portions || planned));
+  }
   const save = async (value: number) => {
     setBusy(true);
     setError("");
+    setNotice("");
     try {
       const response = await fetch(apiUrl("/api/meal-plans"), {
         method: "PATCH",
@@ -22,6 +30,7 @@ export function MealConsumption({ id, portions, planned, onChange }: {
         body: JSON.stringify({ id, portions: value }),
       });
       if (!response.ok) throw new Error();
+      setNotice(pantryNotice(value, (await response.json().catch(() => ({}))).pantry));
       await onChange();
     } catch {
       setError("Le journal n’a pas pu être mis à jour. Réessaie.");
@@ -40,7 +49,22 @@ export function MealConsumption({ id, portions, planned, onChange }: {
         </button>
         {portions > 0 && <button disabled={busy} onClick={() => save(0)} className="underline">Annuler la consommation</button>}
       </div>
+      {notice && <p className="text-gray-500">{notice}</p>}
       {error && <p role="alert">{error}</p>}
     </div>
   );
+}
+
+type PantryChange = { deducted?: { name: string; amount: number; unit: string }[]; not_converted?: string[] };
+
+/** Résumé des mouvements du garde-manger renvoyés par PATCH /api/meal-plans. */
+export function pantryNotice(portions: number, pantry?: PantryChange): string {
+  if (!pantry) return "";
+  if (portions === 0) return "Les ingrédients retirés du garde-manger y ont été remis.";
+  const parts = (pantry.deducted ?? []).filter(d => d.amount > 0)
+    .map(d => `${d.amount.toLocaleString("fr-FR")} ${d.unit} de ${d.name}`);
+  const lines: string[] = [];
+  if (parts.length) lines.push(`Retiré du garde-manger : ${parts.join(", ")}.`);
+  if (pantry.not_converted?.length) lines.push(`Non déduit (unité incompatible) : ${pantry.not_converted.join(", ")}.`);
+  return lines.join(" ");
 }

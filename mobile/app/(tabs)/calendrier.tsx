@@ -197,7 +197,7 @@ export default function CalendrierScreen() {
                         {/* On ne peut déclarer avoir mangé qu'un repas d'aujourd'hui ou d'un jour passé */}
                         {isPastOrToday && (
                           <MealConsumption
-                            key={meal.consumed_portions}
+                            key={meal.id}
                             id={meal.id}
                             planned={meal.planned_portions}
                             consumed={meal.consumed_portions}

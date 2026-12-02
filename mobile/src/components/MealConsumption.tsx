@@ -3,6 +3,7 @@ import { View, Text, TouchableOpacity, StyleSheet, ActivityIndicator } from "rea
 import { Ionicons } from "@expo/vector-icons";
 import { apiRequest, apiUrl } from "../lib/api";
 import { formatNumber, parseDecimal, validPortions } from "../lib/food-journal";
+import { pantryNotice } from "../lib/pantry-notice";
 import { colors } from "../theme/colors";
 import { PortionStepper } from "./PortionStepper";
 
@@ -19,17 +20,26 @@ export function MealConsumption({ id, planned, consumed, onChange }: {
   const [amount, setAmount] = useState(String(consumed || planned).replace(".", ","));
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
+  const [notice, setNotice] = useState("");
+  // Les portions consommées ont changé (après enregistrement) : on resynchronise le champ
+  const [syncedConsumed, setSyncedConsumed] = useState(consumed);
+  if (syncedConsumed !== consumed) {
+    setSyncedConsumed(consumed);
+    setAmount(String(consumed || planned).replace(".", ","));
+  }
   const value = parseDecimal(amount);
 
   const save = async (portions: number) => {
     setBusy(true);
     setError("");
+    setNotice("");
     try {
       const res = await apiRequest(apiUrl("/api/meal-plans"), {
         method: "PATCH",
         body: JSON.stringify({ id, portions }),
       });
       if (!res.ok) throw new Error();
+      setNotice(pantryNotice(portions, (await res.json().catch(() => ({}))).pantry));
       await onChange();
     } catch {
       setError("Le journal n'a pas pu être mis à jour. Réessaie.");
@@ -67,6 +77,7 @@ export function MealConsumption({ id, planned, consumed, onChange }: {
           <Text style={s.link}>Annuler la consommation</Text>
         </TouchableOpacity>
       )}
+      {notice ? <Text style={s.notice}>{notice}</Text> : null}
       {error ? <Text style={s.error}>{error}</Text> : null}
     </View>
   );
@@ -84,5 +95,6 @@ const s = StyleSheet.create({
   primaryText: { color: colors.white, fontWeight: "700", fontSize: 13 },
   disabled: { opacity: 0.5 },
   link: { fontSize: 12, color: colors.gray[500], textDecorationLine: "underline" },
+  notice: { fontSize: 12, color: colors.gray[500], marginTop: 4 },
   error: { fontSize: 12, color: colors.red[600] },
 });
