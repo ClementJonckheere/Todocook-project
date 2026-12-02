@@ -41,9 +41,14 @@ export async function GET(request: NextRequest) {
       "SELECT ingredient_id, quantity, unit FROM pantry_items WHERE user_id = $1 AND ingredient_id = ANY($2)",
       [userId, [...new Set(rows.map((row) => row.id))]]
     );
-    // Stock restant par ingrédient, dans l'unité du garde-manger : consommé une seule fois,
-    // même si l'ingrédient apparaît dans plusieurs unités (ex. g et pièce)
-    const stock = new Map(pantryRows.map((row) => [row.ingredient_id, { left: Number(row.quantity) || 0, unit: row.unit || "g" }]));
+    // Stock restant par ingrédient (frais et congelé), chaque ligne dans son unité : consommé une seule
+    // fois, même si l'ingrédient apparaît dans plusieurs unités (ex. g et pièce)
+    const stock = new Map<number, { left: number; unit: string }[]>();
+    for (const row of pantryRows) {
+      const lines = stock.get(row.ingredient_id) ?? [];
+      lines.push({ left: Number(row.quantity) || 0, unit: row.unit || "g" });
+      stock.set(row.ingredient_id, lines);
+    }
 
     const items = new Map<string, { id: number; name: string; category: string; unit: string;
       total_needed: number; in_pantry: number }>();
@@ -59,15 +64,17 @@ export async function GET(request: NextRequest) {
       items.set(key, item);
     }
     for (const item of items.values()) {
-      const available = stock.get(item.id);
-      if (!available || available.left <= 0) continue;
       const ingredient = rows.find((row) => row.id === item.id)!;
       const measure = { name: ingredient.name, unit: ingredient.unit, barcode: ingredient.barcode };
-      const inItemUnit = convertQuantity(measure, available.left, available.unit, item.unit);
-      if (inItemUnit === null) continue;
-      const used = Math.min(inItemUnit, item.total_needed);
-      item.in_pantry = used;
-      available.left -= convertQuantity(measure, used, item.unit, available.unit) ?? 0;
+      for (const available of stock.get(item.id) ?? []) {
+        const missing = item.total_needed - item.in_pantry;
+        if (missing <= 0 || available.left <= 0) continue;
+        const inItemUnit = convertQuantity(measure, available.left, available.unit, item.unit);
+        if (inItemUnit === null) continue;
+        const used = Math.min(inItemUnit, missing);
+        item.in_pantry += used;
+        available.left -= convertQuantity(measure, used, item.unit, available.unit) ?? 0;
+      }
     }
     const round = (value: number) => Math.round(value * 100) / 100;
     const shoppingList = Array.from(items.values(), (item) => ({

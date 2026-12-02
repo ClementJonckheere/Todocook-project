@@ -503,7 +503,7 @@ export async function seedDemoUser(email: string, password: string): Promise<boo
     await query(
       `INSERT INTO pantry_items (user_id, ingredient_id, quantity, unit, expires_at)
        SELECT $1, id, $3, $4, $5::date + $6::integer FROM ingredients WHERE name = $2 ORDER BY id LIMIT 1
-       ON CONFLICT (user_id, ingredient_id) DO NOTHING`,
+       ON CONFLICT (user_id, ingredient_id, storage) DO NOTHING`,
       [userId, item.ingredient, item.quantity, item.unit, today, item.expiresInDays ?? null]
     );
   }

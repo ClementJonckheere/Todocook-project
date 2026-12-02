@@ -18,7 +18,7 @@ export async function GET(request: NextRequest) {
        FROM pantry_items pi
        JOIN ingredients i ON pi.ingredient_id = i.id
        WHERE pi.user_id = $1
-       ORDER BY i.category, i.name`,
+       ORDER BY i.category, i.name, pi.storage DESC`,
       [userId]
     );
 
@@ -36,7 +36,7 @@ export async function POST(request: Request) {
     const userId = authUser.id;
     const parsed = await parseJsonBody(request, pantryAddSchema);
     if (parsed.response) return parsed.response;
-    const { ingredient_id, quantity, unit, expires_at } = parsed.data;
+    const { ingredient_id, quantity, unit, expires_at, date_type } = parsed.data;
 
     const { rows: ingredients } = await query<{ name: string; unit: string | null; barcode: string | null }>(
       "SELECT name, unit, barcode FROM ingredients WHERE id = $1",
@@ -51,7 +51,8 @@ export async function POST(request: Request) {
     const addedQuantity = quantity ?? 1;
 
     const { rows: existing } = await query<{ id: number; quantity: number; unit: string | null }>(
-      "SELECT id, quantity, unit FROM pantry_items WHERE user_id = $1 AND ingredient_id = $2",
+      // Un ajout va toujours au frais ; le congélateur se remplit avec « Congeler une partie »
+      "SELECT id, quantity, unit FROM pantry_items WHERE user_id = $1 AND ingredient_id = $2 AND storage = 'frais'",
       [userId, ingredient_id]
     );
 
@@ -67,22 +68,25 @@ export async function POST(request: Request) {
             "Indiquez la quantité dans la même unité, ou retirez l'aliment du garde-manger avant de l'ajouter à nouveau.",
         }, { status: 409 });
       }
-      // On garde la date la plus proche, celle du produit à consommer en premier
+      // On garde la date la plus proche, celle du produit à consommer en premier, avec son type
       const { rows } = await query(
         `UPDATE pantry_items SET quantity = round((quantity + $1)::numeric, 3)::float8,
+           date_type = CASE WHEN $2::date IS NOT NULL AND (expires_at IS NULL OR $2::date < expires_at) THEN $4
+             WHEN $2::date IS NULL THEN COALESCE(date_type, $4) ELSE date_type END,
            expires_at = CASE WHEN $2::date IS NULL THEN expires_at ELSE LEAST(expires_at, $2::date) END
-         WHERE id = $3 RETURNING id, quantity, unit, expires_at`,
-        [Math.round(converted * 1000) / 1000, expires_at ?? null, existing[0].id]
+         WHERE id = $3 RETURNING id, quantity, unit, expires_at, date_type, storage`,
+        [Math.round(converted * 1000) / 1000, expires_at ?? null, existing[0].id, date_type ?? null]
       );
       item = rows[0];
     } else {
       // Nouvel aliment, ou stock épuisé : la ligne repart de zéro (unité et date comprises)
       const { rows } = await query(
-        `INSERT INTO pantry_items (user_id, ingredient_id, quantity, unit, expires_at) VALUES ($1, $2, $3, $4, $5)
-         ON CONFLICT (user_id, ingredient_id) DO UPDATE SET quantity = EXCLUDED.quantity, unit = EXCLUDED.unit,
-           expires_at = EXCLUDED.expires_at
-         RETURNING id, quantity, unit, expires_at`,
-        [userId, ingredient_id, addedQuantity, addedUnit, expires_at ?? null]
+        `INSERT INTO pantry_items (user_id, ingredient_id, quantity, unit, expires_at, date_type, storage)
+         VALUES ($1, $2, $3, $4, $5, $6, 'frais')
+         ON CONFLICT (user_id, ingredient_id, storage) DO UPDATE SET quantity = EXCLUDED.quantity, unit = EXCLUDED.unit,
+           expires_at = EXCLUDED.expires_at, date_type = EXCLUDED.date_type
+         RETURNING id, quantity, unit, expires_at, date_type, storage`,
+        [userId, ingredient_id, addedQuantity, addedUnit, expires_at ?? null, date_type ?? null]
       );
       item = rows[0];
     }
@@ -94,22 +98,23 @@ export async function POST(request: Request) {
   }
 }
 
-/** Modifie la quantité et/ou la date de péremption (null l'efface) d'un aliment du garde-manger. */
+/** Modifie la quantité, la date de péremption et/ou son type (null les efface) d'un aliment du garde-manger. */
 export async function PATCH(request: Request) {
   try {
     const authUser = await getAuthUser(request);
     if (!authUser) return NextResponse.json(UNAUTHENTICATED_RESPONSE, { status: 401 });
     const parsed = await parseJsonBody(request, pantryUpdateSchema);
     if (parsed.response) return parsed.response;
-    const { id, quantity, expires_at } = parsed.data;
+    const { id, quantity, expires_at, date_type } = parsed.data;
 
     const { rows } = await query(
       `UPDATE pantry_items SET
          quantity = COALESCE($1, quantity),
-         expires_at = CASE WHEN $2::boolean THEN $3::date ELSE expires_at END
+         expires_at = CASE WHEN $2::boolean THEN $3::date ELSE expires_at END,
+         date_type = CASE WHEN $6::boolean THEN $7 ELSE date_type END
        WHERE id = $4 AND user_id = $5
-       RETURNING id, quantity, unit, expires_at`,
-      [quantity ?? null, expires_at !== undefined, expires_at ?? null, id, authUser.id]
+       RETURNING id, quantity, unit, expires_at, date_type, storage`,
+      [quantity ?? null, expires_at !== undefined, expires_at ?? null, id, authUser.id, date_type !== undefined, date_type ?? null]
     );
     if (rows.length === 0) return NextResponse.json({ error: "Article non trouvé" }, { status: 404 });
     return NextResponse.json(rows[0]);

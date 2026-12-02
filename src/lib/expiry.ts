@@ -3,6 +3,10 @@ import { addDays, addMonths, differenceInCalendarDays, format, parseISO } from "
 /** Un aliment est « à consommer bientôt » quand il expire dans ce nombre de jours ou moins. */
 export const EXPIRY_SOON_DAYS = 3;
 
+/** Conservation par défaut au congélateur, et après décongélation. */
+export const FREEZER_MONTHS = 6;
+export const THAWED_DAYS = 2;
+
 export type ExpiryStatus = "expired" | "soon" | "ok" | "none";
 
 export interface ExpiryInfo {
@@ -38,4 +42,45 @@ export function expiryShortcuts(today: string): { label: string; date: string }[
     { label: "+1 sem.", date: iso(addDays(base, 7)) },
     { label: "+1 mois", date: iso(addMonths(base, 1)) },
   ];
+}
+
+export type DateType = "dlc" | "ddm" | null;
+
+export interface Freshness {
+  /** Libellé court (badge) ; vide sans date */
+  label: string;
+  /** danger : ne plus consommer ; warning : à vérifier ou à finir vite ; ok : rien d'urgent */
+  tone: "danger" | "warning" | "ok";
+  /** Explication affichée dans la fiche de l'aliment */
+  message: string;
+  /** Congeler est sans risque (pas après une DLC dépassée, ni une date dépassée de type inconnu) */
+  canFreeze: boolean;
+  expired: boolean;
+}
+
+/**
+ * Situation d'un aliment selon sa date ET le type de cette date : une DLC dépassée interdit de le
+ * consommer, une DDM dépassée non ; tant que le type est inconnu, on invite à vérifier.
+ */
+export function freshness(expiresAt: string | null | undefined, today: string, dateType: DateType = null): Freshness {
+  const info = expiryInfo(expiresAt, today);
+  if (info.status === "none") return { label: "", tone: "ok", message: "", canFreeze: true, expired: false };
+  if (info.status !== "expired") {
+    return {
+      label: info.label,
+      tone: info.status === "soon" ? "warning" : "ok",
+      message: info.status === "soon" ? "À consommer en priorité." : "",
+      canFreeze: true,
+      expired: false,
+    };
+  }
+  const since = -(info.days ?? 0);
+  const ago = since === 1 ? "depuis hier" : `depuis ${since} jours`;
+  if (dateType === "dlc") {
+    return { label: "Date limite dépassée", tone: "danger", message: `Date limite dépassée ${ago} : ne plus consommer ce produit.`, canFreeze: false, expired: true };
+  }
+  if (dateType === "ddm") {
+    return { label: "Date de préférence dépassée", tone: "ok", message: `Date de préférence dépassée ${ago} : encore consommable si l’aspect et l’odeur sont bons.`, canFreeze: true, expired: true };
+  }
+  return { label: "Date dépassée · à vérifier", tone: "warning", message: `Date dépassée ${ago}. Indiquez son type pour savoir quoi faire.`, canFreeze: false, expired: true };
 }

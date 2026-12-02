@@ -57,7 +57,7 @@ Par défaut, les migrations en attente s'appliquent aussi au premier accès à l
 (`DB_AUTO_MIGRATE=false` pour désactiver ce comportement en production). `npm run db:migrate` et
 `npm run db:seed` appliquent toujours les migrations, quel que soit ce réglage.
 
-**Ajouter une migration** : créer `migrations/013_ma_modification.sql` (numéro suivant) et ne
+**Ajouter une migration** : créer `migrations/014_ma_modification.sql` (numéro suivant) et ne
 jamais modifier une migration déjà appliquée.
 
 Tables et vues utiles pour l'analyse SQL :
@@ -173,6 +173,13 @@ par d'autres ne peut pas redevenir privée.
   migration 008) avec son unité (migration 012). Ajuster les portions ou annuler la consommation remet d'abord ce qui
   avait été retiré, converti dans l'unité actuelle du stock (100 g rendus à un stock racheté en kg = 0,1 kg) ; si la
   conversion est impossible, la réponse le signale (`not_restored`). Les quantités sont arrondies à 3 décimales.
+- **Lieu et type de date** (migration 013) : chaque ligne est « frais » ou « congelateur » (un aliment peut avoir
+  les deux) et sa date peut être une DLC (« à consommer jusqu'au » : ne plus consommer après) ou une DDM (« de
+  préférence avant » : encore consommable après). `POST /api/pantry/move` congèle une partie (+6 mois par défaut,
+  « de préférence avant ») ou la décongèle (au frais, à consommer sous 2 jours). Par sécurité, l'API refuse de
+  congeler après une DLC dépassée, ou une date dépassée dont le type est inconnu. En cas de regroupement, la date
+  la plus proche est conservée avec son propre type. Repas, journal et suggestions de dîner ne puisent que dans le
+  frais ; la liste de courses compte aussi le congelé.
 - **Scanner** : la taille de l'emballage fournie par Open Food Facts (« 500 g », « 75 cl », « 4 x 125 g ») est
   enregistrée en g ou ml dans le catalogue (`ingredients.package_quantity` / `package_unit`, migration 010). L'ajout au
   garde-manger se fait en nombre d'emballages (converti en g/ml), ou en poids/volume saisi si la taille est inconnue,

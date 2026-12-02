@@ -2,7 +2,7 @@
 
 import { useEffect, useState } from "react";
 import Link from "next/link";
-import { Check, ChefHat, ClipboardList, Search, ShoppingCart, Sparkles } from "lucide-react";
+import { Brain, Check, ChefHat, Search, ShoppingCart, Sparkles } from "lucide-react";
 import { format, parseISO } from "date-fns";
 import { fr } from "date-fns/locale";
 import { apiUrl } from "@/lib/api";
@@ -198,7 +198,7 @@ export default function DashboardPage() {
             { href: "/liste-courses", label: "Liste de courses", icon: ShoppingCart },
             { href: "/suggestions-recettes", label: "Idées de dîner", icon: Sparkles },
             { href: "/mes-recettes", label: "Mes recettes", icon: ChefHat },
-            { href: "/pense-bete", label: "Pense-bête", icon: ClipboardList },
+            { href: "/recommandations-ia", label: "Recommandations", icon: Brain },
           ].map(({ href, label, icon: Icon }) => (
             <Link key={href} href={href} className="flex min-h-[52px] items-center gap-3 rounded-[18px] bg-white px-4 text-sm font-semibold transition active:scale-[0.98] dark:bg-gray-900">
               <Icon size={18} className="text-primary-500 dark:text-primary-300" aria-hidden="true" />
