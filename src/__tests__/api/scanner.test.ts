@@ -39,6 +39,14 @@ describeDb("scanner (Open Food Facts simulé)", () => {
     await query("DELETE FROM ingredients WHERE barcode = $1", [code]);
   });
 
+  it("enregistre la taille de l'emballage quand Open Food Facts la fournit", async () => {
+    const code = barcode();
+    offReturns({ status: 1, product: { product_name: "Eau gazeuse", quantity: "1,5 L", nutriments: { "energy-kcal_100g": 0, proteins_100g: 0, carbohydrates_100g: 0, fat_100g: 0 } } });
+    const res = await call(scanner.GET, "/x", { token: user.token, query: { barcode: code } });
+    expect(res.body.product).toMatchObject({ package_quantity: 1500, package_unit: "ml" });
+    await query("DELETE FROM ingredients WHERE barcode = $1", [code]);
+  });
+
   it("produit inconnu : 404 ; Open Food Facts en panne : 503 (pas d'erreur 500)", async () => {
     offReturns({ status: 0 });
     expect((await call(scanner.GET, "/x", { token: user.token, query: { barcode: barcode() } })).status).toBe(404);

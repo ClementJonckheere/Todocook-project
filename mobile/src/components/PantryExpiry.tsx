@@ -1,10 +1,10 @@
 import { useState } from "react";
 import { View, Text, TextInput, TouchableOpacity, StyleSheet, ActivityIndicator } from "react-native";
 import { Ionicons } from "@expo/vector-icons";
-import { format, isValid, parse, parseISO } from "date-fns";
 import { apiRequest, apiUrl } from "../lib/api";
 import { expiryInfo, expiryShortcuts, type ExpiryStatus } from "../lib/expiry";
 import { colors } from "../theme/colors";
+import { toDisplayDate as toDisplay, toIsoDate as toIso } from "../lib/date-input";
 
 export const EXPIRY_COLORS: Record<ExpiryStatus, { text: string; background: string }> = {
   expired: { text: colors.red[700], background: colors.red[50] },
@@ -12,14 +12,6 @@ export const EXPIRY_COLORS: Record<ExpiryStatus, { text: string; background: str
   ok: { text: colors.gray[500], background: "transparent" },
   none: { text: colors.gray[400], background: "transparent" },
 };
-
-const toDisplay = (iso: string | null) => (iso ? format(parseISO(iso), "dd/MM/yyyy") : "");
-
-/** JJ/MM/AAAA → AAAA-MM-JJ, ou null si la date est invalide. */
-function toIso(text: string): string | null {
-  const date = parse(text.trim(), "dd/MM/yyyy", new Date());
-  return /^\d{2}\/\d{2}\/\d{4}$/.test(text.trim()) && isValid(date) ? format(date, "yyyy-MM-dd") : null;
-}
 
 /** Date de péremption d'un aliment du garde-manger : affichage et modification. */
 export function PantryExpiry({ id, name, expiresAt, today, onSaved }: {

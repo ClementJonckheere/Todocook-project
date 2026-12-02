@@ -1,10 +1,12 @@
 "use client";
 
 import { useState, useEffect, useRef } from "react";
-import { ScanBarcode, Plus, Check, AlertCircle, X, Keyboard } from "lucide-react";
+import { ScanBarcode, Check, AlertCircle, X, Keyboard } from "lucide-react";
 import Link from "next/link";
 import { journalDate } from "@/lib/food-journal";
 import { apiUrl } from "@/lib/api";
+import { useToday } from "@/lib/use-today";
+import { PantryAddForm } from "@/components/PantryAddForm";
 
 interface Product {
   id: number;
@@ -18,6 +20,8 @@ interface Product {
   image_url: string | null;
   brand: string | null;
   category: string | null;
+  package_quantity: number | null;
+  package_unit: "g" | "ml" | null;
 }
 
 const shown = (value: number | null, unit = "") => (value === null ? "?" : `${Math.round(value)}${unit}`);
@@ -35,6 +39,8 @@ export default function ScannerPage() {
   const [nutritionComplete, setNutritionComplete] = useState(true);
   const [status, setStatus] = useState<"idle" | "scanning" | "found" | "not_found" | "added" | "error">("idle");
   const [errorMsg, setErrorMsg] = useState("");
+  const [addedSummary, setAddedSummary] = useState("");
+  const today = useToday();
   const scannerRef = useRef<HTMLDivElement>(null);
   const html5QrCodeRef = useRef<any>(null);
 
@@ -102,21 +108,6 @@ export default function ScannerPage() {
       setStatus("error");
       setErrorMsg("Erreur lors de la recherche");
     }
-  };
-
-  const addToPantry = async () => {
-    if (!product) return;
-    await fetch(apiUrl("/api/pantry"), {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({
-        user_id: 1,
-        ingredient_id: product.id,
-        quantity: 1,
-        unit: "pièce",
-      }),
-    });
-    setStatus("added");
   };
 
   useEffect(() => {
@@ -278,12 +269,12 @@ export default function ScannerPage() {
                   ajouté au journal. Cherchez un aliment équivalent par son nom.
                 </p>
               )}
-              <button
-                onClick={addToPantry}
-                className="w-full mt-4 bg-primary-500 text-white py-3 rounded-xl font-medium flex items-center justify-center gap-2"
-              >
-                <Plus size={18} /> Ajouter au garde-manger
-              </button>
+              <PantryAddForm
+                key={product.id}
+                product={product}
+                today={today}
+                onAdded={(summary) => { setAddedSummary(summary); setStatus("added"); }}
+              />
             </div>
           </div>
         )}
@@ -296,6 +287,7 @@ export default function ScannerPage() {
             <p className="text-sm text-primary-500 mt-1">
               Ajouté à votre garde-manger
             </p>
+            {addedSummary && <p className="text-xs text-primary-600 mt-1">{addedSummary}</p>}
             <button
               onClick={() => {
                 setStatus("idle");

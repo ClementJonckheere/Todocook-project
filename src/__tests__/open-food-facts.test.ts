@@ -27,7 +27,7 @@ describe("parseOffProduct", () => {
     });
     expect(product).toEqual({
       name: "Céréales", brand: "Marque", category: "petit-dejeuners", image_url: null,
-      calories: 382.4, protein: 8, carbs: 70, fat: null, fiber: null,
+      calories: 382.4, protein: 8, carbs: 70, fat: null, fiber: null, package_quantity: null, package_unit: null,
     });
     expect(hasNutrition(product)).toBe(false);
   });

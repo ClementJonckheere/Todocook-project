@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { query } from "@/lib/db";
 import { getAuthUser, UNAUTHENTICATED_RESPONSE } from "@/lib/auth";
 import { parseJsonBody, parseQuery } from "@/lib/api-validation";
+import { convertQuantity } from "@/lib/pantry-sync";
 import { idQuerySchema, pantryAddSchema, pantryUpdateSchema } from "@/lib/schemas";
 
 export const dynamic = "force-dynamic";
@@ -37,36 +38,56 @@ export async function POST(request: Request) {
     if (parsed.response) return parsed.response;
     const { ingredient_id, quantity, unit, expires_at } = parsed.data;
 
-    const { rowCount: ingredientExists } = await query("SELECT 1 FROM ingredients WHERE id = $1", [ingredient_id]);
-    if (!ingredientExists) {
+    const { rows: ingredients } = await query<{ name: string; unit: string | null; barcode: string | null }>(
+      "SELECT name, unit, barcode FROM ingredients WHERE id = $1",
+      [ingredient_id]
+    );
+    if (ingredients.length === 0) {
       return NextResponse.json({ error: "Ingrédient introuvable" }, { status: 404 });
     }
+    const ingredient = { ...ingredients[0], unit: ingredients[0].unit ?? "g" };
+    // Sans unité précisée : celle du catalogue (g pour les produits scannés), jamais « 1 unité » arbitraire
+    const addedUnit = unit ?? ingredient.unit;
+    const addedQuantity = quantity ?? 1;
 
-    const { rows: existing } = await query(
-      "SELECT * FROM pantry_items WHERE user_id = $1 AND ingredient_id = $2",
+    const { rows: existing } = await query<{ id: number; quantity: number; unit: string | null }>(
+      "SELECT id, quantity, unit FROM pantry_items WHERE user_id = $1 AND ingredient_id = $2",
       [userId, ingredient_id]
     );
 
-    if (existing.length > 0) {
-      // Un même aliment est regroupé en une seule ligne : on garde la date la plus proche,
-      // celle du produit à consommer en premier. Si le stock était épuisé, l'ancienne date ne vaut plus.
-      await query(
-        `UPDATE pantry_items SET quantity = GREATEST(quantity, 0) + $1, unit = COALESCE($2, unit),
-           expires_at = CASE
-             WHEN quantity <= 0 THEN $3::date
-             WHEN $3::date IS NULL THEN expires_at
-             ELSE LEAST(expires_at, $3::date) END
-         WHERE id = $4`,
-        [quantity ?? 1, unit ?? null, expires_at ?? null, existing[0].id]
+    let item;
+    if (existing.length > 0 && Number(existing[0].quantity) > 0) {
+      // Un même aliment est regroupé en une seule ligne, dans l'unité du stock existant :
+      // ajouter « 1 unité » à 500 g donnait 501 unités. Si la conversion est impossible, on refuse.
+      const stockUnit = existing[0].unit ?? "g";
+      const converted = convertQuantity(ingredient, addedQuantity, addedUnit, stockUnit);
+      if (converted === null) {
+        return NextResponse.json({
+          error: `${ingredient.name} est déjà dans le garde-manger en « ${stockUnit} » : impossible d'y ajouter des « ${addedUnit} ». ` +
+            "Indiquez la quantité dans la même unité, ou retirez l'aliment du garde-manger avant de l'ajouter à nouveau.",
+        }, { status: 409 });
+      }
+      // On garde la date la plus proche, celle du produit à consommer en premier
+      const { rows } = await query(
+        `UPDATE pantry_items SET quantity = quantity + $1,
+           expires_at = CASE WHEN $2::date IS NULL THEN expires_at ELSE LEAST(expires_at, $2::date) END
+         WHERE id = $3 RETURNING id, quantity, unit, expires_at`,
+        [Math.round(converted * 1000) / 1000, expires_at ?? null, existing[0].id]
       );
+      item = rows[0];
     } else {
-      await query(
-        "INSERT INTO pantry_items (user_id, ingredient_id, quantity, unit, expires_at) VALUES ($1, $2, $3, $4, $5)",
-        [userId, ingredient_id, quantity ?? 1, unit ?? "g", expires_at ?? null]
+      // Nouvel aliment, ou stock épuisé : la ligne repart de zéro (unité et date comprises)
+      const { rows } = await query(
+        `INSERT INTO pantry_items (user_id, ingredient_id, quantity, unit, expires_at) VALUES ($1, $2, $3, $4, $5)
+         ON CONFLICT (user_id, ingredient_id) DO UPDATE SET quantity = EXCLUDED.quantity, unit = EXCLUDED.unit,
+           expires_at = EXCLUDED.expires_at
+         RETURNING id, quantity, unit, expires_at`,
+        [userId, ingredient_id, addedQuantity, addedUnit, expires_at ?? null]
       );
+      item = rows[0];
     }
 
-    return NextResponse.json({ success: true }, { status: 201 });
+    return NextResponse.json({ success: true, item }, { status: 201 });
   } catch (error) {
     console.error("POST /api/pantry error:", error);
     return NextResponse.json({ error: "Erreur lors de l'ajout au garde-manger" }, { status: 500 });

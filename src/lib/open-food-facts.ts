@@ -22,6 +22,9 @@ export interface OffProduct extends OffNutrition {
   brand: string | null;
   category: string | null;
   image_url: string | null;
+  /** Contenu de l'emballage, ramené en g ou en ml ; null si inconnu ou illisible. */
+  package_quantity: number | null;
+  package_unit: "g" | "ml" | null;
 }
 
 export type OffLookup =
@@ -47,9 +50,44 @@ export function caloriesPer100g(nutriments: Record<string, unknown>): number | n
 const text = (value: unknown, max: number): string | null =>
   typeof value === "string" && value.trim() ? value.trim().slice(0, max) : null;
 
+const PACKAGE_UNITS: Record<string, { unit: "g" | "ml"; factor: number }> = {
+  mg: { unit: "g", factor: 0.001 }, g: { unit: "g", factor: 1 }, gr: { unit: "g", factor: 1 }, kg: { unit: "g", factor: 1000 },
+  ml: { unit: "ml", factor: 1 }, cl: { unit: "ml", factor: 10 }, dl: { unit: "ml", factor: 100 }, l: { unit: "ml", factor: 1000 },
+};
+
+const packageSize = (amount: number, rawUnit: string): { quantity: number; unit: "g" | "ml" } | null => {
+  const known = PACKAGE_UNITS[rawUnit.toLowerCase()];
+  if (!known || !Number.isFinite(amount)) return null;
+  const quantity = Math.round(amount * known.factor * 1000) / 1000;
+  return quantity > 0 && quantity <= 100000 ? { quantity, unit: known.unit } : null;
+};
+
+/**
+ * Contenu de l'emballage : champs normalisés `product_quantity` + `product_quantity_unit`,
+ * sinon le texte libre `quantity` (« 500 g », « 1,5 L », « 4 x 125 g » = 500 g).
+ */
+export function parsePackageSize(product: Record<string, any>): { quantity: number; unit: "g" | "ml" } | null {
+  const amount = typeof product.product_quantity === "string" ? Number(product.product_quantity.replace(",", ".")) : product.product_quantity;
+  if (typeof amount === "number" && typeof product.product_quantity_unit === "string") {
+    const size = packageSize(amount, product.product_quantity_unit.trim());
+    if (size) return size;
+  }
+  if (typeof amount === "number" && product.product_quantity_unit === undefined && typeof product.quantity !== "string") {
+    // Open Food Facts exprime product_quantity en g (ou ml) quand l'unité n'est pas précisée
+    const size = packageSize(amount, "g");
+    if (size) return size;
+  }
+  if (typeof product.quantity !== "string") return null;
+  const match = product.quantity.trim().match(/^(?:(\d+)\s*[x×]\s*)?(\d+(?:[.,]\d+)?)\s*([a-zA-Z]+)\.?$/);
+  if (!match) return null;
+  const count = match[1] ? Number(match[1]) : 1;
+  return packageSize(count * Number(match[2].replace(",", ".")), match[3]);
+}
+
 export function parseOffProduct(product: Record<string, any>): OffProduct {
   const nutriments: Record<string, unknown> = product.nutriments ?? {};
   const image = text(product.image_url, 2000);
+  const size = parsePackageSize(product);
   return {
     name: text(product.product_name_fr, 200) ?? text(product.product_name, 200) ?? "Produit inconnu",
     brand: text(product.brands, 200),
@@ -60,6 +98,8 @@ export function parseOffProduct(product: Record<string, any>): OffProduct {
     carbs: per100g(nutriments.carbohydrates_100g, 100),
     fat: per100g(nutriments.fat_100g, 100),
     fiber: per100g(nutriments.fiber_100g, 100),
+    package_quantity: size?.quantity ?? null,
+    package_unit: size?.unit ?? null,
   };
 }
 

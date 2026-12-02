@@ -9,7 +9,7 @@ describeDb("dates de péremption du garde-manger", () => {
     alice = await createUser("peremption");
     bob = await createUser("peremption-bob");
   });
-  afterAll(closeDb);
+  // closeDb : à la fin du second bloc, qui partage la même connexion
 
   const add = (user: TestUser, body: object) => call(pantry.POST, "/x", { method: "POST", token: user.token, body });
   const patch = (user: TestUser, body: object) => call(pantry.PATCH, "/x", { method: "PATCH", token: user.token, body });
@@ -65,5 +65,47 @@ describeDb("dates de péremption du garde-manger", () => {
     expect(mine[0]).toMatchObject({ id: urgente.id, expiring_count: 1, expiring_ingredient_names: [creme.name] });
     expect(mine.find((r: { id: number }) => r.id === perimee.id).expiring_count).toBe(0);
     expect((await call(suggestions.GET, "/x", { token: user.token, query: { today: "demain" } })).status).toBe(400);
+  });
+});
+
+describeDb("ajout au garde-manger : unités", () => {
+  let user: TestUser;
+  beforeAll(async () => { user = await createUser("unites"); });
+  afterAll(closeDb);
+
+  const add = (body: object) => call(pantry.POST, "/x", { method: "POST", token: user.token, body });
+  const stock = async (ingredientId: number) =>
+    (await query("SELECT quantity, unit FROM pantry_items WHERE user_id = $1 AND ingredient_id = $2", [user.id, ingredientId])).rows[0];
+
+  it("sans unité, utilise celle du catalogue (g pour un produit scanné) et non « 1 unité »", async () => {
+    const biscuits = await createIngredient({ barcode: `31${Date.now()}`.slice(0, 13) });
+    const res = await add({ ingredient_id: biscuits.id, quantity: 250 });
+    expect(res.body.item).toMatchObject({ quantity: 250, unit: "g" });
+  });
+
+  it("convertit la quantité ajoutée dans l'unité du stock existant", async () => {
+    const farine = await createIngredient();
+    await add({ ingredient_id: farine.id, quantity: 500, unit: "g" });
+    expect((await add({ ingredient_id: farine.id, quantity: 1, unit: "kg" })).body.item).toMatchObject({ quantity: 1500, unit: "g" });
+    const oeufs = await createIngredient({ name: "Oeuf", unit: "pièce" });
+    await add({ ingredient_id: oeufs.id, quantity: 6, unit: "pièce" });
+    await add({ ingredient_id: oeufs.id, quantity: 100, unit: "g" }); // 2 œufs de 50 g
+    expect(await stock(oeufs.id)).toEqual({ quantity: 8, unit: "pièce" });
+  });
+
+  it("refuse (409) un ajout impossible à convertir au lieu de mélanger les unités", async () => {
+    const jus = await createIngredient({ barcode: `33${Date.now()}`.slice(0, 13) });
+    await add({ ingredient_id: jus.id, quantity: 1000, unit: "ml" });
+    const res = await add({ ingredient_id: jus.id, quantity: 500, unit: "g" });
+    expect(res.status).toBe(409);
+    expect(res.body.error).toMatch(/déjà dans le garde-manger en « ml »/);
+    expect(await stock(jus.id)).toEqual({ quantity: 1000, unit: "ml" });
+  });
+
+  it("un stock épuisé repart de zéro avec la nouvelle unité", async () => {
+    const lait = await createIngredient({ barcode: `34${Date.now()}`.slice(0, 13) });
+    await query("INSERT INTO pantry_items (user_id, ingredient_id, quantity, unit) VALUES ($1, $2, 0, 'unité')", [user.id, lait.id]);
+    expect((await add({ ingredient_id: lait.id, quantity: 1000, unit: "ml" })).status).toBe(201);
+    expect(await stock(lait.id)).toEqual({ quantity: 1000, unit: "ml" });
   });
 });
