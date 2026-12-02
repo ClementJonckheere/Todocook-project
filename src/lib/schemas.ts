@@ -276,6 +276,16 @@ export const foodJournalUpdateSchema = z.object({
 
 export const dateQuerySchema = z.object({ date: isoDate });
 
+/**
+ * Totaux consommés : un jour (`date`) ou les `days` derniers jours jusqu'à `end` inclus.
+ * `end` est la date du jour du client (son fuseau) ; à défaut, celle du fuseau de l'application.
+ */
+export const dailyLogsQuerySchema = z.object({
+  date: isoDate.optional(),
+  end: isoDate.optional(),
+  days: z.coerce.number().int().catch(30).transform((days) => Math.min(Math.max(days, 1), 365)).default(30),
+});
+
 /* ---------- Listes de courses ---------- */
 
 export const shoppingListCreateSchema = z.object({ title: requiredText(200, "Le titre") });

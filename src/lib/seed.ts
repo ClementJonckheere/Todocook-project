@@ -1,4 +1,5 @@
 import { query } from "./db";
+import { todayInAppTimezone } from "./timezone";
 import { hashPassword } from "./password";
 import { computeRecipeNutrition } from "./recipe-nutrition";
 
@@ -511,8 +512,8 @@ export async function seedDemoUser(email: string, password: string): Promise<boo
     for (let i = 0; i < 7; i++) {
       await query(
         `INSERT INTO meal_plans (user_id, recipe_id, date, meal_type)
-         VALUES ($1, $2, date_trunc('week', CURRENT_DATE)::date + $3::int, $4)`,
-        [userId, recipes[i % recipes.length].id, i, i < 5 ? "dejeuner" : "diner"]
+         VALUES ($1, $2, date_trunc('week', $5::date)::date + $3::int, $4)`,
+        [userId, recipes[i % recipes.length].id, i, i < 5 ? "dejeuner" : "diner", todayInAppTimezone()]
       );
     }
   }

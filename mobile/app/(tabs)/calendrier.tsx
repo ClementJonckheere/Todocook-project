@@ -16,6 +16,7 @@ import { apiUrl, getHeaders, apiRequest } from "../../src/lib/api";
 import { colors } from "../../src/theme/colors";
 import { MealConsumption } from "../../src/components/MealConsumption";
 import { formatNumber } from "../../src/lib/food-journal";
+import { useToday } from "../../src/lib/use-today";
 
 interface MealPlan {
   id: number;
@@ -90,7 +91,7 @@ export default function CalendrierScreen() {
     { calories: 0, protein: 0, carbs: 0, fat: 0 }
   );
 
-  const today = format(new Date(), "yyyy-MM-dd");
+  const today = useToday();
 
   return (
     <SafeAreaView style={s.container}>

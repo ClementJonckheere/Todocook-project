@@ -33,6 +33,7 @@ import {
   validFoodAmount,
 } from "../src/lib/food-journal";
 import { colors } from "../src/theme/colors";
+import { useToday } from "../src/lib/use-today";
 
 interface Food {
   id: number;
@@ -89,7 +90,7 @@ function dayLabel(day: string, today: string): string {
 export default function JournalAlimentaireScreen() {
   const router = useRouter();
   const params = useLocalSearchParams<{ date?: string; aliment?: string }>();
-  const today = format(new Date(), "yyyy-MM-dd");
+  const today = useToday();
   const initialDay = params.date && isValid(parseISO(params.date)) && params.date <= today ? params.date : today;
 
   const [day, setDay] = useState(initialDay);

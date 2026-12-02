@@ -60,7 +60,7 @@ export default function ProfileScreen() {
       const today = format(new Date(), "yyyy-MM-dd");
       const [userRes, logsRes, todayRes] = await Promise.all([
         apiRequest(apiUrl("/api/users"), { headers: getHeaders() }),
-        apiRequest(apiUrl("/api/daily-logs?days=30"), { headers: getHeaders() }),
+        apiRequest(apiUrl(`/api/daily-logs?days=30&end=${today}`), { headers: getHeaders() }),
         apiRequest(apiUrl(`/api/daily-logs?date=${today}`), { headers: getHeaders() }),
       ]);
       const userData = await userRes.json();

@@ -19,6 +19,7 @@ import { colors } from "../../src/theme/colors";
 import { MealConsumption } from "../../src/components/MealConsumption";
 import { PortionStepper } from "../../src/components/PortionStepper";
 import { formatNumber, parseDecimal, validPortions } from "../../src/lib/food-journal";
+import { useToday } from "../../src/lib/use-today";
 
 interface User {
   id: number;
@@ -71,7 +72,7 @@ export default function DashboardScreen() {
   // Calories réellement consommées (repas mangés + journal alimentaire), et non planifiées
   const [todayCalories, setTodayCalories] = useState(0);
 
-  const today = format(new Date(), "yyyy-MM-dd");
+  const today = useToday();
   const calorieGoal = user?.daily_calorie_goal || 2000;
   const caloriePercent = Math.min((todayCalories / calorieGoal) * 100, 100);
 

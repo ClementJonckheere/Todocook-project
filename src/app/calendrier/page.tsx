@@ -9,6 +9,7 @@ import { format, addDays, startOfWeek, addWeeks, subWeeks } from "date-fns";
 import { fr } from "date-fns/locale";
 import { MealConsumption } from "@/components/MealConsumption";
 import { apiUrl } from "@/lib/api";
+import { useToday } from "@/lib/use-today";
 
 interface MealPlan {
   consumed_portions: number;
@@ -40,7 +41,7 @@ export default function CalendrierPage() {
   const [selectedDay, setSelectedDay] = useState<string | null>(null);
 
   const days = Array.from({ length: 7 }, (_, i) => addDays(currentWeek, i));
-  const today = format(new Date(), "yyyy-MM-dd");
+  const today = useToday();
 
   const loadMeals = useCallback(async () => {
     const start = format(currentWeek, "yyyy-MM-dd");
