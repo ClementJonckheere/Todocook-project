@@ -56,7 +56,7 @@ Par défaut, les migrations en attente s'appliquent aussi au premier accès à l
 (`DB_AUTO_MIGRATE=false` pour désactiver ce comportement en production). `npm run db:migrate` et
 `npm run db:seed` appliquent toujours les migrations, quel que soit ce réglage.
 
-**Ajouter une migration** : créer `migrations/010_ma_modification.sql` (numéro suivant) et ne
+**Ajouter une migration** : créer `migrations/011_ma_modification.sql` (numéro suivant) et ne
 jamais modifier une migration déjà appliquée.
 
 Tables et vues utiles pour l'analyse SQL :
@@ -150,6 +150,13 @@ par d'autres ne peut pas redevenir privée.
   n'est pas déduit et la réponse le signale. Le stock ne descend jamais sous zéro.
 - **Réversible** : la quantité réellement retirée est enregistrée sur le repas (`meal_plans.pantry_deducted`,
   migration 008). Ajuster les portions ou annuler la consommation remet d'abord exactement ce qui avait été retiré.
+- **Scanner** : la taille de l'emballage fournie par Open Food Facts (« 500 g », « 75 cl », « 4 x 125 g ») est
+  enregistrée en g ou ml dans le catalogue (`ingredients.package_quantity` / `package_unit`, migration 010). L'ajout au
+  garde-manger se fait en nombre d'emballages (converti en g/ml), ou en poids/volume saisi si la taille est inconnue,
+  avec une date de péremption facultative.
+- **Unités** : un aliment n'a qu'une ligne et une unité dans le garde-manger. Ce qu'on ajoute est converti dans l'unité
+  du stock existant (kg → g, œufs en grammes → pièces…) ; si c'est impossible, l'API répond `409` au lieu de mélanger
+  les unités. Un stock épuisé repart de zéro avec la nouvelle unité.
 - **Dates de péremption** : chaque aliment peut avoir une date (`expires_at`, type `DATE`, migration 009), saisie
   ou modifiée dans le garde-manger (`PATCH /api/pantry`, `null` pour l'effacer). Quand on ajoute un aliment déjà
   présent, la date la plus proche est conservée (sauf si le stock était épuisé). Les aliments périmés ou qui expirent

@@ -41,10 +41,12 @@ export async function GET(request: NextRequest) {
 
     const p = lookup.product;
     await query(
-      `INSERT INTO ingredients (name, barcode, calories, protein, carbs, fat, fiber, unit, image_url, brand, category)
-       VALUES ($1, $2, $3, $4, $5, $6, $7, 'g', $8, $9, $10)
+      `INSERT INTO ingredients (name, barcode, calories, protein, carbs, fat, fiber, unit, image_url, brand, category,
+         package_quantity, package_unit)
+       VALUES ($1, $2, $3, $4, $5, $6, $7, 'g', $8, $9, $10, $11, $12)
        ON CONFLICT (barcode) DO NOTHING`,
-      [p.name, barcode, p.calories, p.protein, p.carbs, p.fat, p.fiber, p.image_url, p.brand, p.category]
+      [p.name, barcode, p.calories, p.protein, p.carbs, p.fat, p.fiber, p.image_url, p.brand, p.category,
+        p.package_quantity, p.package_unit]
     );
     const { rows: saved } = await query("SELECT * FROM ingredients WHERE barcode = $1", [barcode]);
     return NextResponse.json({ source: "openfoodfacts", product: saved[0], nutrition_complete: hasNutrition(saved[0]) });

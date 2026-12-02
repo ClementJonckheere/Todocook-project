@@ -17,6 +17,8 @@ import { useLocalSearchParams, useRouter } from "expo-router";
 import { colors } from "../../src/theme/colors";
 import { apiUrl, getHeaders, apiRequest } from "../../src/lib/api";
 import { shownValue } from "../../src/lib/food-journal";
+import { useToday } from "../../src/lib/use-today";
+import { PantryAddForm } from "../../src/components/PantryAddForm";
 
 interface Product {
   id: number;
@@ -31,6 +33,8 @@ interface Product {
   fiber: number;
   image_url: string;
   barcode: string;
+  package_quantity: number | null;
+  package_unit: "g" | "ml" | null;
 }
 
 export default function ScannerScreen() {
@@ -43,13 +47,14 @@ export default function ScannerScreen() {
   const [product, setProduct] = useState<Product | null>(null);
   const [nutritionComplete, setNutritionComplete] = useState(true);
   const [loading, setLoading] = useState(false);
-  const [added, setAdded] = useState(false);
+  const [added, setAdded] = useState("");
+  const today = useToday();
   const scannedRef = useRef(false);
 
   const lookupBarcode = async (barcode: string) => {
     setLoading(true);
     setProduct(null);
-    setAdded(false);
+    setAdded("");
     const url = apiUrl(`/api/scanner?barcode=${encodeURIComponent(barcode)}`);
     try {
       const res = await apiRequest(url, { headers: getHeaders() });
@@ -68,30 +73,6 @@ export default function ScannerScreen() {
       Alert.alert("Erreur", "Impossible de contacter le serveur.");
     }
     setLoading(false);
-  };
-
-  const addToPantry = async () => {
-    if (!product) return;
-    try {
-      const res = await apiRequest(apiUrl("/api/pantry"), {
-        method: "POST",
-        headers: getHeaders(),
-        body: JSON.stringify({
-          ingredient_id: product.id,
-          quantity: 1,
-          unit: "unité",
-        }),
-      });
-      if (!res.ok) {
-        const text = await res.text();
-        console.error("Pantry error:", text);
-        throw new Error("Failed to add");
-      }
-      setAdded(true);
-    } catch (err) {
-      console.error("Add to pantry error:", err);
-      Alert.alert("Erreur", "Impossible d'ajouter au garde-manger.");
-    }
   };
 
   const handleBarcodeScan = ({ data }: { data: string }) => {
@@ -206,16 +187,17 @@ export default function ScannerScreen() {
               </View>
             </View>
 
-            <TouchableOpacity
-              style={[s.addBtn, added && s.addBtnDone]}
-              onPress={addToPantry}
-              disabled={added}
-            >
-              <Ionicons name={added ? "checkmark-circle" : "add-circle"} size={22} color={colors.white} />
-              <Text style={s.addBtnText}>
-                {added ? "Ajouté au garde-manger" : "Ajouter au garde-manger"}
-              </Text>
-            </TouchableOpacity>
+            {added ? (
+              <View style={s.addedBox}>
+                <Ionicons name="checkmark-circle" size={22} color={colors.primary[600]} />
+                <View style={{ flex: 1 }}>
+                  <Text style={s.addedTitle}>Ajouté au garde-manger</Text>
+                  <Text style={s.addedText}>{added}</Text>
+                </View>
+              </View>
+            ) : (
+              <PantryAddForm key={product.id} product={product} today={today} onAdded={setAdded} />
+            )}
 
             {nutritionComplete ? (
               <TouchableOpacity
@@ -272,9 +254,9 @@ const s = StyleSheet.create({
   nutritionItem: { alignItems: "center" },
   nutritionValue: { fontSize: 16, fontWeight: "bold", color: colors.gray[900] },
   nutritionLabel: { fontSize: 10, color: colors.gray[500], marginTop: 2 },
-  addBtn: { flexDirection: "row", alignItems: "center", gap: 8, backgroundColor: colors.primary[500], borderRadius: 14, paddingVertical: 14, paddingHorizontal: 24, marginTop: 16, width: "100%", justifyContent: "center" },
-  addBtnDone: { backgroundColor: colors.primary[700] },
-  addBtnText: { color: colors.white, fontSize: 15, fontWeight: "700" },
+  addedBox: { flexDirection: "row", alignItems: "center", gap: 10, backgroundColor: colors.primary[50], borderRadius: 14, padding: 14, marginTop: 16, width: "100%" },
+  addedTitle: { fontSize: 14, fontWeight: "700", color: colors.primary[700] },
+  addedText: { fontSize: 12, color: colors.primary[600], marginTop: 2 },
   journalBtn: { flexDirection: "row", alignItems: "center", gap: 8, borderWidth: 1, borderColor: colors.primary[200], borderRadius: 14, paddingVertical: 13, paddingHorizontal: 24, marginTop: 10, width: "100%", justifyContent: "center" },
   incompleteText: { marginTop: 10, fontSize: 13, lineHeight: 18, color: colors.amber[700], backgroundColor: colors.amber[100], borderRadius: 12, padding: 12, textAlign: "center" },
   journalBtnText: { color: colors.primary[600], fontSize: 15, fontWeight: "700" },
