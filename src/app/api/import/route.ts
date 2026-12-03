@@ -160,12 +160,19 @@ export async function POST(request: Request) {
       const recipeId = recipeRows[0].id;
 
       const added = new Set<number>();
+      let allResolved = true;
       for (const ingredient of recipe.ingredients) {
         const ingredientId = await resolveIngredient(ingredient.name);
+        // Quantité absente du fichier : 100 g par défaut, trop incertain pour calculer les totaux
+        if (!ingredientId || ingredient.quantity === undefined || ingredient.quantity === null) allResolved = false;
         if (!ingredientId) continue;
+        if (added.has(ingredientId)) continue;
         await addIngredient(recipeId, ingredientId, ingredient.quantity, ingredient.unit);
         added.add(ingredientId);
       }
+      // Totaux calculés depuis les ingrédients (règle commune) quand tous sont reconnus et que leurs
+      // valeurs et quantités sont connues ; sinon les totaux du fichier sont conservés
+      if (allResolved && added.size > 0) await recomputeNutrition(recipeId);
       existing.set(key, { id: recipeId, imported: true, ingredientIds: added });
 
       await client.query(

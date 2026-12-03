@@ -29,11 +29,20 @@ interface DayData {
   day: string;
   entries: JournalEntry[];
   meals: ConsumedMeal[];
-  totals: { calories: number; protein: number; carbs: number; fat: number };
+  /** null : totaux non chargés (erreur serveur ou réseau). */
+  totals: { calories: number; protein: number; carbs: number; fat: number } | null;
+  /** Les repas du jour n'ont pas pu être chargés : ne jamais afficher « Rien de noté » à la place. */
+  failed: boolean;
 }
 
 const MEAL_ORDER: MealType[] = ["petit-dejeuner", "dejeuner", "collation", "diner"];
 const json = (res: Response) => (res.ok ? res.json() : null);
+/** Liste attendue : une réponse en erreur ou mal formée est un échec, pas une liste vide. */
+const list = async (res: Response) => {
+  const data = res.ok ? await res.json() : null;
+  if (!Array.isArray(data)) throw new Error("Chargement impossible");
+  return data;
+};
 const kcal = (value: number) => Math.round(value).toLocaleString("fr-FR");
 const iso = (date: Date) => format(date, "yyyy-MM-dd");
 const isDay = (value?: string) => !!value && /^\d{4}-\d{2}-\d{2}$/.test(value);
@@ -67,27 +76,27 @@ export default function JournalAlimentaireScreen() {
 
   useEffect(() => {
     let active = true;
-    Promise.all([
-      apiRequest(apiUrl(`/api/food-journal?date=${day}`)).then(json),
-      apiRequest(apiUrl(`/api/meal-plans?startDate=${day}&endDate=${day}`)).then(json),
-      apiRequest(apiUrl(`/api/daily-logs?date=${day}`)).then(json),
+    Promise.allSettled([
+      apiRequest(apiUrl(`/api/food-journal?date=${day}`)).then(list),
+      apiRequest(apiUrl(`/api/meal-plans?startDate=${day}&endDate=${day}`)).then(list),
+      apiRequest(apiUrl(`/api/daily-logs?date=${day}`)).then(list),
     ])
       .then(([entries, meals, logs]) => {
         if (!active) return;
-        const totals = Array.isArray(logs) && logs[0] ? logs[0] : null;
+        const log = logs.status === "fulfilled" ? logs.value[0] : undefined;
         setData({
           day,
-          entries: Array.isArray(entries) ? entries : [],
-          meals: (Array.isArray(meals) ? meals : []).filter((meal: ConsumedMeal) => meal.consumed_portions > 0),
-          totals: {
-            calories: Number(totals?.calories ?? 0),
-            protein: Number(totals?.protein ?? 0),
-            carbs: Number(totals?.carbs ?? 0),
-            fat: Number(totals?.fat ?? 0),
-          },
+          entries: entries.status === "fulfilled" ? entries.value : [],
+          meals: meals.status === "fulfilled" ? meals.value.filter((meal: ConsumedMeal) => meal.consumed_portions > 0) : [],
+          totals: logs.status === "fulfilled" ? {
+            calories: Number(log?.calories ?? 0),
+            protein: Number(log?.protein ?? 0),
+            carbs: Number(log?.carbs ?? 0),
+            fat: Number(log?.fat ?? 0),
+          } : null,
+          failed: entries.status === "rejected" || meals.status === "rejected",
         });
       })
-      .catch(() => { if (active) setData({ day, entries: [], meals: [], totals: { calories: 0, protein: 0, carbs: 0, fat: 0 } }); })
       .finally(() => { if (active) setRefreshing(false); });
     return () => { active = false; };
   }, [day, revision]);
@@ -126,7 +135,8 @@ export default function JournalAlimentaireScreen() {
   const choose = (food: JournalFood) => { setAdding(food); setSearch(""); };
 
   const current = data?.day === day ? data : null;
-  const consumed = current?.totals.calories ?? 0;
+  const totals = current?.totals ?? null;
+  const consumed = totals?.calories ?? 0;
   const remaining = goal ? goal - consumed : null;
   const yesterday = iso(addDays(parseISO(today), -1));
   const dayTitle = day === today ? "Aujourd’hui" : day === yesterday ? "Hier" : capitalize(format(parseISO(day), "EEEE d", { locale: fr }));
@@ -172,10 +182,10 @@ export default function JournalAlimentaireScreen() {
           </Pressable>
         </View>
 
-        <View style={s.total} accessibilityLabel={`Total du jour : ${kcal(consumed)} kilocalories`}>
+        <View style={s.total} accessibilityLabel={totals ? `Total du jour : ${kcal(consumed)} kilocalories` : "Total du jour indisponible"}>
           <View style={s.totalRow}>
-            <Text style={s.totalValue}>{current ? kcal(consumed) : "…"} <Text style={s.totalUnit}>kcal</Text></Text>
-            {remaining !== null && current && (
+            <Text style={s.totalValue}>{totals ? kcal(consumed) : current ? "—" : "…"} <Text style={s.totalUnit}>kcal</Text></Text>
+            {remaining !== null && totals && (
               <Text style={s.subtitle}>{remaining >= 0 ? `Reste ${kcal(remaining)} kcal` : `${kcal(-remaining)} kcal au-dessus de l’objectif`}</Text>
             )}
           </View>
@@ -185,9 +195,9 @@ export default function JournalAlimentaireScreen() {
               backgroundColor: remaining !== null && remaining < 0 ? colors.accent[500] : colors.primary[500],
             }]} />
           </View>
-          {current && (
+          {totals && (
             <Text style={s.macros}>
-              Protéines {kcal(current.totals.protein)} g · Glucides {kcal(current.totals.carbs)} g · Lipides {kcal(current.totals.fat)} g
+              Protéines {kcal(totals.protein)} g · Glucides {kcal(totals.carbs)} g · Lipides {kcal(totals.fat)} g
             </Text>
           )}
         </View>
@@ -250,6 +260,15 @@ export default function JournalAlimentaireScreen() {
         {!current ? (
           <View style={{ gap: 8 }} accessibilityLabel="Chargement">
             {[0, 1].map((i) => <View key={i} style={s.skeleton} />)}
+          </View>
+        ) : current.failed ? (
+          <View style={s.empty} accessibilityRole="alert">
+            <Ionicons name="cloud-offline-outline" size={26} color={colors.muted} />
+            <Text style={s.emptyTitle}>Impossible de charger les repas.</Text>
+            <Text style={[s.subtitle, { textAlign: "center" }]}>Vos saisies ne sont pas perdues : vérifiez la connexion puis réessayez.</Text>
+            <Pressable onPress={() => { setRefreshing(true); reload(); }} disabled={refreshing} accessibilityRole="button" style={[s.retry, refreshing && { opacity: 0.6 }]}>
+              <Text style={s.retryText}>{refreshing ? "Chargement…" : "Réessayer"}</Text>
+            </Pressable>
           </View>
         ) : sections.length === 0 ? (
           <View style={s.empty}>
@@ -335,6 +354,8 @@ const s = StyleSheet.create({
   recentText: { fontFamily: fonts.medium, fontSize: 13, color: colors.ink },
   skeleton: { height: 96, borderRadius: 20, backgroundColor: colors.white, opacity: 0.7 },
   empty: { backgroundColor: colors.white, borderRadius: 24, padding: 24, alignItems: "center", gap: 4 },
+  retry: { marginTop: 10, height: 44, borderRadius: 999, backgroundColor: colors.primary[500], paddingHorizontal: 22, justifyContent: "center" },
+  retryText: { fontFamily: fonts.semibold, fontSize: 15, color: colors.white },
   emptyTitle: { fontFamily: fonts.semibold, fontSize: 15, color: colors.ink, textAlign: "center" },
   sectionHeader: { flexDirection: "row", alignItems: "baseline", justifyContent: "space-between", paddingHorizontal: 4 },
   sectionTitle: { fontFamily: fonts.semibold, fontSize: 13, color: colors.muted },
