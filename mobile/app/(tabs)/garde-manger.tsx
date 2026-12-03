@@ -12,6 +12,7 @@ import { useRouter } from "expo-router";
 import { Ionicons } from "@expo/vector-icons";
 import { apiUrl, getHeaders, apiRequest } from "../../src/lib/api";
 import { colors } from "../../src/theme/colors";
+import { TAB_BAR_SPACE } from "../../src/theme/layout";
 import { compareExpiry, expiryInfo } from "../../src/lib/expiry";
 import { useToday } from "../../src/lib/use-today";
 import { EXPIRY_COLORS, PantryExpiry } from "../../src/components/PantryExpiry";
@@ -107,7 +108,7 @@ export default function GardeMangerScreen() {
 
   return (
     <SafeAreaView style={s.container}>
-      <ScrollView showsVerticalScrollIndicator={false}>
+      <ScrollView showsVerticalScrollIndicator={false} contentContainerStyle={{ paddingBottom: TAB_BAR_SPACE }}>
         {/* Header */}
         <View style={s.header}>
           <Text style={s.title}>Garde-manger</Text>

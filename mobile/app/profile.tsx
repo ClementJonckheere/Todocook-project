@@ -12,9 +12,9 @@ import { SafeAreaView } from "react-native-safe-area-context";
 import { useLocalSearchParams, useRouter } from "expo-router";
 import { Ionicons } from "@expo/vector-icons";
 import { format } from "date-fns";
-import { apiUrl, getHeaders, apiRequest, logout } from "../../src/lib/api";
-import { colors } from "../../src/theme/colors";
-import { AccountSettings } from "../../src/components/AccountSettings";
+import { apiUrl, getHeaders, apiRequest, logout } from "../src/lib/api";
+import { colors } from "../src/theme/colors";
+import { AccountSettings } from "../src/components/AccountSettings";
 
 interface User {
   id: number;
@@ -140,8 +140,16 @@ export default function ProfileScreen() {
 
   return (
     <SafeAreaView style={s.container}>
-      <ScrollView showsVerticalScrollIndicator={false}>
+      <ScrollView showsVerticalScrollIndicator={false} contentContainerStyle={{ paddingBottom: 40 }}>
         {/* Header */}
+        <TouchableOpacity
+          onPress={() => (router.canGoBack() ? router.back() : router.replace("/(tabs)"))}
+          accessibilityLabel="Retour"
+          accessibilityRole="button"
+          style={s.backButton}
+        >
+          <Ionicons name="arrow-back" size={22} color={colors.ink} />
+        </TouchableOpacity>
         <View style={s.header}>
           <View style={s.avatar}>
             <Text style={s.avatarText}>
@@ -466,6 +474,7 @@ export default function ProfileScreen() {
 }
 
 const s = StyleSheet.create({
+  backButton: { marginLeft: 20, marginTop: 8, width: 44, height: 44, borderRadius: 22, backgroundColor: colors.white, alignItems: "center", justifyContent: "center" },
   container: { flex: 1, backgroundColor: colors.gray[50] },
   header: { alignItems: "center", paddingTop: 24, paddingBottom: 16 },
   avatar: { width: 72, height: 72, borderRadius: 36, backgroundColor: colors.primary[500], justifyContent: "center", alignItems: "center" },

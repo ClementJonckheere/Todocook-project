@@ -53,7 +53,7 @@ export default function InscriptionScreen() {
         password: fields.password,
       });
       // Compte créé et session ouverte : on propose de compléter le profil pour calculer les objectifs
-      router.replace({ pathname: "/(tabs)/profile", params: { bienvenue: "1" } });
+      router.replace({ pathname: "/profile", params: { bienvenue: "1" } });
     } catch (error) {
       const message = error instanceof Error ? error.message : "Inscription impossible";
       const field = error instanceof RegisterError ? formFieldFor(error.field) : undefined;

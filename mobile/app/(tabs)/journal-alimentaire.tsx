@@ -19,7 +19,7 @@ import { Ionicons } from "@expo/vector-icons";
 import * as Crypto from "expo-crypto";
 import { addDays, format, isValid, parseISO } from "date-fns";
 import { fr } from "date-fns/locale";
-import { apiRequest, apiUrl } from "../src/lib/api";
+import { apiRequest, apiUrl } from "../../src/lib/api";
 import {
   MEAL_LABELS,
   MEAL_TYPES,
@@ -32,9 +32,10 @@ import {
   parseDecimal,
   per100g,
   validFoodAmount,
-} from "../src/lib/food-journal";
-import { colors } from "../src/theme/colors";
-import { useToday } from "../src/lib/use-today";
+} from "../../src/lib/food-journal";
+import { colors } from "../../src/theme/colors";
+import { TAB_BAR_SPACE } from "../../src/theme/layout";
+import { useToday } from "../../src/lib/use-today";
 
 interface Food {
   id: number;
@@ -290,13 +291,10 @@ export default function JournalAlimentaireScreen() {
         <ScrollView
           ref={scrollRef}
           keyboardShouldPersistTaps="handled"
-          contentContainerStyle={{ paddingBottom: 40 }}
+          contentContainerStyle={{ paddingBottom: TAB_BAR_SPACE }}
           refreshControl={<RefreshControl refreshing={refreshing} onRefresh={() => { setRefreshing(true); load(); }} />}
         >
           <View style={s.header}>
-            <TouchableOpacity onPress={() => router.back()} style={s.backBtn} accessibilityLabel="Retour">
-              <Ionicons name="arrow-back" size={22} color={colors.gray[600]} />
-            </TouchableOpacity>
             <View>
               <Text style={s.title}>Journal alimentaire</Text>
               <Text style={s.subtitle}>Ce que vous avez réellement mangé</Text>
