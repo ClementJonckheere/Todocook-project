@@ -1,264 +1,232 @@
-import { useState, useRef } from "react";
-import {
-  View,
-  Text,
-  TextInput,
-  TouchableOpacity,
-  ScrollView,
-  StyleSheet,
-  Image,
-  Alert,
-  ActivityIndicator,
-} from "react-native";
+import { useCallback, useEffect, useRef, useState } from "react";
+import { View, Text, TextInput, Pressable, ScrollView, StyleSheet, Linking } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
 import { CameraView, useCameraPermissions } from "expo-camera";
 import { Ionicons } from "@expo/vector-icons";
-import { useLocalSearchParams, useRouter } from "expo-router";
-import { colors } from "../../src/theme/colors";
-import { TAB_BAR_SPACE } from "../../src/theme/layout";
-import { apiUrl, getHeaders, apiRequest } from "../../src/lib/api";
-import { shownValue } from "../../src/lib/food-journal";
+import * as Haptics from "expo-haptics";
+import { useFocusEffect, useLocalSearchParams, useRouter } from "expo-router";
+import { format, parseISO } from "date-fns";
+import { fr } from "date-fns/locale";
+import { apiRequest, apiUrl } from "../../src/lib/api";
 import { useToday } from "../../src/lib/use-today";
-import { PantryAddForm } from "../../src/components/PantryAddForm";
+import { ProductSheet, type ScannedProduct, type ScanTarget } from "../../src/components/scanner/ProductSheet";
+import { Toast, type ToastAction } from "../../src/components/ui/Toast";
+import { colors } from "../../src/theme/colors";
+import { fonts } from "../../src/theme/typography";
+import { TAB_BAR_SPACE } from "../../src/theme/layout";
 
-interface Product {
-  id: number;
-  name: string;
-  brand: string;
-  category: string;
-  // null : valeur inconnue sur Open Food Facts
-  calories: number | null;
-  protein: number | null;
-  carbs: number | null;
-  fat: number | null;
-  fiber: number;
-  image_url: string;
-  barcode: string;
-  package_quantity: number | null;
-  package_unit: "g" | "ml" | null;
-}
+const NIGHT = "#0E1411";
+const isDay = (value?: string) => !!value && /^\d{4}-\d{2}-\d{2}$/.test(value);
 
+/**
+ * Scanner : la caméra s'ouvre dès l'arrivée sur l'onglet ; le produit reconnu s'affiche dans un panneau
+ * qui suit l'écran d'origine (journal → « Au journal », sinon « Au garde-manger »), puis le scan reprend.
+ */
 export default function ScannerScreen() {
   const router = useRouter();
-  // Jour du journal quand le scan est lancé depuis le journal alimentaire
-  const { date } = useLocalSearchParams<{ date?: string }>();
-  const [permission, requestPermission] = useCameraPermissions();
-  const [scanning, setScanning] = useState(false);
-  const [manualBarcode, setManualBarcode] = useState("");
-  const [product, setProduct] = useState<Product | null>(null);
-  const [nutritionComplete, setNutritionComplete] = useState(true);
-  const [loading, setLoading] = useState(false);
-  const [added, setAdded] = useState("");
   const today = useToday();
-  const scannedRef = useRef(false);
+  // Origine : ouvert depuis le journal (?from=journal&date=AAAA-MM-JJ) ou directement
+  const params = useLocalSearchParams<{ from?: string; date?: string }>();
+  const fromJournal = params.from === "journal" || isDay(params.date);
+  const origin: ScanTarget = fromJournal ? "journal" : "stock";
+  const journalDay = isDay(params.date) && params.date! <= today ? params.date! : today;
 
-  const lookupBarcode = async (barcode: string) => {
-    setLoading(true);
-    setProduct(null);
-    setAdded("");
-    const url = apiUrl(`/api/scanner?barcode=${encodeURIComponent(barcode)}`);
+  const [permission, requestPermission] = useCameraPermissions();
+  const [focused, setFocused] = useState(false);
+  const [manual, setManual] = useState("");
+  const [lookup, setLookup] = useState<{ state: "idle" | "searching" | "error"; message: string }>({ state: "idle", message: "" });
+  const [product, setProduct] = useState<{ item: ScannedProduct; nutritionComplete: boolean } | null>(null);
+  const [toast, setToast] = useState<{ message: string; actions: ToastAction[] } | null>(null);
+  const busyRef = useRef(false);
+  const lastCode = useRef<{ code: string; at: number } | null>(null);
+  const dismissToast = useCallback(() => setToast(null), []);
+
+  // Caméra active seulement quand l'onglet est affiché
+  useFocusEffect(useCallback(() => {
+    setFocused(true);
+    return () => setFocused(false);
+  }, []));
+
+  // Première visite : la permission est demandée tout de suite, sans bouton intermédiaire
+  useEffect(() => {
+    if (focused && permission && !permission.granted && permission.status === "undetermined" && permission.canAskAgain) {
+      requestPermission().catch(() => undefined);
+    }
+  }, [focused, permission, requestPermission]);
+
+  const search = useCallback(async (code: string) => {
+    const barcode = code.trim();
+    if (!barcode || busyRef.current) return;
+    busyRef.current = true;
+    setLookup({ state: "searching", message: "" });
     try {
-      const res = await apiRequest(url, { headers: getHeaders() });
+      const res = await apiRequest(apiUrl(`/api/scanner?barcode=${encodeURIComponent(barcode)}`));
       const data = await res.json().catch(() => ({}));
       if (res.ok && data.product) {
-        setProduct(data.product);
-        setNutritionComplete(data.nutrition_complete !== false);
-      } else if (res.status === 404) {
-        Alert.alert("Produit non trouvé", data.error || "Ce code-barres n'a pas été reconnu.");
+        Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success).catch(() => undefined);
+        setProduct({ item: data.product, nutritionComplete: data.nutrition_complete !== false });
+        setLookup({ state: "idle", message: "" });
       } else {
-        // 400 (code-barres invalide), 503 (Open Food Facts injoignable)…
-        Alert.alert("Erreur", data.error || "Erreur serveur lors de la recherche du produit.");
+        // 404 produit inconnu, 400 code invalide, 503 Open Food Facts injoignable…
+        Haptics.notificationAsync(Haptics.NotificationFeedbackType.Warning).catch(() => undefined);
+        setLookup({ state: "error", message: data.error || "Produit introuvable pour ce code-barres." });
       }
-    } catch (err) {
-      console.error("Scanner error:", err);
-      Alert.alert("Erreur", "Impossible de contacter le serveur.");
+    } catch {
+      setLookup({ state: "error", message: "Recherche impossible. Vérifiez la connexion et réessayez." });
+    } finally {
+      busyRef.current = false;
     }
-    setLoading(false);
+  }, []);
+
+  const onScanned = ({ data }: { data: string }) => {
+    // Le même code lu plusieurs fois de suite n'est cherché qu'une fois
+    const now = Date.now();
+    if (lastCode.current && lastCode.current.code === data && now - lastCode.current.at < 3000) return;
+    lastCode.current = { code: data, at: now };
+    search(data);
   };
 
-  const handleBarcodeScan = ({ data }: { data: string }) => {
-    if (scannedRef.current) return;
-    scannedRef.current = true;
-    setScanning(false);
-    lookupBarcode(data);
-    setTimeout(() => { scannedRef.current = false; }, 2000);
+  const closeSheet = () => {
+    setProduct(null);
+    lastCode.current = null;
   };
 
-  if (!permission) {
-    return <View style={s.container} />;
-  }
+  // En quittant le scanner, l'intention « journal » ne doit pas survivre au prochain passage par l'onglet
+  const leave = (to: "journal" | "stock" | "home") => {
+    router.setParams({ from: undefined, date: undefined });
+    if (to === "journal") router.navigate({ pathname: "/journal-alimentaire", params: { date: journalDay } });
+    else router.navigate(to === "stock" ? "/garde-manger" : "/");
+  };
+  const done = (message: string, target: ScanTarget) => {
+    setToast({ message, actions: [{ label: target === "journal" ? "Journal" : "Stock", onPress: () => leave(target === "journal" ? "journal" : "stock") }] });
+    setManual("");
+    closeSheet();
+  };
+  const close = () => leave(fromJournal ? "journal" : "home");
+
+  const granted = permission?.granted === true;
+  const cameraOn = focused && granted && product === null;
+  const status = lookup.state === "searching" ? "Recherche du produit…"
+    : lookup.state === "error" ? lookup.message
+    : cameraOn ? "Visez le code-barres du produit" : "";
 
   return (
-    <SafeAreaView style={s.container}>
-      <ScrollView showsVerticalScrollIndicator={false} contentContainerStyle={{ paddingBottom: TAB_BAR_SPACE }}>
+    <SafeAreaView style={s.container} edges={["top"]}>
+      <ScrollView contentContainerStyle={s.content} keyboardShouldPersistTaps="handled" showsVerticalScrollIndicator={false}>
         <View style={s.header}>
-          <Text style={s.title}>Scanner</Text>
-          <Text style={s.subtitle}>Scannez un produit pour l'ajouter</Text>
+          <Pressable onPress={close} accessibilityLabel="Fermer le scanner" accessibilityRole="button" style={s.close}>
+            <Ionicons name="close" size={20} color={colors.white} />
+          </Pressable>
+          <View style={{ flex: 1 }}>
+            <Text style={s.title} accessibilityRole="header">Scanner</Text>
+            <Text style={s.subtitle} numberOfLines={1}>
+              {fromJournal ? `Pour le journal du ${format(parseISO(journalDay), "d MMMM", { locale: fr })}` : "Au garde-manger ou au journal"}
+            </Text>
+          </View>
         </View>
 
-        {/* Camera / Scanner */}
-        {scanning ? (
-          <View style={s.cameraWrapper}>
+        <View style={s.viewfinder}>
+          {cameraOn && (
             <CameraView
-              style={s.camera}
+              style={StyleSheet.absoluteFill}
               facing="back"
               barcodeScannerSettings={{ barcodeTypes: ["ean13", "ean8", "upc_a", "upc_e"] }}
-              onBarcodeScanned={handleBarcodeScan}
+              onBarcodeScanned={lookup.state === "searching" ? undefined : onScanned}
             />
-            <View style={s.cameraOverlay}>
-              <View style={s.scanFrame} />
+          )}
+          {cameraOn && (
+            <View pointerEvents="none" style={s.frameWrap}>
+              <View style={s.frame}><View style={s.line} /></View>
             </View>
-            <TouchableOpacity style={s.closeCameraBtn} onPress={() => setScanning(false)}>
-              <Ionicons name="close" size={28} color={colors.white} />
-            </TouchableOpacity>
-          </View>
-        ) : (
-          <View style={s.actionsCard}>
-            <TouchableOpacity
-              style={s.scanBtn}
-              onPress={() => {
-                if (!permission.granted) {
-                  requestPermission();
-                } else {
-                  setScanning(true);
-                }
-              }}
-            >
-              <Ionicons name="camera-outline" size={28} color={colors.white} />
-              <Text style={s.scanBtnText}>Scanner un code-barres</Text>
-            </TouchableOpacity>
-
-            <View style={s.divider}>
-              <View style={s.dividerLine} />
-              <Text style={s.dividerText}>ou</Text>
-              <View style={s.dividerLine} />
+          )}
+          {!cameraOn && (
+            <View style={s.paused}>
+              {!permission ? (
+                <Text style={s.pausedText}>Ouverture de la caméra…</Text>
+              ) : !granted ? (
+                <>
+                  <Text style={s.pausedText}>
+                    {permission.canAskAgain
+                      ? "TodoCook a besoin de la caméra pour lire les codes-barres. Vous pouvez aussi saisir le code ci-dessous."
+                      : "Accès à la caméra refusé. Autorisez-le dans les réglages, ou saisissez le code ci-dessous."}
+                  </Text>
+                  <Pressable
+                    onPress={() => (permission.canAskAgain ? requestPermission() : Linking.openSettings()).catch(() => undefined)}
+                    accessibilityRole="button"
+                    style={s.pausedBtn}
+                  >
+                    <Ionicons name="camera-outline" size={18} color={colors.white} />
+                    <Text style={s.pausedBtnText}>{permission.canAskAgain ? "Autoriser la caméra" : "Ouvrir les réglages"}</Text>
+                  </Pressable>
+                </>
+              ) : (
+                <Text style={s.pausedText}>Caméra en pause.</Text>
+              )}
             </View>
+          )}
+        </View>
 
-            <View style={s.manualRow}>
-              <TextInput
-                style={s.manualInput}
-                placeholder="Entrer un code-barres"
-                value={manualBarcode}
-                onChangeText={setManualBarcode}
-                keyboardType="numeric"
-              />
-              <TouchableOpacity
-                style={s.manualBtn}
-                onPress={() => manualBarcode && lookupBarcode(manualBarcode)}
-              >
-                <Ionicons name="search" size={20} color={colors.white} />
-              </TouchableOpacity>
-            </View>
+        <Text accessibilityLiveRegion="polite" style={[s.status, lookup.state === "error" && s.statusError]}>{status}</Text>
+
+        <View style={s.manualRow}>
+          <View style={s.manual}>
+            <TextInput
+              accessibilityLabel="Code-barres"
+              keyboardType="number-pad"
+              value={manual}
+              onChangeText={(text) => setManual(text.replace(/\D/g, "").slice(0, 14))}
+              placeholder="Saisir le code-barres"
+              placeholderTextColor={colors.warm[600]}
+              style={s.manualInput}
+              returnKeyType="search"
+              onSubmitEditing={() => manual.length >= 8 && search(manual)}
+            />
           </View>
-        )}
-
-        {/* Loading */}
-        {loading && (
-          <View style={s.loadingCard}>
-            <ActivityIndicator size="large" color={colors.primary[500]} />
-            <Text style={s.loadingText}>Recherche du produit...</Text>
-          </View>
-        )}
-
-        {/* Product result */}
-        {product && (
-          <View style={s.productCard}>
-            {product.image_url ? (
-              <Image source={{ uri: product.image_url }} style={s.productImage} resizeMode="contain" />
-            ) : null}
-            <Text style={s.productName}>{product.name}</Text>
-            {product.brand ? <Text style={s.productBrand}>{product.brand}</Text> : null}
-
-            <View style={s.nutritionGrid}>
-              <View style={s.nutritionItem}>
-                <Text style={s.nutritionValue}>{shownValue(product.calories)}</Text>
-                <Text style={s.nutritionLabel}>kcal</Text>
-              </View>
-              <View style={s.nutritionItem}>
-                <Text style={s.nutritionValue}>{shownValue(product.protein, "g")}</Text>
-                <Text style={s.nutritionLabel}>Protéines</Text>
-              </View>
-              <View style={s.nutritionItem}>
-                <Text style={s.nutritionValue}>{shownValue(product.carbs, "g")}</Text>
-                <Text style={s.nutritionLabel}>Glucides</Text>
-              </View>
-              <View style={s.nutritionItem}>
-                <Text style={s.nutritionValue}>{shownValue(product.fat, "g")}</Text>
-                <Text style={s.nutritionLabel}>Lipides</Text>
-              </View>
-            </View>
-
-            {added ? (
-              <View style={s.addedBox}>
-                <Ionicons name="checkmark-circle" size={22} color={colors.primary[600]} />
-                <View style={{ flex: 1 }}>
-                  <Text style={s.addedTitle}>Ajouté au garde-manger</Text>
-                  <Text style={s.addedText}>{added}</Text>
-                </View>
-              </View>
-            ) : (
-              <PantryAddForm key={product.id} product={product} today={today} onAdded={setAdded} />
-            )}
-
-            {nutritionComplete ? (
-              <TouchableOpacity
-                style={s.journalBtn}
-                onPress={() =>
-                  router.push({
-                    pathname: "/journal-alimentaire",
-                    params: { aliment: String(product.id), ...(date ? { date } : {}) },
-                  })
-                }
-              >
-                <Ionicons name="nutrition-outline" size={20} color={colors.primary[600]} />
-                <Text style={s.journalBtnText}>J'en ai mangé : ajouter au journal</Text>
-              </TouchableOpacity>
-            ) : (
-              <Text style={s.incompleteText}>
-                Valeurs nutritionnelles incomplètes sur Open Food Facts : ce produit ne peut pas être
-                ajouté au journal. Cherchez un aliment équivalent par son nom.
-              </Text>
-            )}
-          </View>
-        )}
+          <Pressable
+            onPress={() => search(manual)}
+            disabled={manual.length < 8 || lookup.state === "searching"}
+            accessibilityLabel="Rechercher ce code-barres"
+            accessibilityRole="button"
+            style={[s.searchBtn, (manual.length < 8 || lookup.state === "searching") && { opacity: 0.5 }]}
+          >
+            <Ionicons name="search" size={20} color={colors.white} />
+          </Pressable>
+        </View>
       </ScrollView>
+
+      <ProductSheet
+        product={product?.item ?? null}
+        nutritionComplete={product?.nutritionComplete ?? true}
+        initialTarget={origin}
+        today={today}
+        journalDay={journalDay}
+        onClose={closeSheet}
+        onDone={done}
+      />
+      <Toast message={toast?.message ?? null} actions={toast?.actions} onDismiss={dismissToast} duration={7000} />
     </SafeAreaView>
   );
 }
 
 const s = StyleSheet.create({
-  container: { flex: 1, backgroundColor: colors.gray[50] },
-  header: { paddingHorizontal: 20, paddingTop: 16, paddingBottom: 8 },
-  title: { fontSize: 22, fontWeight: "bold", color: colors.gray[900] },
-  subtitle: { fontSize: 14, color: colors.gray[500], marginTop: 2 },
-  cameraWrapper: { marginHorizontal: 20, marginTop: 16, borderRadius: 20, overflow: "hidden", height: 320, position: "relative" },
-  camera: { flex: 1 },
-  cameraOverlay: { ...StyleSheet.absoluteFill, justifyContent: "center", alignItems: "center" },
-  scanFrame: { width: 220, height: 220, borderWidth: 2, borderColor: colors.primary[400], borderRadius: 16 },
-  closeCameraBtn: { position: "absolute", top: 12, right: 12, width: 40, height: 40, borderRadius: 20, backgroundColor: "rgba(0,0,0,0.5)", justifyContent: "center", alignItems: "center" },
-  actionsCard: { marginHorizontal: 20, marginTop: 16, backgroundColor: colors.white, borderRadius: 20, padding: 20, shadowColor: "#000", shadowOpacity: 0.05, shadowRadius: 8, elevation: 2 },
-  scanBtn: { backgroundColor: colors.primary[500], borderRadius: 16, paddingVertical: 18, flexDirection: "row", justifyContent: "center", alignItems: "center", gap: 10 },
-  scanBtnText: { color: colors.white, fontSize: 16, fontWeight: "700" },
-  divider: { flexDirection: "row", alignItems: "center", marginVertical: 16 },
-  dividerLine: { flex: 1, height: 1, backgroundColor: colors.gray[200] },
-  dividerText: { marginHorizontal: 12, color: colors.gray[400], fontSize: 13 },
-  manualRow: { flexDirection: "row", gap: 10 },
-  manualInput: { flex: 1, backgroundColor: colors.gray[50], borderRadius: 12, paddingHorizontal: 16, paddingVertical: 14, fontSize: 15, borderWidth: 1, borderColor: colors.gray[200] },
-  manualBtn: { width: 50, backgroundColor: colors.primary[500], borderRadius: 12, justifyContent: "center", alignItems: "center" },
-  loadingCard: { marginHorizontal: 20, marginTop: 16, backgroundColor: colors.white, borderRadius: 20, padding: 32, alignItems: "center" },
-  loadingText: { fontSize: 14, color: colors.gray[500], marginTop: 12 },
-  productCard: { marginHorizontal: 20, marginTop: 16, backgroundColor: colors.white, borderRadius: 20, padding: 20, alignItems: "center", shadowColor: "#000", shadowOpacity: 0.05, shadowRadius: 8, elevation: 2, marginBottom: 24 },
-  productImage: { width: 120, height: 120, borderRadius: 12, marginBottom: 12 },
-  productName: { fontSize: 18, fontWeight: "bold", color: colors.gray[900], textAlign: "center" },
-  productBrand: { fontSize: 13, color: colors.gray[500], marginTop: 4 },
-  nutritionGrid: { flexDirection: "row", justifyContent: "space-around", width: "100%", marginTop: 16, paddingVertical: 12, borderTopWidth: 1, borderBottomWidth: 1, borderColor: colors.gray[100] },
-  nutritionItem: { alignItems: "center" },
-  nutritionValue: { fontSize: 16, fontWeight: "bold", color: colors.gray[900] },
-  nutritionLabel: { fontSize: 10, color: colors.gray[500], marginTop: 2 },
-  addedBox: { flexDirection: "row", alignItems: "center", gap: 10, backgroundColor: colors.primary[50], borderRadius: 14, padding: 14, marginTop: 16, width: "100%" },
-  addedTitle: { fontSize: 14, fontWeight: "700", color: colors.primary[700] },
-  addedText: { fontSize: 12, color: colors.primary[600], marginTop: 2 },
-  journalBtn: { flexDirection: "row", alignItems: "center", gap: 8, borderWidth: 1, borderColor: colors.primary[200], borderRadius: 14, paddingVertical: 13, paddingHorizontal: 24, marginTop: 10, width: "100%", justifyContent: "center" },
-  incompleteText: { marginTop: 10, fontSize: 13, lineHeight: 18, color: colors.amber[700], backgroundColor: colors.amber[100], borderRadius: 12, padding: 12, textAlign: "center" },
-  journalBtnText: { color: colors.primary[600], fontSize: 15, fontWeight: "700" },
+  container: { flex: 1, backgroundColor: NIGHT },
+  content: { paddingHorizontal: 20, paddingTop: 12, paddingBottom: TAB_BAR_SPACE },
+  header: { flexDirection: "row", alignItems: "center", gap: 12 },
+  close: { width: 44, height: 44, borderRadius: 22, backgroundColor: "rgba(255,255,255,0.15)", alignItems: "center", justifyContent: "center" },
+  title: { fontFamily: fonts.display, fontSize: 24, color: colors.white },
+  subtitle: { fontFamily: fonts.regular, fontSize: 13, color: colors.warm[500] },
+  viewfinder: { marginTop: 24, aspectRatio: 4 / 3, borderRadius: 28, overflow: "hidden", backgroundColor: colors.black },
+  frameWrap: { ...StyleSheet.absoluteFill, alignItems: "center", justifyContent: "center" },
+  frame: { width: "72%", height: "46%", borderRadius: 24, borderWidth: 2, borderColor: "rgba(255,255,255,0.9)", justifyContent: "center", alignItems: "center" },
+  line: { width: "85%", height: 2, borderRadius: 1, backgroundColor: "#7FD6A4" },
+  paused: { ...StyleSheet.absoluteFill, alignItems: "center", justifyContent: "center", gap: 12, padding: 24, backgroundColor: "rgba(14,20,17,0.6)" },
+  pausedText: { maxWidth: 260, textAlign: "center", fontFamily: fonts.regular, fontSize: 14, lineHeight: 20, color: colors.warm[400] },
+  pausedBtn: { height: 44, borderRadius: 999, backgroundColor: "rgba(255,255,255,0.15)", paddingHorizontal: 16, flexDirection: "row", alignItems: "center", gap: 8 },
+  pausedBtnText: { fontFamily: fonts.semibold, fontSize: 14, color: colors.white },
+  status: { marginTop: 16, minHeight: 20, textAlign: "center", fontFamily: fonts.regular, fontSize: 14, color: colors.warm[400] },
+  statusError: { fontFamily: fonts.medium, color: colors.accent[300] },
+  manualRow: { marginTop: 16, flexDirection: "row", gap: 8 },
+  manual: { flex: 1, height: 48, borderRadius: 999, backgroundColor: "rgba(255,255,255,0.1)", paddingHorizontal: 16, justifyContent: "center" },
+  manualInput: { fontFamily: fonts.regular, fontSize: 16, color: colors.white, paddingVertical: 0, outlineWidth: 0 },
+  searchBtn: { width: 48, height: 48, borderRadius: 24, backgroundColor: colors.primary[500], alignItems: "center", justifyContent: "center" },
 });

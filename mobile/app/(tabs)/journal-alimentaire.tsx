@@ -463,7 +463,7 @@ export default function JournalAlimentaireScreen() {
                 ))}
                 <TouchableOpacity
                   style={s.scanBtn}
-                  onPress={() => router.push({ pathname: "/scanner", params: { date: day } })}
+                  onPress={() => router.push({ pathname: "/scanner", params: { from: "journal", date: day } })}
                 >
                   <Ionicons name="scan-outline" size={18} color={colors.primary[600]} />
                   <Text style={s.scanBtnText}>Scanner un produit</Text>
