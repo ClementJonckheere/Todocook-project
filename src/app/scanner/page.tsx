@@ -1,306 +1,193 @@
 "use client";
 
-import { useState, useEffect, useRef } from "react";
-import { ScanBarcode, Check, AlertCircle, X, Keyboard } from "lucide-react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import Link from "next/link";
-import Image from "next/image";
+import { useRouter } from "next/navigation";
+import { Camera, Search, X } from "lucide-react";
+import { format, parseISO } from "date-fns";
+import { fr } from "date-fns/locale";
 import { journalDate } from "@/lib/food-journal";
 import { apiUrl } from "@/lib/api";
 import { useToday } from "@/lib/use-today";
-import { PantryAddForm } from "@/components/PantryAddForm";
+import { ProductSheet, type ScannedProduct, type ScanTarget } from "@/components/scanner/ProductSheet";
+import { Toast, type ToastAction } from "@/components/ui/Toast";
 
-interface Product {
-  id: number;
-  name: string;
-  barcode: string;
-  // null : valeur inconnue sur Open Food Facts
-  calories: number | null;
-  protein: number | null;
-  carbs: number | null;
-  fat: number | null;
-  image_url: string | null;
-  brand: string | null;
-  category: string | null;
-  package_quantity: number | null;
-  package_unit: "g" | "ml" | null;
+type CameraState = "off" | "starting" | "on" | "unavailable";
+
+interface Html5QrcodeLike {
+  start: (...args: unknown[]) => Promise<unknown>;
+  stop: () => Promise<unknown>;
 }
 
-const shown = (value: number | null, unit = "") => (value === null ? "?" : `${Math.round(value)}${unit}`);
-
+/**
+ * Scanner : la caméra s'ouvre aussitôt ; le produit reconnu s'affiche dans un panneau qui suit
+ * l'écran d'origine (journal → « Au journal », sinon « Au garde-manger »), puis le scan reprend.
+ */
 export default function ScannerPage() {
-  const [scanning, setScanning] = useState(false);
-  const [manualBarcode, setManualBarcode] = useState("");
-  const [showManual, setShowManual] = useState(false);
-  // Jour du journal quand le scanner est ouvert depuis le journal (?date=…). Lu au premier rendu côté
-  // navigateur : il ne sert qu'au lien affiché après un scan, absent du rendu serveur.
-  const [journalDay] = useState(() => {
-    const value = typeof window === "undefined" ? null : new URLSearchParams(window.location.search).get("date");
-    return journalDate(value) ? value : "";
-  });
-  const [product, setProduct] = useState<Product | null>(null);
-  const [nutritionComplete, setNutritionComplete] = useState(true);
-  const [status, setStatus] = useState<"idle" | "scanning" | "found" | "not_found" | "added" | "error">("idle");
-  const [errorMsg, setErrorMsg] = useState("");
-  const [addedSummary, setAddedSummary] = useState("");
+  const router = useRouter();
   const today = useToday();
-  const scannerRef = useRef<HTMLDivElement>(null);
-  const html5QrCodeRef = useRef<any>(null);
-
-  const startScanner = async () => {
-    setScanning(true);
-    setStatus("scanning");
-    setProduct(null);
-
-    try {
-      const { Html5Qrcode } = await import("html5-qrcode");
-      const scanner = new Html5Qrcode("scanner-container");
-      html5QrCodeRef.current = scanner;
-
-      await scanner.start(
-        { facingMode: "environment" },
-        {
-          fps: 10,
-          qrbox: { width: 250, height: 150 },
-        },
-        async (decodedText: string) => {
-          await scanner.stop();
-          html5QrCodeRef.current = null;
-          setScanning(false);
-          await lookupBarcode(decodedText);
-        },
-        () => {} // ignore error
-      );
-    } catch (err) {
-      setScanning(false);
-      setStatus("error");
-      setErrorMsg("Impossible d'accéder à la caméra. Essayez la saisie manuelle.");
-    }
-  };
-
-  const stopScanner = async () => {
-    if (html5QrCodeRef.current) {
-      try {
-        await html5QrCodeRef.current.stop();
-      } catch {}
-      html5QrCodeRef.current = null;
-    }
-    setScanning(false);
-    setStatus("idle");
-  };
-
-  const lookupBarcode = async (barcode: string) => {
-    setStatus("scanning");
-    try {
-      const res = await fetch(apiUrl(`/api/scanner?barcode=${encodeURIComponent(barcode.trim())}`));
-      const data = await res.json().catch(() => ({}));
-
-      if (res.ok && data.product) {
-        setProduct(data.product);
-        setNutritionComplete(data.nutrition_complete !== false);
-        setStatus("found");
-      } else if (res.status === 404) {
-        setStatus("not_found");
-        setErrorMsg(data.error || "Produit introuvable pour ce code-barres.");
-      } else {
-        // 400 (code-barres invalide), 503 (Open Food Facts injoignable)…
-        setStatus("error");
-        setErrorMsg(data.error || "Erreur lors de la recherche");
-      }
-    } catch {
-      setStatus("error");
-      setErrorMsg("Erreur lors de la recherche");
-    }
-  };
+  // Origine : /scanner?from=journal&date=AAAA-MM-JJ (lue après l'affichage, absente du rendu serveur)
+  const [origin, setOrigin] = useState<{ target: ScanTarget; day: string | null }>({ target: "stock", day: null });
+  const [camera, setCamera] = useState<CameraState>("off");
+  const [manual, setManual] = useState("");
+  const [lookup, setLookup] = useState<{ state: "idle" | "searching" | "error"; message: string }>({ state: "idle", message: "" });
+  const [product, setProduct] = useState<{ item: ScannedProduct; nutritionComplete: boolean } | null>(null);
+  const [toast, setToast] = useState<{ message: string; actions: ToastAction[] } | null>(null);
+  const scannerRef = useRef<Html5QrcodeLike | null>(null);
+  const busyRef = useRef(false);
+  const dismissToast = useCallback(() => setToast(null), []);
 
   useEffect(() => {
-    return () => {
-      if (html5QrCodeRef.current) {
-        html5QrCodeRef.current.stop().catch(() => {});
-      }
-    };
+    const timer = setTimeout(() => {
+      const params = new URLSearchParams(window.location.search);
+      const day = params.get("date");
+      setOrigin({ target: params.get("from") === "journal" ? "journal" : "stock", day: journalDate(day) ? day : null });
+    }, 0);
+    return () => clearTimeout(timer);
+  }, []);
+  const journalDay = origin.day && origin.day <= today ? origin.day : today;
+
+  const stopCamera = useCallback(async () => {
+    const scanner = scannerRef.current;
+    scannerRef.current = null;
+    if (scanner) await scanner.stop().catch(() => undefined);
   }, []);
 
+  const search = useCallback(async (code: string) => {
+    const barcode = code.trim();
+    if (!barcode || busyRef.current) return;
+    busyRef.current = true;
+    setLookup({ state: "searching", message: "" });
+    try {
+      const res = await fetch(apiUrl(`/api/scanner?barcode=${encodeURIComponent(barcode)}`));
+      const data = await res.json().catch(() => ({}));
+      if (res.ok && data.product) {
+        await stopCamera();
+        setCamera((state) => (state === "on" ? "off" : state));
+        setProduct({ item: data.product, nutritionComplete: data.nutrition_complete !== false });
+        setLookup({ state: "idle", message: "" });
+      } else {
+        // 404 produit inconnu, 400 code invalide, 503 Open Food Facts injoignable…
+        setLookup({ state: "error", message: data.error || "Produit introuvable pour ce code-barres." });
+      }
+    } catch {
+      setLookup({ state: "error", message: "Recherche impossible. Vérifiez la connexion et réessayez." });
+    } finally {
+      busyRef.current = false;
+    }
+  }, [stopCamera]);
+
+  const startCamera = useCallback(async () => {
+    if (scannerRef.current) return;
+    setCamera("starting");
+    try {
+      const { Html5Qrcode } = await import("html5-qrcode");
+      const scanner = new Html5Qrcode("scanner-video") as unknown as Html5QrcodeLike;
+      scannerRef.current = scanner;
+      await scanner.start(
+        { facingMode: "environment" },
+        // Pas de cadre dessiné par la bibliothèque : celui de l'écran suffit, l'image entière est lue
+        { fps: 10 },
+        (decoded: string) => { search(decoded); },
+        () => undefined
+      );
+      setCamera("on");
+    } catch {
+      scannerRef.current = null;
+      setCamera("unavailable");
+    }
+  }, [search]);
+
+  // Caméra ouverte dès l'arrivée sur l'écran ; coupée en le quittant
+  useEffect(() => {
+    const timer = setTimeout(() => { startCamera(); }, 0);
+    return () => { clearTimeout(timer); stopCamera(); };
+  }, [startCamera, stopCamera]);
+
+  const closeSheet = () => {
+    setProduct(null);
+    if (camera !== "unavailable") startCamera();
+  };
+
+  const done = (message: string, target: ScanTarget) => {
+    const href = target === "journal" ? `/journal-alimentaire?date=${journalDay}` : "/garde-manger";
+    setToast({ message, actions: [{ label: target === "journal" ? "Journal" : "Stock", onClick: () => router.push(href) }] });
+    setManual("");
+    closeSheet();
+  };
+
+  const closeHref = origin.target === "journal" ? `/journal-alimentaire?date=${journalDay}` : "/dashboard";
+
   return (
-    <div className="min-h-screen bg-gray-50 pb-24">
-      {/* Header */}
-      <div className="bg-white px-4 pt-12 pb-4 shadow-sm">
-        <h1 className="text-xl font-bold text-gray-900">Scanner un produit</h1>
-        <p className="text-sm text-gray-500 mt-1">
-          Scannez un code-barres pour enregistrer un aliment
-        </p>
-      </div>
+    <div className="min-h-screen bg-[#0E1411] px-5 pb-8 pt-12 text-white">
+      <header className="flex items-center gap-3">
+        <Link href={closeHref} aria-label="Fermer le scanner" className="flex h-11 w-11 shrink-0 items-center justify-center rounded-full bg-white/15">
+          <X size={20} aria-hidden="true" />
+        </Link>
+        <div className="flex min-w-0 flex-col">
+          <h1 className="font-display text-2xl font-bold leading-tight">Scanner</h1>
+          <span className="truncate text-[13px] text-warm-500">
+            {origin.target === "journal"
+              ? `Pour le journal du ${format(parseISO(journalDay), "d MMMM", { locale: fr })}`
+              : "Au garde-manger ou au journal"}
+          </span>
+        </div>
+      </header>
 
-      <div className="px-4 mt-4 space-y-4">
-        {/* Scanner area */}
-        {scanning && (
-          <div className="relative bg-black rounded-xl overflow-hidden">
-            <div id="scanner-container" ref={scannerRef} className="w-full" />
-            <button
-              onClick={stopScanner}
-              className="absolute top-3 right-3 bg-black/50 text-white p-2 rounded-full"
-            >
-              <X size={20} />
-            </button>
+      <div className="relative mt-6 aspect-[4/3] overflow-hidden rounded-[28px] bg-black">
+        <div id="scanner-video" className="absolute inset-0 [&_video]:h-full [&_video]:w-full [&_video]:object-cover" />
+        <div aria-hidden="true" className="pointer-events-none absolute inset-0 flex items-center justify-center">
+          <div className="h-[46%] w-[72%] rounded-3xl shadow-[0_0_0_2px_rgba(255,255,255,0.9),0_0_0_9999px_rgba(14,20,17,0.35)]">
+            {camera === "on" && <div className="mx-auto mt-[calc(50%-1px)] h-0.5 w-[85%] animate-shimmer rounded-full bg-[#7FD6A4]" />}
           </div>
-        )}
-
-        {/* Scan button */}
-        {!scanning && status !== "found" && status !== "added" && (
-          <div className="space-y-3">
-            <button
-              onClick={startScanner}
-              className="w-full bg-primary-500 text-white py-4 rounded-xl font-medium flex items-center justify-center gap-3 shadow-lg shadow-primary-500/20"
-            >
-              <ScanBarcode size={24} />
-              Scanner un code-barres
-            </button>
-
-            <button
-              onClick={() => setShowManual(!showManual)}
-              className="w-full bg-white text-gray-700 py-3 rounded-xl font-medium flex items-center justify-center gap-2 border border-gray-200"
-            >
-              <Keyboard size={20} />
-              Saisir le code manuellement
-            </button>
-
-            {showManual && (
-              <div className="bg-white rounded-xl p-4 border border-gray-200">
-                <input
-                  type="text"
-                  value={manualBarcode}
-                  onChange={(e) => setManualBarcode(e.target.value)}
-                  placeholder="Entrez le code-barres..."
-                  className="w-full border rounded-lg px-3 py-2 text-sm mb-3"
-                />
-                <button
-                  onClick={() => {
-                    if (manualBarcode) lookupBarcode(manualBarcode);
-                  }}
-                  className="w-full bg-primary-500 text-white py-2 rounded-lg text-sm font-medium"
-                >
-                  Rechercher
+        </div>
+        {camera !== "on" && (
+          <div className="absolute inset-0 flex flex-col items-center justify-center gap-3 p-6 text-center">
+            {camera === "starting" ? (
+              <span className="text-sm text-warm-400">Ouverture de la caméra…</span>
+            ) : (
+              <>
+                <span className="max-w-[260px] text-sm text-warm-400">
+                  {camera === "unavailable" ? "Caméra indisponible ou refusée. Vous pouvez saisir le code-barres ci-dessous." : "Caméra en pause."}
+                </span>
+                <button type="button" onClick={startCamera} className="flex h-11 items-center gap-2 rounded-full bg-white/15 px-4 text-sm font-semibold">
+                  <Camera size={18} aria-hidden="true" /> {camera === "unavailable" ? "Réessayer" : "Reprendre le scan"}
                 </button>
-              </div>
+              </>
             )}
-          </div>
-        )}
-
-        {/* Status messages */}
-        {status === "scanning" && !scanning && (
-          <div className="bg-white rounded-xl p-6 text-center">
-            <div className="animate-spin w-8 h-8 border-4 border-primary-500 border-t-transparent rounded-full mx-auto" />
-            <p className="mt-3 text-sm text-gray-500">Recherche du produit...</p>
-          </div>
-        )}
-
-        {status === "not_found" && (
-          <div className="bg-red-50 rounded-xl p-6 text-center">
-            <AlertCircle size={32} className="mx-auto text-red-500" />
-            <p className="mt-2 font-medium text-red-700">Produit non trouvé</p>
-            <p className="text-sm text-red-500 mt-1">{errorMsg}</p>
-            <button
-              onClick={() => setStatus("idle")}
-              className="mt-3 bg-red-100 text-red-700 px-4 py-2 rounded-lg text-sm"
-            >
-              Réessayer
-            </button>
-          </div>
-        )}
-
-        {status === "error" && (
-          <div className="bg-red-50 rounded-xl p-6 text-center">
-            <AlertCircle size={32} className="mx-auto text-red-500" />
-            <p className="mt-2 font-medium text-red-700">Erreur</p>
-            <p className="text-sm text-red-500 mt-1">{errorMsg}</p>
-            <button
-              onClick={() => setStatus("idle")}
-              className="mt-3 bg-red-100 text-red-700 px-4 py-2 rounded-lg text-sm"
-            >
-              Réessayer
-            </button>
-          </div>
-        )}
-
-        {/* Product found */}
-        {status === "found" && product && (
-          <div className="bg-white rounded-xl shadow-sm overflow-hidden">
-            {product.image_url && (
-              <div className="relative h-40 bg-gray-100">
-                {/* Photo déjà redimensionnée par Open Food Facts : pas de passage par l'optimiseur
-                    d'images du serveur, qui refuserait un domaine non déclaré dans next.config. */}
-                <Image src={product.image_url} alt={product.name} fill unoptimized sizes="100vw" className="object-contain" />
-              </div>
-            )}
-            <div className="p-4">
-              <h2 className="font-bold text-lg text-gray-900">{product.name}</h2>
-              {product.brand && (
-                <p className="text-sm text-gray-500">{product.brand}</p>
-              )}
-
-              <div className="grid grid-cols-4 gap-2 mt-4">
-                <div className="bg-orange-50 rounded-lg p-2 text-center">
-                  <p className="text-sm font-bold text-orange-600">{shown(product.calories)}</p>
-                  <p className="text-[10px] text-orange-400">kcal</p>
-                </div>
-                <div className="bg-red-50 rounded-lg p-2 text-center">
-                  <p className="text-sm font-bold text-red-600">{shown(product.protein, "g")}</p>
-                  <p className="text-[10px] text-red-400">Prot.</p>
-                </div>
-                <div className="bg-amber-50 rounded-lg p-2 text-center">
-                  <p className="text-sm font-bold text-amber-600">{shown(product.carbs, "g")}</p>
-                  <p className="text-[10px] text-amber-400">Gluc.</p>
-                </div>
-                <div className="bg-blue-50 rounded-lg p-2 text-center">
-                  <p className="text-sm font-bold text-blue-600">{shown(product.fat, "g")}</p>
-                  <p className="text-[10px] text-blue-400">Lip.</p>
-                </div>
-              </div>
-
-              <p className="text-xs text-gray-400 mt-2 text-center">Valeurs pour 100g</p>
-
-              {nutritionComplete ? (
-                <Link href={`/journal-alimentaire?aliment=${product.id}&date=${journalDay}`}
-                  className="mt-3 block w-full rounded-xl border border-primary-500 px-3 py-2.5 text-center font-medium text-primary-700">
-                  Saisir la quantité consommée
-                </Link>
-              ) : (
-                <p role="status" className="mt-3 rounded-xl bg-amber-50 px-3 py-2.5 text-center text-sm text-amber-800">
-                  Valeurs nutritionnelles incomplètes sur Open Food Facts : ce produit ne peut pas être
-                  ajouté au journal. Cherchez un aliment équivalent par son nom.
-                </p>
-              )}
-              <PantryAddForm
-                key={product.id}
-                product={product}
-                today={today}
-                onAdded={(summary) => { setAddedSummary(summary); setStatus("added"); }}
-              />
-            </div>
-          </div>
-        )}
-
-        {/* Added confirmation */}
-        {status === "added" && product && (
-          <div className="bg-primary-50 rounded-xl p-6 text-center">
-            <Check size={48} className="mx-auto text-primary-500" />
-            <p className="mt-2 font-bold text-primary-700">{product.name}</p>
-            <p className="text-sm text-primary-500 mt-1">
-              Ajouté à votre garde-manger
-            </p>
-            {addedSummary && <p className="text-xs text-primary-600 mt-1">{addedSummary}</p>}
-            <button
-              onClick={() => {
-                setStatus("idle");
-                setProduct(null);
-                setManualBarcode("");
-              }}
-              className="mt-4 bg-primary-500 text-white px-6 py-2 rounded-lg text-sm font-medium"
-            >
-              Scanner un autre produit
-            </button>
           </div>
         )}
       </div>
+
+      <p role="status" className={`mt-4 min-h-5 text-center text-sm ${lookup.state === "error" ? "font-medium text-accent-300" : "text-warm-400"}`}>
+        {lookup.state === "searching" ? "Recherche du produit…" : lookup.state === "error" ? lookup.message : camera === "on" ? "Visez le code-barres du produit" : ""}
+      </p>
+
+      <form
+        className="mt-4 flex gap-2"
+        onSubmit={(event) => { event.preventDefault(); search(manual); }}
+      >
+        <label className="flex h-12 flex-1 items-center gap-2.5 rounded-full bg-white/10 px-4 focus-within:ring-2 focus-within:ring-primary-300">
+          <span className="sr-only">Code-barres</span>
+          <input inputMode="numeric" autoComplete="off" value={manual} onChange={(event) => setManual(event.target.value.replace(/\D/g, "").slice(0, 14))}
+            placeholder="Saisir le code-barres" className="flex-1 bg-transparent text-base outline-none placeholder:text-warm-500" />
+        </label>
+        <button type="submit" aria-label="Rechercher ce code-barres" disabled={manual.length < 8 || lookup.state === "searching"}
+          className="flex h-12 w-12 items-center justify-center rounded-full bg-primary-500 disabled:opacity-50">
+          <Search size={20} aria-hidden="true" />
+        </button>
+      </form>
+
+      <ProductSheet
+        product={product?.item ?? null}
+        nutritionComplete={product?.nutritionComplete ?? true}
+        initialTarget={origin.target}
+        today={today}
+        journalDay={journalDay}
+        onClose={closeSheet}
+        onDone={done}
+      />
+      <Toast message={toast?.message ?? null} actions={toast?.actions} onDismiss={dismissToast} duration={7000} />
     </div>
   );
 }

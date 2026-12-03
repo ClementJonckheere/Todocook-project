@@ -193,7 +193,7 @@ function DayEntries({ day, initialFood }: { day: string; initialFood: Food | nul
               {matches.length > 0 && <ul className="max-h-48 overflow-auto divide-y">
                 {matches.map(item => <li key={item.id}><button type="button" className="w-full py-2 text-left" onClick={() => {setFood(item); setSearch(""); setMessage(""); setFromPantry(null);}}>{label(item)}</button></li>)}
               </ul>}
-              <Link href={`/scanner?date=${day}`} className="text-sm underline">Scanner un produit</Link>
+              <Link href={`/scanner?from=journal&date=${day}`} className="text-sm underline">Scanner un produit</Link>
             </>
           )}
           {selected && <>
