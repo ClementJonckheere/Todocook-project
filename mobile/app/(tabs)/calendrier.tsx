@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useState } from "react";
 import { View, Text, Pressable, ScrollView, StyleSheet, RefreshControl } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
-import { useFocusEffect, useRouter } from "expo-router";
+import { useFocusEffect, useLocalSearchParams, useRouter } from "expo-router";
 import { Ionicons } from "@expo/vector-icons";
 import * as Haptics from "expo-haptics";
 import { addDays, addWeeks, format, parseISO, startOfWeek } from "date-fns";
@@ -43,6 +43,25 @@ export default function PlanningScreen() {
   const [searchOpen, setSearchOpen] = useState(false);
   const dismissToast = useCallback(() => setToast(null), []);
 
+  // Repas ouvert depuis le journal (?jour=AAAA-MM-JJ&repas=id) : sa semaine, son jour, puis sa fiche.
+  // Ajustement pendant le rendu (et non dans un effet) quand la demande change.
+  const { jour, repas } = useLocalSearchParams<{ jour?: string; repas?: string }>();
+  const requestKey = jour && /^\d{4}-\d{2}-\d{2}$/.test(jour) ? `${jour}|${repas ?? ""}` : null;
+  const [seenRequest, setSeenRequest] = useState<string | null>(null);
+  const [pendingMeal, setPendingMeal] = useState<number | null>(null);
+  if (requestKey !== seenRequest) {
+    setSeenRequest(requestKey);
+    if (requestKey && jour) {
+      setWeekStart(iso(startOfWeek(parseISO(jour), { weekStartsOn: 1 })));
+      setPickedDay(jour);
+      setPendingMeal(Number(repas) || null);
+    }
+  }
+  // La demande est consommée : revenir sur l'onglet plus tard ne la rejoue pas
+  useEffect(() => {
+    if (requestKey) router.setParams({ jour: undefined, repas: undefined });
+  }, [requestKey, router]);
+
   const days = Array.from({ length: 7 }, (_, i) => iso(addDays(parseISO(weekStart), i)));
   const weekEnd = days[6];
   const selected = pickedDay && days.includes(pickedDay) ? pickedDay : days.includes(today) ? today : weekStart;
@@ -69,6 +88,12 @@ export default function PlanningScreen() {
   useFocusEffect(reload);
 
   const loading = data?.week !== weekStart;
+  // Fiche du repas demandé, dès que sa semaine est chargée
+  if (pendingMeal !== null && !loading) {
+    const target = data!.meals.find((meal) => meal.id === pendingMeal);
+    setPendingMeal(null);
+    if (target) setActionsMeal(target);
+  }
   const meals = (loading ? [] : data!.meals).map((meal) => ({ ...meal, consumed_portions: optimistic[meal.id] ?? meal.consumed_portions }));
   const mealsOf = (day: string) => meals.filter((meal) => meal.date === day)
     .sort((a, b) => MEAL_ORDER.indexOf(a.meal_type) - MEAL_ORDER.indexOf(b.meal_type));

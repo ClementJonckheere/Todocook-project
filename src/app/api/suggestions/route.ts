@@ -5,7 +5,7 @@ import { dinnerSuggestion } from "@/lib/dinner-suggestion";
 import { query } from "@/lib/db";
 import { getAuthUser, UNAUTHENTICATED_RESPONSE } from "@/lib/auth";
 import { journalDate } from "@/lib/food-journal";
-import { EXPIRY_SOON_DAYS, stockUsability, type DateType } from "@/lib/expiry";
+import { EXPIRY_SOON_DAYS } from "@/lib/expiry";
 import { todayInAppTimezone } from "@/lib/timezone";
 
 interface StockCheck {
@@ -18,7 +18,8 @@ interface StockCheck {
   required: number;
   available: number | null;
   expiresAt: string | null;
-  dateType: DateType;
+  /** Quantité des lots à date dépassée de type inconnu */
+  unverified: number | null;
 }
 
 export const dynamic = "force-dynamic";
@@ -58,12 +59,20 @@ export async function GET(request: NextRequest) {
       `SELECT r.*, jsonb_agg(jsonb_build_object(
           'id', i.id, 'name', i.name, 'unit', i.unit, 'barcode', i.barcode,
           'required', ri.quantity / GREATEST(r.servings, 1), 'recipeUnit', ri.unit,
-          'available', pi.quantity, 'stockUnit', pi.unit, 'expiresAt', pi.expires_at, 'dateType', pi.date_type) ORDER BY i.name) AS ingredients
+          'available', lots.usable, 'stockUnit', pi.unit, 'expiresAt', lots.first_usable, 'unverified', lots.unverified) ORDER BY i.name) AS ingredients
        FROM recipes r
        JOIN recipe_ingredients ri ON ri.recipe_id = r.id
        JOIN ingredients i ON i.id = ri.ingredient_id
        -- Suggestions « avec ce que vous avez » : le frais seulement (le congelé demande d'être décongelé)
        LEFT JOIN pantry_items pi ON pi.ingredient_id = i.id AND pi.user_id = $1 AND pi.storage = 'frais'
+       -- Lots encore utilisables aujourd'hui (pas de date, date non dépassée, ou DDM : encore consommable) ;
+       -- une DLC dépassée ne compte plus ; une date dépassée de type inconnu est signalée « à vérifier »
+       LEFT JOIN LATERAL (
+         SELECT sum(l.quantity) FILTER (WHERE l.expires_at IS NULL OR l.expires_at >= $5::date OR l.date_type = 'ddm') AS usable,
+                min(l.expires_at) FILTER (WHERE l.expires_at >= $5::date) AS first_usable,
+                sum(l.quantity) FILTER (WHERE l.expires_at < $5::date AND l.date_type IS NULL) AS unverified
+         FROM pantry_lots l WHERE l.pantry_item_id = pi.id
+       ) lots ON true
        WHERE (r.is_public OR r.created_by = $1)
          AND ($2::integer IS NULL OR (r.prep_time >= 0 AND r.cook_time >= 0 AND r.prep_time + r.cook_time <= $2))
          AND (NOT $3::boolean OR NOT EXISTS (
@@ -75,14 +84,12 @@ export async function GET(request: NextRequest) {
            SELECT 1 FROM recipe_ingredients line WHERE line.recipe_id = r.id AND line.ingredient_id = $4
          ))
        GROUP BY r.id ORDER BY r.id`,
-      [userId, minutes, dinner, ingredientId]
+      [userId, minutes, dinner, ingredientId, today]
     );
     const filtered = rows.map(({ ingredients: lines, ...recipe }) => {
-      // DLC dépassée : le stock ne compte plus ; date dépassée de type inconnu : pas compté non plus,
-      // mais signalé à part (« date à vérifier ») ; DDM dépassée : encore utilisable
-      const checks = (lines as StockCheck[]).map((food) => ({ food, usability: stockUsability(food.expiresAt, today, food.dateType) }));
-      const ingredients = checks.map(({ food, usability }) => (usability === "usable" ? food : { ...food, available: null }));
-      const unverified = checks.filter(({ food, usability }) => usability === "unverified" && Number(food.available) > 0).map(({ food }) => food.name);
+      // Seuls les lots utilisables comptent (voir la requête) ; un lot à date dépassée de type inconnu
+      // est signalé à part (« date à vérifier »)
+      const ingredients = lines as StockCheck[];
       const servings = Math.max(1, recipe.servings || 1);
       const suggestion = personalized
         ? dinnerSuggestion(recipe.calories / servings, recipe.protein / servings, profile.daily_calorie_goal, profile.daily_protein_goal)
@@ -105,7 +112,8 @@ export async function GET(request: NextRequest) {
         missing_ingredient_ids: missing.map(food => food.id),
         missing_ingredient_names: missing.map(food => food.name),
         expiring_count: expiring.length,
-        unverified_ingredient_names: unverified,
+        // « Date à vérifier » : aliment manquant alors qu'un lot à date dépassée, de type inconnu, est en stock
+        unverified_ingredient_names: missing.filter((food) => Number(food.unverified) > 0).map((food) => food.name),
         expiring_ingredient_names: expiring.map(food => food.name) };
     }).filter(recipe => recipe.missing_count <= maxMissing)
       .sort((a, b) => (personalized ? a.distance - b.distance : 0) || a.missing_count - b.missing_count || b.expiring_count - a.expiring_count);

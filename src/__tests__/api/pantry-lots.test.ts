@@ -1,0 +1,141 @@
+import { call, closeDb, createIngredient, createRecipe, createUser, describeDb, query, randomUUID, type TestUser } from "../support/api-harness";
+import * as pantry from "@/app/api/pantry/route";
+import * as pantryMove from "@/app/api/pantry/move/route";
+import * as mealPlans from "@/app/api/meal-plans/route";
+import * as foodJournal from "@/app/api/food-journal/route";
+import * as shoppingList from "@/app/api/shopping-list/route";
+import * as suggestions from "@/app/api/suggestions/route";
+
+describeDb("lots du garde-manger, repas figés, boissons en ml", () => {
+  let user: TestUser;
+  beforeAll(async () => { user = await createUser("lots"); });
+  afterAll(closeDb);
+
+  const TODAY = "2026-12-03";
+  const add = (ingredientId: number, quantity: number, expiresAt: string | null, dateType: string | null = "dlc", unit = "g") =>
+    call(pantry.POST, "/x", { method: "POST", token: user.token, body: { ingredient_id: ingredientId, quantity, unit, expires_at: expiresAt, date_type: dateType } });
+  const line = async (ingredientId: number, storage = "frais") =>
+    ((await call(pantry.GET, "/x", { token: user.token })).body as { id: number; ingredient_id: number; storage: string; quantity: number; expires_at: string | null; lots: { id: number; quantity: number; expires_at: string | null }[] }[])
+      .find((item) => item.ingredient_id === ingredientId && item.storage === storage)!;
+  const lotsOf = async (ingredientId: number, storage = "frais") =>
+    (await line(ingredientId, storage))?.lots.map((lot) => [lot.quantity, lot.expires_at]) ?? [];
+  const plan = async (recipeId: number, date: string, portions = 1) =>
+    (await call(mealPlans.POST, "/x", { method: "POST", token: user.token, body: { recipe_id: recipeId, date, planned_portions: portions } })).body.id as number;
+  const eat = (mealId: number, portions: number) => call(mealPlans.PATCH, "/x", { method: "PATCH", token: user.token, body: { id: mealId, portions } });
+
+  it("deux achats gardent chacun leur date : une ligne de 500 g, deux lots, et le second couvre un repas après la DLC du premier", async () => {
+    const yaourt = await createIngredient({ name: `Yaourt ${randomUUID().slice(0, 6)}` });
+    await add(yaourt.id, 100, "2026-12-04");
+    await add(yaourt.id, 400, "2026-12-12");
+    expect(await line(yaourt.id)).toMatchObject({ quantity: 500, expires_at: "2026-12-04" });
+    expect(await lotsOf(yaourt.id)).toEqual([[100, "2026-12-04"], [400, "2026-12-12"]]);
+
+    // Un troisième achat à la même date rejoint le lot existant
+    await add(yaourt.id, 50, "2026-12-12");
+    expect(await lotsOf(yaourt.id)).toEqual([[100, "2026-12-04"], [450, "2026-12-12"]]);
+
+    const recipe = await createRecipe(user, { servings: 1, ingredients: [{ id: yaourt.id, quantity: 200 }] });
+    await plan(recipe.id, "2026-12-06");
+    const list = (await call(shoppingList.GET, "/x", { token: user.token, query: { startDate: TODAY, endDate: "2026-12-07", today: TODAY } })).body as { id: number }[];
+    expect(list.find((item) => item.id === yaourt.id)).toBeUndefined();
+  });
+
+  it("manger retire d'abord le lot encore bon ce jour-là ; annuler le remet à sa date", async () => {
+    const creme = await createIngredient();
+    await add(creme.id, 100, "2026-12-04");
+    await add(creme.id, 300, "2026-12-20");
+    const recipe = await createRecipe(user, { servings: 1, ingredients: [{ id: creme.id, quantity: 150 }] });
+    const meal = await plan(recipe.id, "2026-12-06");
+
+    await eat(meal, 1);
+    // Le 6, le lot du 4 est périmé (DLC) : les 150 g viennent du lot du 20
+    expect(await lotsOf(creme.id)).toEqual([[100, "2026-12-04"], [150, "2026-12-20"]]);
+    await eat(meal, 0);
+    expect(await lotsOf(creme.id)).toEqual([[100, "2026-12-04"], [300, "2026-12-20"]]);
+
+    // Un repas le 4 prend le lot du 4 en premier, puis complète avec le suivant
+    const early = await plan(recipe.id, "2026-12-04");
+    await eat(early, 1);
+    expect(await lotsOf(creme.id)).toEqual([[250, "2026-12-20"]]);
+    await eat(early, 0);
+    expect(await lotsOf(creme.id)).toEqual([[100, "2026-12-04"], [300, "2026-12-20"]]);
+  });
+
+  it("fiche : date d'un lot modifiable, baisse de quantité sur les lots les plus anciens, congélation du lot qui expire en premier", async () => {
+    const lait = await createIngredient();
+    await add(lait.id, 200, "2026-12-05");
+    await add(lait.id, 300, "2026-12-15");
+    const item = await line(lait.id);
+
+    const ambiguous = await call(pantry.PATCH, "/x", { method: "PATCH", token: user.token, body: { id: item.id, expires_at: "2026-12-30" } });
+    expect(ambiguous.status).toBe(409);
+
+    const lotId = item.lots[1].id;
+    expect((await call(pantry.PATCH, "/x", { method: "PATCH", token: user.token, body: { id: item.id, lot_id: lotId, expires_at: "2026-12-16" } })).status).toBe(200);
+    const lowered = await call(pantry.PATCH, "/x", { method: "PATCH", token: user.token, body: { id: item.id, quantity: 350 } });
+    expect(lowered.body).toMatchObject({ quantity: 350, expires_at: "2026-12-05" });
+    expect(await lotsOf(lait.id)).toEqual([[50, "2026-12-05"], [300, "2026-12-16"]]);
+
+    const moved = await call(pantryMove.POST, "/x", { method: "POST", token: user.token, body: { id: item.id, quantity: 100, to: "congelateur", today: TODAY, expires_at: "2027-06-03" } });
+    expect(moved.status).toBe(200);
+    expect(await lotsOf(lait.id)).toEqual([[250, "2026-12-16"]]);
+    expect(await lotsOf(lait.id, "congelateur")).toEqual([[100, "2027-06-03"]]);
+  });
+
+  it("suggestions : un lot périmé n'efface pas un lot encore bon", async () => {
+    const tomate = await createIngredient();
+    await add(tomate.id, 500, "2026-12-01");
+    await add(tomate.id, 200, "2026-12-10");
+    const recipe = await createRecipe(user, { servings: 1, ingredients: [{ id: tomate.id, quantity: 150 }] });
+    const found = (await call(suggestions.GET, "/x", { token: user.token, query: { today: TODAY, maxMissing: "all" } })).body.recipes
+      .find((candidate: { id: number }) => candidate.id === recipe.id);
+    expect(found).toMatchObject({ missing_count: 0 });
+  });
+
+  it("corriger un ancien repas reprend les ingrédients mangés ce jour-là, même si la recette a changé", async () => {
+    const riz = await createIngredient(), pates = await createIngredient();
+    await add(riz.id, 500, null, null);
+    await add(pates.id, 500, null, null);
+    const recipe = await createRecipe(user, { servings: 1, ingredients: [{ id: riz.id, quantity: 100 }] });
+    const meal = await plan(recipe.id, TODAY);
+    await eat(meal, 1);
+    expect((await line(riz.id)).quantity).toBe(400);
+
+    await query("UPDATE recipe_ingredients SET ingredient_id = $1 WHERE recipe_id = $2", [pates.id, recipe.id]);
+    await eat(meal, 0.5);
+    expect((await line(riz.id)).quantity).toBe(450);
+    expect((await line(pates.id)).quantity).toBe(500);
+
+    // Annulé puis remangé : c'est une nouvelle première consommation, avec la recette actuelle
+    await eat(meal, 0);
+    await eat(meal, 1);
+    expect((await line(riz.id)).quantity).toBe(500);
+    expect((await line(pates.id)).quantity).toBe(400);
+  });
+
+  it("une boisson vendue en ml se saisit en ml et baisse le stock en ml", async () => {
+    const jus = await createIngredient({ name: `Jus ${randomUUID().slice(0, 6)}`, barcode: String(Date.now()).slice(-13).padStart(13, "3"), calories: 45 });
+    await query("UPDATE ingredients SET package_quantity = 1000, package_unit = 'ml' WHERE id = $1", [jus.id]);
+    await add(jus.id, 1000, "2026-12-20", "ddm", "ml");
+
+    const created = await call(foodJournal.POST, "/x", { method: "POST", token: user.token, body: {
+      date: TODAY, meal_type: "collation", grams: 200, unit: "ml", ingredient_id: jus.id, entry_key: randomUUID(), from_pantry: true,
+    } });
+    expect(created.status).toBe(201);
+    expect(created.body.pantry).toMatchObject({ deducted: [{ amount: 200, unit: "ml" }], not_converted: [] });
+    expect((await line(jus.id)).quantity).toBe(800);
+    const entries = (await call(foodJournal.GET, "/x", { token: user.token, query: { date: TODAY } })).body as { id: number; unit: string; grams: number }[];
+    expect(entries.find((entry) => entry.id === created.body.id)).toMatchObject({ grams: 200, unit: "ml" });
+
+    // Modifier la quantité recalcule le retrait, en ml
+    await call(foodJournal.PATCH, "/x", { method: "PATCH", token: user.token, body: { id: created.body.id, grams: 250, meal_type: "collation" } });
+    expect((await line(jus.id)).quantity).toBe(750);
+
+    // Un aliment vendu au poids ne se saisit pas en ml
+    const pain = await createIngredient();
+    const refused = await call(foodJournal.POST, "/x", { method: "POST", token: user.token, body: {
+      date: TODAY, meal_type: "collation", grams: 200, unit: "ml", ingredient_id: pain.id, entry_key: randomUUID(),
+    } });
+    expect(refused.status).toBe(422);
+  });
+});

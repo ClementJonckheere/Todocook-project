@@ -32,7 +32,7 @@ export async function GET(request: Request) {
   if (parsed.response) return parsed.response;
   const day = parsed.data.date;
   const result = await query(
-    `SELECT id, ingredient_id, name, brand, grams, meal_type, calories_100g, protein_100g, carbs_100g, fat_100g, from_pantry
+    `SELECT id, ingredient_id, name, brand, grams, unit, meal_type, calories_100g, protein_100g, carbs_100g, fat_100g, from_pantry
      FROM food_journal WHERE user_id = $1 AND date = $2 ORDER BY id`, [user.id, day]
   );
   return NextResponse.json(result.rows);
@@ -44,16 +44,18 @@ export async function POST(request: Request) {
   const parsed = await parseJsonBody(request, foodJournalCreateSchema);
   if (parsed.response) return parsed.response;
   const body = parsed.data;
-  const params = [user.id, body.entry_key, body.date, body.meal_type, body.grams, body.ingredient_id];
+  // « ml » : produit vendu en ml (boisson), dont les valeurs sont données pour 100 ml
+  const unit = body.unit ?? "g";
+  const params = [user.id, body.entry_key, body.date, body.meal_type, body.grams, body.ingredient_id, unit];
 
   // Saisie et retrait du garde-manger ensemble : tout ou rien
   const created = await inTransaction(async (client) => {
     const inserted = await client.query<{ id: number }>(
-      `INSERT INTO food_journal(user_id, entry_key, date, meal_type, grams, ingredient_id, name, brand,
+      `INSERT INTO food_journal(user_id, entry_key, date, meal_type, grams, ingredient_id, unit, name, brand,
           calories_100g, protein_100g, carbs_100g, fat_100g, from_pantry)
-       SELECT $1, $2, $3, $4, $5, id, name, brand, calories, protein, carbs, fat, $7
+       SELECT $1, $2, $3, $4, $5, id, $7, name, brand, calories, protein, carbs, fat, $8
        FROM ingredients WHERE id = $6 AND calories IS NOT NULL AND protein IS NOT NULL
-         AND carbs IS NOT NULL AND fat IS NOT NULL
+         AND carbs IS NOT NULL AND fat IS NOT NULL AND ($7 = 'g' OR package_unit = 'ml')
        ON CONFLICT (user_id, entry_key) DO NOTHING RETURNING id`, [...params, body.from_pantry ?? false]
     );
     if (!inserted.rowCount) return { commit: false, result: null };
@@ -64,11 +66,14 @@ export async function POST(request: Request) {
 
   // Renvoi de la même saisie (coupure réseau) : rien n'est retiré une seconde fois
   const previous = await query(
-    "SELECT id FROM food_journal WHERE user_id=$1 AND entry_key=$2 AND date=$3 AND meal_type=$4 AND grams=$5 AND ingredient_id=$6", params
+    "SELECT id FROM food_journal WHERE user_id=$1 AND entry_key=$2 AND date=$3 AND meal_type=$4 AND grams=$5 AND ingredient_id=$6 AND unit=$7", params
   );
   if (previous.rowCount) return NextResponse.json(previous.rows[0]);
-  const { rows: food } = await query("SELECT calories, protein, carbs, fat FROM ingredients WHERE id = $1", [body.ingredient_id]);
+  const { rows: food } = await query("SELECT calories, protein, carbs, fat, package_unit FROM ingredients WHERE id = $1", [body.ingredient_id]);
   if (!food[0]) return NextResponse.json({ error: "Aliment introuvable." }, { status: 404 });
+  if (unit === "ml" && food[0].package_unit !== "ml") {
+    return NextResponse.json({ error: "Ce produit se saisit en grammes, pas en ml." }, { status: 422 });
+  }
   if (!hasNutrition(food[0])) {
     return NextResponse.json(
       { error: "Valeurs nutritionnelles inconnues pour ce produit : il ne peut pas être ajouté au journal." },

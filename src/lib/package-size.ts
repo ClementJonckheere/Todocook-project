@@ -6,7 +6,8 @@ export interface PackagedProduct {
 }
 
 /** Texte saisi (« 1,5 ») → nombre, ou NaN. */
-export const parseAmount = (text: string): number => Number(text.trim().replace(",", "."));
+// Espaces retirées : « 1 500 » (séparateur de milliers affiché par toLocaleString) vaut 1500
+export const parseAmount = (text: string): number => Number(text.replace(/[\s\u00a0\u202f]/g, "").replace(",", "."));
 
 export const formatAmount = (value: number): string =>
   value.toLocaleString("fr-FR", { maximumFractionDigits: 2 });

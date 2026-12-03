@@ -29,7 +29,7 @@ describeDb("dates de péremption du garde-manger", () => {
   it("réapprovisionner un aliment épuisé remplace l'ancienne date", async () => {
     const yaourt = await createIngredient();
     await add(alice, { ingredient_id: yaourt.id, quantity: 4, expires_at: "2026-01-05" });
-    await query("UPDATE pantry_items SET quantity = 0 WHERE user_id = $1 AND ingredient_id = $2", [alice.id, yaourt.id]);
+    await query("DELETE FROM pantry_lots WHERE pantry_item_id IN (SELECT id FROM pantry_items WHERE user_id = $1 AND ingredient_id = $2)", [alice.id, yaourt.id]);
     await add(alice, { ingredient_id: yaourt.id, quantity: 4, expires_at: "2026-02-10" });
     expect(await item(alice, yaourt.id)).toMatchObject({ quantity: 4, expires_at: "2026-02-10" });
   });

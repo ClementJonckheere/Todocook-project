@@ -12,7 +12,7 @@ export async function GET(request: Request) {
   const user = await getAuthUser(request);
   if (!user) return NextResponse.json(UNAUTHENTICATED_RESPONSE, { status: 401 });
   const { rows } = await query(
-    `SELECT i.id, i.name, i.brand, i.calories, i.protein, i.carbs, i.fat
+    `SELECT i.id, i.name, i.brand, i.calories, i.protein, i.carbs, i.fat, i.package_unit
      FROM (
        SELECT ingredient_id, MAX(id) AS last_entry
        FROM food_journal

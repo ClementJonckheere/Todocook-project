@@ -9,8 +9,27 @@ const RADIUS = 52;
 const CIRCUMFERENCE = 2 * Math.PI * RADIUS;
 const format = (value: number) => Math.round(value).toLocaleString("fr-FR");
 
-/** Anneau des calories du jour et barres des macronutriments, par rapport aux objectifs. */
-export function CalorieRing({ consumed, goals, loading }: { consumed: Totals; goals: Totals; loading?: boolean }) {
+/**
+ * Anneau des calories du jour et barres des macronutriments, par rapport aux objectifs.
+ * `consumed` null (totaux non chargés) : « Total indisponible » et « Réessayer », jamais un faux 0.
+ */
+export function CalorieRing({ consumed, goals, loading, onRetry, retrying }: {
+  consumed: Totals | null; goals: Totals; loading?: boolean; onRetry?: () => void; retrying?: boolean;
+}) {
+  if (!consumed && !loading) {
+    return (
+      <section aria-label="Calories du jour" role="alert" className="flex flex-col items-center gap-1 rounded-card bg-white p-6 text-center dark:bg-gray-900">
+        <p className="text-[15px] font-semibold text-ink dark:text-white">Total indisponible.</p>
+        <p className="text-sm text-muted dark:text-gray-400">Vos repas sont bien enregistrés : le total n’a pas pu être chargé.</p>
+        {onRetry && (
+          <button type="button" disabled={retrying} onClick={onRetry} className="mt-3 h-11 rounded-full bg-primary-500 px-6 text-[15px] font-semibold text-white disabled:opacity-60">
+            {retrying ? "Chargement…" : "Réessayer"}
+          </button>
+        )}
+      </section>
+    );
+  }
+  consumed = consumed ?? { calories: 0, protein: 0, carbs: 0, fat: 0 };
   const ratio = goals.calories > 0 ? Math.min(consumed.calories / goals.calories, 1) : 0;
   const percent = Math.round(ratio * 100);
   const macros = [

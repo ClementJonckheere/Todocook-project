@@ -19,6 +19,8 @@ export interface JournalEntry {
   carbs_100g: number;
   fat_100g: number;
   from_pantry: boolean;
+  /** « ml » pour une boisson saisie en ml ; « g » sinon */
+  unit?: "g" | "ml";
 }
 
 /** Fiche d'une saisie du journal : quantité, repas, garde-manger, suppression. */
@@ -58,7 +60,9 @@ function EntryForm({ entry, onClose, onChanged }: { entry: JournalEntry; onClose
 
   const parsed = Number(gramsText.replace(",", "."));
   const grams = Number.isFinite(parsed) && parsed > 0 && parsed <= 10000 ? parsed : 0;
-  const step = (delta: number) => setGramsText(String(Math.min(10000, Math.max(10, Math.round(grams + delta)))));
+  const unit = entry.unit ?? "g";
+  const delta = unit === "ml" ? 50 : 10;
+  const step = (change: number) => setGramsText(String(Math.min(10000, Math.max(10, Math.round(grams + change)))));
   const changed = grams > 0 && (grams !== entry.grams || meal !== entry.meal_type || fromPantry !== entry.from_pantry);
 
   const run = async (work: () => Promise<Response>, success: (data: { pantry?: PantryMovement }) => string, removedId?: number) => {
@@ -95,17 +99,17 @@ function EntryForm({ entry, onClose, onChanged }: { entry: JournalEntry; onClose
     <div className="flex flex-col gap-4 pb-2 text-ink dark:text-white">
       <div className="flex items-center justify-between gap-3">
         <span className="flex flex-col gap-0.5">
-          <label htmlFor="entry-grams" className="text-[15px] font-semibold">Quantité mangée</label>
-          <span className="font-numeric text-[13px] text-muted dark:text-gray-400">{grams ? `${Math.round((entry.calories_100g * grams) / 100)} kcal` : "En grammes"}</span>
+          <label htmlFor="entry-grams" className="text-[15px] font-semibold">{unit === "ml" ? "Quantité bue" : "Quantité mangée"}</label>
+          <span className="font-numeric text-[13px] text-muted dark:text-gray-400">{grams ? `${Math.round((entry.calories_100g * grams) / 100)} kcal` : unit === "ml" ? "En millilitres" : "En grammes"}</span>
         </span>
         <span className="flex items-center gap-1.5">
-          <button type="button" aria-label="10 g de moins" onClick={() => step(-10)} className="flex h-10 w-10 items-center justify-center rounded-full bg-warm-50 dark:bg-gray-800"><Minus size={16} aria-hidden="true" /></button>
+          <button type="button" aria-label={`${delta} ${unit} de moins`} onClick={() => step(-delta)} className="flex h-10 w-10 items-center justify-center rounded-full bg-warm-50 dark:bg-gray-800"><Minus size={16} aria-hidden="true" /></button>
           <span className="flex h-12 items-center gap-1 rounded-[14px] bg-white px-3 ring-2 ring-inset ring-primary-500 dark:bg-gray-900">
             <input id="entry-grams" inputMode="decimal" autoComplete="off" value={gramsText} onChange={(event) => setGramsText(event.target.value.replace(/[^0-9.,]/g, "").slice(0, 6))}
               className="w-14 bg-transparent text-right text-xl font-semibold outline-none font-numeric" />
-            <span className="text-base font-semibold text-muted">g</span>
+            <span className="text-base font-semibold text-muted">{unit}</span>
           </span>
-          <button type="button" aria-label="10 g de plus" onClick={() => step(10)} className="flex h-10 w-10 items-center justify-center rounded-full bg-warm-50 dark:bg-gray-800"><Plus size={16} aria-hidden="true" /></button>
+          <button type="button" aria-label={`${delta} ${unit} de plus`} onClick={() => step(delta)} className="flex h-10 w-10 items-center justify-center rounded-full bg-warm-50 dark:bg-gray-800"><Plus size={16} aria-hidden="true" /></button>
         </span>
       </div>
       <div className="flex flex-wrap gap-2" role="group" aria-label="Repas">

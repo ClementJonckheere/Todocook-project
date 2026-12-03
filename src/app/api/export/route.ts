@@ -71,7 +71,7 @@ export async function GET(request: NextRequest) {
       );
       exportData.daily_logs = confirmed.rows;
       const foods = await query(
-        `SELECT date, meal_type, ingredient_id, name, brand, grams, calories_100g, protein_100g,
+        `SELECT date, meal_type, ingredient_id, name, brand, grams, unit, calories_100g, protein_100g,
           carbs_100g, fat_100g FROM food_journal WHERE user_id = $1 ORDER BY date, id`, [userId]
       );
       exportData.food_journal = foods.rows;
