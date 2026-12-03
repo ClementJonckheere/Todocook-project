@@ -80,7 +80,8 @@ export async function syncPantryWithMeal(
        FROM meal_plans mp
        JOIN recipe_ingredients ri ON ri.recipe_id = mp.recipe_id
        JOIN ingredients i ON i.id = ri.ingredient_id
-       JOIN pantry_items pi ON pi.ingredient_id = i.id AND pi.user_id = mp.user_id
+       -- Seul le frais est retiré : un produit congelé doit d'abord être décongelé
+       JOIN pantry_items pi ON pi.ingredient_id = i.id AND pi.user_id = mp.user_id AND pi.storage = 'frais'
        WHERE mp.id = $1
        ORDER BY ri.id
        FOR UPDATE OF pi`,
@@ -160,7 +161,7 @@ export async function syncPantryWithJournalEntry(client: PoolClient, entryId: nu
     const { rows } = await client.query<{ pantry_id: number; stock: number; stock_unit: string | null; name: string; unit: string | null; barcode: string | null }>(
       `SELECT pi.id AS pantry_id, pi.quantity AS stock, pi.unit AS stock_unit, i.name, i.unit, i.barcode
        FROM pantry_items pi JOIN ingredients i ON i.id = pi.ingredient_id
-       WHERE pi.user_id = $1 AND pi.ingredient_id = $2
+       WHERE pi.user_id = $1 AND pi.ingredient_id = $2 AND pi.storage = 'frais'
        FOR UPDATE OF pi`,
       [userId, entry.ingredient_id]
     );

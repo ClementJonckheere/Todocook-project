@@ -55,7 +55,8 @@ export async function GET(request: NextRequest) {
        FROM recipes r
        JOIN recipe_ingredients ri ON ri.recipe_id = r.id
        JOIN ingredients i ON i.id = ri.ingredient_id
-       LEFT JOIN pantry_items pi ON pi.ingredient_id = i.id AND pi.user_id = $1
+       -- Suggestions « avec ce que vous avez » : le frais seulement (le congelé demande d'être décongelé)
+       LEFT JOIN pantry_items pi ON pi.ingredient_id = i.id AND pi.user_id = $1 AND pi.storage = 'frais'
        WHERE (r.is_public OR r.created_by = $1)
          AND ($2::integer IS NULL OR (r.prep_time >= 0 AND r.cook_time >= 0 AND r.prep_time + r.cook_time <= $2))
          AND (NOT $3::boolean OR NOT EXISTS (

@@ -142,18 +142,34 @@ export const ingredientQuerySchema = z.object({
 /** Date de péremption : AAAA-MM-JJ, ou null pour l'effacer. */
 const expiryDate = isoDate.nullable();
 
+/** Type de date : DLC (« à consommer jusqu'au ») ou DDM (« de préférence avant ») ; null = inconnu. */
+export const dateTypeSchema = z.enum(["dlc", "ddm"], { error: "Type de date invalide" }).nullable();
+
 export const pantryAddSchema = z.object({
   ingredient_id: id,
   quantity: optionalNumber(z.number().positive("La quantité doit être positive").max(100000)),
   unit: optionalText(20),
   expires_at: expiryDate.optional(),
+  date_type: dateTypeSchema.optional(),
 });
 
 export const pantryUpdateSchema = z.object({
   id,
   quantity: z.number({ error: "Quantité invalide" }).min(0, "La quantité ne peut pas être négative").max(100000).optional(),
   expires_at: expiryDate.optional(),
-}).refine((value) => value.quantity !== undefined || value.expires_at !== undefined, "Rien à modifier");
+  date_type: dateTypeSchema.optional(),
+}).refine((value) => value.quantity !== undefined || value.expires_at !== undefined || value.date_type !== undefined, "Rien à modifier");
+
+/** Congeler une partie d'un aliment (vers « congelateur ») ou la décongeler (vers « frais »). */
+export const pantryMoveSchema = z.object({
+  id,
+  quantity: z.number({ error: "Quantité requise" }).positive("La quantité doit être positive").max(100000),
+  to: z.enum(["frais", "congelateur"], { error: "Destination invalide" }),
+  /** Date de la partie déplacée ; par défaut +6 mois au congélateur, +2 jours après décongélation */
+  expires_at: isoDate.optional(),
+  /** Date du jour de l'utilisateur (son fuseau) */
+  today: isoDate.optional(),
+});
 
 export const idQuerySchema = z.object({ id });
 

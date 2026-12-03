@@ -1,322 +1,242 @@
 "use client";
 
-import { useState, useEffect, useCallback } from "react";
-import { useRouter } from "next/navigation";
-import { Package, AlertTriangle, ChefHat, Trash2, Filter, Brain } from "lucide-react";
+import { useCallback, useEffect, useState } from "react";
+import Link from "next/link";
+import { Plus, Search, Snowflake } from "lucide-react";
+import { addDays, format, parseISO, startOfWeek } from "date-fns";
 import { apiUrl } from "@/lib/api";
-import { compareExpiry, expiryInfo } from "@/lib/expiry";
 import { useToday } from "@/lib/use-today";
-import { EXPIRY_STYLES, PantryExpiry } from "@/components/PantryExpiry";
+import { compareExpiry, freshness, type Freshness } from "@/lib/expiry";
+import { unitLabel } from "@/lib/units";
+import { PantryItemSheet, type PantryLine, type PantryUpdate } from "@/components/pantry/PantryItemSheet";
+import { AddPantrySheet } from "@/components/pantry/AddPantrySheet";
+import { Toast } from "@/components/ui/Toast";
 
-interface PantryItem {
+interface ShoppingItem {
   id: number;
-  ingredient_id: number;
   name: string;
-  calories: number;
-  protein: number;
-  carbs: number;
-  fat: number;
-  category: string;
-  quantity: number;
+  category: string | null;
   unit: string;
-  expires_at: string | null;
+  to_buy: number;
 }
 
-interface MissingIngredient {
-  id: number;
-  name: string;
-  category: string;
-  quantity: number;
-  unit: string;
-  recipe_name: string;
+const amount = (value: number, unit: string) => `${(Math.round(Number(value) * 1000) / 1000).toLocaleString("fr-FR")} ${unitLabel(unit, Number(value))}`;
+const normalize = (text: string) => text.normalize("NFD").replace(/[̀-ͯ]/g, "").toLowerCase();
+const groupBy = <T,>(items: T[], key: (item: T) => string) =>
+  items.reduce((groups, item) => {
+    const name = key(item);
+    (groups[name] ??= []).push(item);
+    return groups;
+  }, {} as Record<string, T[]>);
+
+/** Action proposée dans l'encart « À consommer en priorité » : vérifier d'abord, cuisiner ensuite. */
+function priorityAction(state: Freshness, dateType: PantryLine["date_type"]) {
+  if (state.expired && dateType === null) return { label: "Vérifier la date", recipe: false };
+  if (state.expired && dateType === "dlc") return { label: "Retirer du stock", recipe: false };
+  return { label: "Une recette avec", recipe: true };
 }
 
 export default function GardeMangerPage() {
-  const router = useRouter();
-  const [pantryItems, setPantryItems] = useState<PantryItem[]>([]);
-  const [missingItems, setMissingItems] = useState<MissingIngredient[]>([]);
-  const [filterMissing, setFilterMissing] = useState(0);
-  const [showFilter, setShowFilter] = useState(false);
-  const [tab, setTab] = useState<"pantry" | "missing">("pantry");
   const today = useToday();
-
-  // Incrémenté pour recharger après une modification
+  const [tab, setTab] = useState<"stock" | "courses">("stock");
+  const [search, setSearch] = useState("");
+  const [items, setItems] = useState<PantryLine[] | null>(null);
+  const [shopping, setShopping] = useState<ShoppingItem[] | null>(null);
   const [revision, setRevision] = useState(0);
-  const loadData = useCallback(async () => setRevision((n) => n + 1), []);
+  const [selected, setSelected] = useState<PantryLine | null>(null);
+  const [adding, setAdding] = useState(false);
+  const [toast, setToast] = useState<string | null>(null);
+  const dismissToast = useCallback(() => setToast(null), []);
+  const changed = (message: string, update?: PantryUpdate) => {
+    setToast(message);
+    // Reflété aussitôt dans la liste, puis confirmé par le rechargement
+    if (update) {
+      setItems((current) => current && (update.next === null
+        ? current.filter((line) => line.id !== update.id)
+        : current.map((line) => (line.id === update.id ? { ...line, ...update.next } : line))));
+    }
+    setRevision((n) => n + 1);
+  };
+
+  const weekStart = format(startOfWeek(parseISO(today), { weekStartsOn: 1 }), "yyyy-MM-dd");
+  const weekEnd = format(addDays(parseISO(weekStart), 6), "yyyy-MM-dd");
 
   useEffect(() => {
     let active = true;
-    Promise.all([fetch(apiUrl("/api/pantry")), fetch(apiUrl("/api/pantry/missing"))])
-      .then((responses) => Promise.all(responses.map((res) => res.json())))
-      .then(([pantryData, missingData]) => {
-        if (!active) return;
-        setPantryItems(Array.isArray(pantryData) ? pantryData : []);
-        setMissingItems(Array.isArray(missingData) ? missingData : []);
-      })
-      .catch(() => {
-        if (!active) return;
-        setPantryItems([]);
-        setMissingItems([]);
-      });
+    fetch(apiUrl("/api/pantry"))
+      .then((res) => (res.ok ? res.json() : []))
+      .then((data) => { if (active) setItems(Array.isArray(data) ? data : []); })
+      .catch(() => { if (active) setItems([]); });
+    fetch(apiUrl(`/api/shopping-list?startDate=${weekStart}&endDate=${weekEnd}`))
+      .then((res) => (res.ok ? res.json() : []))
+      .then((data) => { if (active) setShopping(Array.isArray(data) ? data : []); })
+      .catch(() => { if (active) setShopping([]); });
     return () => { active = false; };
-  }, [revision]);
+  }, [revision, weekStart, weekEnd]);
 
-  const removeItem = async (id: number) => {
-    await fetch(apiUrl(`/api/pantry?id=${id}`), { method: "DELETE" });
-    loadData();
-  };
-
-  // À consommer en priorité : périmés ou expirant dans les prochains jours, du plus urgent au moins urgent
-  const urgent = pantryItems
-    .map((item) => ({ item, info: expiryInfo(item.expires_at, today) }))
-    .filter(({ item, info }) => Number(item.quantity) > 0 && (info.status === "expired" || info.status === "soon"))
+  const term = normalize(search.trim());
+  const visible = (items ?? []).filter((item) => !term || normalize(item.name).includes(term));
+  const fresh = visible.filter((item) => item.storage === "frais").sort((a, b) => compareExpiry(a.expires_at, b.expires_at));
+  // Une ligne de congélateur vidée (tout a été décongelé) n'a plus d'intérêt
+  const frozen = visible.filter((item) => item.storage === "congelateur" && Number(item.quantity) > 0).sort((a, b) => compareExpiry(a.expires_at, b.expires_at));
+  const inStock = (items ?? []).filter((item) => Number(item.quantity) > 0);
+  const priority = (items ?? [])
+    .filter((item) => item.storage === "frais" && Number(item.quantity) > 0)
+    .map((item) => ({ item, state: freshness(item.expires_at, today, item.date_type) }))
+    .filter(({ state }) => state.expired || state.tone === "warning")
     .sort((a, b) => compareExpiry(a.item.expires_at, b.item.expires_at));
-
-  // Group pantry by category (dans chaque catégorie : dates les plus proches d'abord)
-  const grouped = [...pantryItems].sort((a, b) => compareExpiry(a.expires_at, b.expires_at)).reduce(
-    (acc, item) => {
-      const cat = item.category || "Autre";
-      if (!acc[cat]) acc[cat] = [];
-      acc[cat].push(item);
-      return acc;
-    },
-    {} as Record<string, PantryItem[]>
-  );
-
-  // Group missing by recipe
-  const missingByRecipe = missingItems.reduce(
-    (acc, item) => {
-      if (!acc[item.recipe_name]) acc[item.recipe_name] = [];
-      acc[item.recipe_name].push(item);
-      return acc;
-    },
-    {} as Record<string, MissingIngredient[]>
-  );
+  const groups = groupBy(fresh, (item) => item.category || "Autres");
+  const shoppingGroups = groupBy(shopping ?? [], (item) => item.category || "Autres");
 
   return (
-    <div className="min-h-screen bg-gray-50 pb-24">
-      {/* Header */}
-      <div className="bg-white px-4 pt-12 pb-4 shadow-sm">
-        <div className="flex items-center justify-between">
-          <div>
-            <h1 className="text-xl font-bold text-gray-900">Garde-manger</h1>
-            <p className="text-sm text-gray-500">{pantryItems.length} aliments</p>
-          </div>
+    <div className="min-h-screen bg-warm-50 px-5 pb-8 pt-12 text-ink dark:bg-gray-950 dark:text-white">
+      <header className="flex items-end justify-between gap-3">
+        <div className="flex flex-col gap-0.5">
+          <h1 className="font-display text-[30px] font-bold leading-tight tracking-tight">Garde-manger</h1>
+          <span className="text-[13px] text-muted dark:text-gray-400">
+            {items === null ? "…" : `${inStock.length} aliment${inStock.length > 1 ? "s" : ""} en stock`}
+          </span>
         </div>
+        <button type="button" onClick={() => setAdding(true)} aria-label="Ajouter un aliment" className="flex h-11 w-11 items-center justify-center rounded-full bg-primary-500 text-white active:scale-95">
+          <Plus size={20} strokeWidth={2.2} aria-hidden="true" />
+        </button>
+      </header>
 
-        {/* Tabs */}
-        <div className="flex gap-2 mt-3">
-          <button
-            onClick={() => setTab("pantry")}
-            className={`flex-1 py-2 rounded-lg text-sm font-medium transition-colors ${
-              tab === "pantry" ? "bg-primary-500 text-white" : "bg-gray-100 text-gray-600"
-            }`}
-          >
-            Mes aliments
-          </button>
-          <button
-            onClick={() => setTab("missing")}
-            className={`flex-1 py-2 rounded-lg text-sm font-medium transition-colors relative ${
-              tab === "missing" ? "bg-orange-500 text-white" : "bg-gray-100 text-gray-600"
-            }`}
-          >
-            Manquants
-            {missingItems.length > 0 && (
-              <span className="absolute -top-1 -right-1 bg-red-500 text-white text-[10px] w-5 h-5 rounded-full flex items-center justify-center">
-                {missingItems.length}
-              </span>
-            )}
-          </button>
-        </div>
+      <div role="tablist" aria-label="Affichage" className="mt-5 flex gap-1 rounded-full bg-warm-200 p-1 dark:bg-gray-900">
+        <button type="button" role="tab" aria-selected={tab === "stock"} onClick={() => setTab("stock")}
+          className={`h-10 shrink-0 rounded-full px-5 text-sm transition ${tab === "stock" ? "bg-white font-semibold shadow-card dark:bg-gray-700" : "font-medium text-muted dark:text-gray-400"}`}>
+          En stock
+        </button>
+        <button type="button" role="tab" aria-selected={tab === "courses"} onClick={() => setTab("courses")}
+          className={`h-10 flex-1 rounded-full px-3 text-sm transition ${tab === "courses" ? "bg-white font-semibold shadow-card dark:bg-gray-700" : "font-medium text-muted dark:text-gray-400"}`}>
+          À acheter cette semaine{shopping ? ` · ${shopping.length}` : ""}
+        </button>
       </div>
 
-      {urgent.length > 0 && (
-        <section className="px-4 mt-4" aria-labelledby="urgent-title">
-          <div className="rounded-xl border border-orange-200 bg-orange-50 p-4">
-            <h2 id="urgent-title" className="flex items-center gap-2 text-sm font-semibold text-orange-800">
-              <AlertTriangle size={16} /> À consommer en priorité
-            </h2>
-            <ul className="mt-2 space-y-1">
-              {urgent.map(({ item, info }) => (
-                <li key={item.id} className="flex items-center justify-between gap-2 text-sm">
-                  <span className="text-gray-900">{item.name}</span>
-                  <span className={`rounded px-1.5 py-0.5 text-xs ${EXPIRY_STYLES[info.status]}`}>{info.label}</span>
-                </li>
-              ))}
-            </ul>
-            <p className="mt-2 text-xs text-orange-700">
-              Les suggestions de recettes mettent en avant celles qui utilisent ces aliments (hors produits périmés).
-            </p>
-          </div>
-        </section>
-      )}
+      {tab === "stock" ? (
+        <div className="mt-4 flex flex-col gap-5">
+          <label className="flex h-12 items-center gap-2.5 rounded-full bg-white px-4 dark:bg-gray-900">
+            <Search size={18} className="text-muted" aria-hidden="true" />
+            <span className="sr-only">Rechercher dans le garde-manger</span>
+            <input type="search" value={search} onChange={(event) => setSearch(event.target.value)} placeholder="Rechercher un aliment"
+              className="flex-1 bg-transparent text-base outline-none placeholder:text-muted" />
+          </label>
 
-      {/* Recipe suggestions button */}
-      <div className="px-4 mt-4">
-        <div className="bg-primary-50 border border-primary-200 rounded-xl p-4">
-          <div className="flex items-center justify-between mb-3">
-            <div className="flex items-center gap-2">
-              <ChefHat size={20} className="text-primary-600" />
-              <span className="font-medium text-primary-700 text-sm">Suggestions de recettes</span>
-            </div>
-            <button
-              onClick={() => setShowFilter(!showFilter)}
-              className="text-primary-600"
-            >
-              <Filter size={18} />
-            </button>
-          </div>
-
-          {showFilter && (
-            <div className="mb-3">
-              <p className="text-xs text-primary-600 mb-2">Aliments manquants autorisés :</p>
-              <div className="flex gap-2">
-                {[0, 1, 2, 3, 4, 5].map((n) => (
-                  <button
-                    key={n}
-                    onClick={() => setFilterMissing(n)}
-                    className={`w-9 h-9 rounded-lg text-sm font-medium ${
-                      filterMissing === n
-                        ? "bg-primary-500 text-white"
-                        : "bg-white text-gray-600 border"
-                    }`}
-                  >
-                    {n}
-                  </button>
-                ))}
-              </div>
-            </div>
+          {!term && priority.length > 0 && (
+            <section aria-labelledby="priorite" className="flex flex-col gap-2.5 rounded-card bg-accent-100 p-4 dark:bg-accent-900/30">
+              <h2 id="priorite" className="text-[15px] font-semibold text-accent-800 dark:text-accent-100">À consommer en priorité</h2>
+              {priority.map(({ item, state }, index) => {
+                const action = priorityAction(state, item.date_type);
+                return (
+                  <div key={item.id} className={`flex flex-col gap-2 ${index > 0 ? "border-t border-accent-200 pt-2.5 dark:border-accent-800" : ""}`}>
+                    <div className="flex items-baseline justify-between gap-3 text-sm">
+                      <span>{item.name} · {amount(item.quantity, item.unit)}</span>
+                      <span className={`shrink-0 font-semibold ${state.tone === "danger" ? "text-red-800 dark:text-red-300" : state.tone === "ok" ? "text-primary-700 dark:text-primary-200" : "text-accent-700 dark:text-accent-200"}`}>
+                        {state.label}
+                      </span>
+                    </div>
+                    {action.recipe ? (
+                      <Link href="/suggestions-recettes" className="inline-flex h-9 items-center self-start rounded-full bg-white px-3.5 text-[13px] font-semibold text-accent-800 dark:bg-gray-900 dark:text-accent-100">
+                        {action.label}
+                      </Link>
+                    ) : (
+                      <button type="button" onClick={() => setSelected(item)} className="inline-flex h-9 items-center self-start rounded-full bg-white px-3.5 text-[13px] font-semibold text-accent-800 dark:bg-gray-900 dark:text-accent-100">
+                        {action.label}
+                      </button>
+                    )}
+                  </div>
+                );
+              })}
+            </section>
           )}
 
-          <button
-            onClick={() => router.push(`/suggestions-recettes?maxMissing=${filterMissing}`)}
-            className="w-full bg-primary-500 text-white py-2.5 rounded-lg text-sm font-medium"
-          >
-            Voir les recettes disponibles ({filterMissing} manquant{filterMissing !== 1 ? "s" : ""} max)
-          </button>
+          {items === null ? (
+            <div aria-busy="true" className="flex flex-col gap-2">
+              {[0, 1, 2].map((i) => <div key={i} className="h-16 animate-shimmer rounded-[20px] bg-white dark:bg-gray-900" />)}
+            </div>
+          ) : visible.length === 0 ? (
+            <div className="rounded-card bg-white p-6 text-center dark:bg-gray-900">
+              <p className="text-[15px] font-semibold">{term ? "Aucun aliment ne correspond." : "Votre garde-manger est vide."}</p>
+              {!term && <p className="mt-1 text-sm text-muted dark:text-gray-400">Ajoutez un aliment avec le bouton + ou scannez un produit.</p>}
+            </div>
+          ) : (
+            <>
+              {Object.entries(groups).map(([category, lines]) => (
+                <section key={category} aria-labelledby={`rayon-${category}`} className="flex flex-col gap-2">
+                  <h2 id={`rayon-${category}`} className="px-1 text-[13px] font-semibold text-muted dark:text-gray-400">{category}</h2>
+                  <ul className="divide-y divide-warm-100 overflow-hidden rounded-[20px] bg-white dark:divide-gray-800 dark:bg-gray-900">
+                    {lines.map((item) => <PantryRow key={item.id} item={item} today={today} onOpen={() => setSelected(item)} />)}
+                  </ul>
+                </section>
+              ))}
+              {frozen.length > 0 && (
+                <section aria-labelledby="congelateur" className="flex flex-col gap-2">
+                  <h2 id="congelateur" className="flex items-center gap-1.5 px-1 text-[13px] font-semibold text-muted dark:text-gray-400">
+                    <Snowflake size={14} aria-hidden="true" /> Congélateur
+                  </h2>
+                  <ul className="divide-y divide-warm-100 overflow-hidden rounded-[20px] bg-white dark:divide-gray-800 dark:bg-gray-900">
+                    {frozen.map((item) => <PantryRow key={item.id} item={item} today={today} onOpen={() => setSelected(item)} />)}
+                  </ul>
+                </section>
+              )}
+            </>
+          )}
         </div>
-
-        {/* ML Recommendations button */}
-        <div className="bg-gradient-to-r from-purple-50 to-indigo-50 border border-purple-200 rounded-xl p-4 mt-3">
-          <div className="flex items-center gap-2 mb-2">
-            <Brain size={20} className="text-purple-600" />
-            <span className="font-medium text-purple-700 text-sm">Recommandations IA</span>
-          </div>
-          <p className="text-xs text-purple-600 mb-3">
-            Suggestions personnalisees basees sur vos preferences et historique
+      ) : (
+        <div className="mt-4 flex flex-col gap-5">
+          <p className="px-1 text-[13px] text-muted dark:text-gray-400">
+            Pour les repas encore à manger cette semaine, une fois le garde-manger (frais et congelé) déduit.
           </p>
-          <button
-            onClick={() => router.push("/recommandations-ia")}
-            className="w-full bg-gradient-to-r from-purple-500 to-indigo-500 text-white py-2.5 rounded-lg text-sm font-medium"
-          >
-            Decouvrir les recommandations IA
-          </button>
+          {shopping === null ? (
+            <div aria-busy="true" className="h-32 animate-shimmer rounded-[20px] bg-white dark:bg-gray-900" />
+          ) : shopping.length === 0 ? (
+            <div className="rounded-card bg-white p-6 text-center text-[15px] font-semibold dark:bg-gray-900">Rien à acheter pour les repas prévus.</div>
+          ) : (
+            Object.entries(shoppingGroups).map(([category, lines]) => (
+              <section key={category} className="flex flex-col gap-2">
+                <h2 className="px-1 text-[13px] font-semibold text-muted dark:text-gray-400">{category}</h2>
+                <ul className="divide-y divide-warm-100 overflow-hidden rounded-[20px] bg-white dark:divide-gray-800 dark:bg-gray-900">
+                  {lines.map((line) => (
+                    <li key={`${line.id}-${line.unit}`} className="flex items-center justify-between gap-3 px-4 py-3.5">
+                      <span className="text-[15px] font-semibold">{line.name}</span>
+                      <span className="font-numeric text-[15px] font-semibold">{amount(line.to_buy, line.unit)}</span>
+                    </li>
+                  ))}
+                </ul>
+              </section>
+            ))
+          )}
+          <Link href="/liste-courses" className="flex h-12 items-center justify-center rounded-full bg-ink text-[15px] font-semibold text-white dark:bg-white dark:text-ink">
+            Ouvrir la liste de courses
+          </Link>
         </div>
-      </div>
+      )}
 
-      {/* Content */}
-      <div className="px-4 mt-4">
-        {tab === "pantry" ? (
-          // Pantry items
-          <div className="space-y-4">
-            {Object.entries(grouped).map(([category, items]) => (
-              <div key={category}>
-                <h3 className="text-sm font-medium text-gray-500 mb-2">{category}</h3>
-                <div className="bg-white rounded-xl overflow-hidden shadow-sm">
-                  {items.map((item, idx) => (
-                    <div
-                      key={item.id}
-                      className={`flex items-center justify-between p-3 ${
-                        idx < items.length - 1 ? "border-b border-gray-100" : ""
-                      }`}
-                    >
-                      <div>
-                        <p className="font-medium text-sm text-gray-900">{item.name}</p>
-                        <p className="text-xs text-gray-500">
-                          {item.quantity} {item.unit} &middot; {item.calories ?? "?"} kcal/100g
-                        </p>
-                        <PantryExpiry key={item.expires_at ?? "none"} id={item.id} name={item.name} expiresAt={item.expires_at} today={today} onSaved={loadData} />
-                      </div>
-                      <button
-                        onClick={() => removeItem(item.id)}
-                        className="text-red-400 hover:text-red-600 p-1"
-                        aria-label={`Retirer ${item.name} du garde-manger`}
-                      >
-                        <Trash2 size={16} />
-                      </button>
-                    </div>
-                  ))}
-                </div>
-              </div>
-            ))}
-            {pantryItems.length === 0 && (
-              <div className="bg-white rounded-xl p-6 text-center">
-                <Package size={32} className="mx-auto text-gray-300" />
-                <p className="text-gray-500 text-sm mt-2">Votre garde-manger est vide</p>
-                <p className="text-gray-400 text-xs mt-1">
-                  Utilisez le scanner pour ajouter des produits
-                </p>
-              </div>
-            )}
-          </div>
-        ) : (
-          // Missing items
-          <div className="space-y-4">
-            {Object.entries(missingByRecipe).map(([recipeName, items]) => (
-              <div key={recipeName}>
-                <h3 className="text-sm font-medium text-gray-500 mb-2">
-                  Pour : {recipeName}
-                </h3>
-                <div className="bg-white rounded-xl overflow-hidden shadow-sm">
-                  {items.map((item, idx) => (
-                    <div
-                      key={`${item.id}-${recipeName}-${idx}`}
-                      className={`flex items-center gap-3 p-3 ${
-                        idx < items.length - 1 ? "border-b border-gray-100" : ""
-                      }`}
-                    >
-                      <AlertTriangle size={16} className="text-orange-500 flex-shrink-0" />
-                      <div>
-                        <p className="font-medium text-sm text-gray-900">{item.name}</p>
-                        <p className="text-xs text-gray-500">
-                          {item.quantity} {item.unit}
-                        </p>
-                      </div>
-                    </div>
-                  ))}
-                </div>
-              </div>
-            ))}
-            {missingItems.length === 0 && (
-              <div className="bg-white rounded-xl p-6 text-center">
-                <Check size={32} className="mx-auto text-primary-500" />
-                <p className="text-primary-600 text-sm mt-2">
-                  Vous avez tout ce qu&apos;il vous faut !
-                </p>
-              </div>
-            )}
-          </div>
-        )}
-      </div>
+      <PantryItemSheet item={selected} today={today} onClose={() => setSelected(null)} onChanged={changed} />
+      <AddPantrySheet open={adding} today={today} onClose={() => setAdding(false)} onAdded={changed} />
+      <Toast message={toast} onDismiss={dismissToast} />
     </div>
   );
 }
 
-function Check({ size, className }: { size: number; className: string }) {
+function PantryRow({ item, today, onOpen }: { item: PantryLine; today: string; onOpen: () => void }) {
+  const state = freshness(item.expires_at, today, item.date_type);
+  const empty = Number(item.quantity) <= 0;
+  const subtitle = empty
+    ? "Épuisé"
+    : state.label || (item.expires_at ? "" : item.storage === "congelateur" ? "Sans date" : "Ajouter une date");
+  const tone = empty ? "text-muted" : state.tone === "danger" ? "font-semibold text-red-800 dark:text-red-300"
+    : state.tone === "warning" ? "font-semibold text-accent-700 dark:text-accent-200"
+    : "text-muted dark:text-gray-400";
   return (
-    <svg
-      xmlns="http://www.w3.org/2000/svg"
-      width={size}
-      height={size}
-      viewBox="0 0 24 24"
-      fill="none"
-      stroke="currentColor"
-      strokeWidth="2"
-      strokeLinecap="round"
-      strokeLinejoin="round"
-      className={className}
-    >
-      <polyline points="20 6 9 17 4 12" />
-    </svg>
+    <li>
+      <button type="button" onClick={onOpen} className={`flex min-h-[64px] w-full items-center gap-3 px-4 py-3 text-left transition active:bg-warm-50 dark:active:bg-gray-800 ${empty ? "opacity-60" : ""}`}>
+        <span className="flex min-w-0 flex-1 flex-col gap-0.5">
+          <span className="truncate text-[15px] font-semibold">{item.name}</span>
+          {subtitle && <span className={`text-xs ${tone}`}>{subtitle}</span>}
+        </span>
+        <span className="font-numeric shrink-0 text-[15px] font-semibold">{amount(item.quantity, item.unit)}</span>
+      </button>
+    </li>
   );
 }

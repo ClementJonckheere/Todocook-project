@@ -21,3 +21,21 @@ describe("dates de péremption", () => {
     expect(expiryShortcuts("2026-01-31").map((s) => s.date)).toEqual(["2026-02-03", "2026-02-07", "2026-02-28"]);
   });
 });
+
+import { freshness } from "@/lib/expiry";
+
+describe("fraîcheur selon le type de date", () => {
+  const today = "2026-12-02";
+  it("date dépassée : DLC interdite, DDM tolérée, type inconnu à vérifier", () => {
+    expect(freshness("2026-11-30", today, "dlc")).toMatchObject({ tone: "danger", canFreeze: false, label: "Date limite dépassée" });
+    expect(freshness("2026-11-30", today, "dlc").message).toContain("depuis 2 jours");
+    expect(freshness("2026-11-30", today, "ddm")).toMatchObject({ tone: "ok", canFreeze: true, label: "Date de préférence dépassée" });
+    expect(freshness("2026-12-01", today, null)).toMatchObject({ tone: "warning", canFreeze: false, label: "Date dépassée · à vérifier" });
+    expect(freshness("2026-12-01", today, null).message).toContain("depuis hier");
+  });
+  it("date à venir ou absente : congelable", () => {
+    expect(freshness("2026-12-03", today, "dlc")).toMatchObject({ tone: "warning", canFreeze: true, label: "Expire demain" });
+    expect(freshness("2027-01-15", today, null)).toMatchObject({ tone: "ok", canFreeze: true });
+    expect(freshness(null, today, null)).toMatchObject({ label: "", canFreeze: true });
+  });
+});
