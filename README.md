@@ -183,7 +183,10 @@ par d'autres ne peut pas redevenir privée.
 - **Scanner** : la taille de l'emballage fournie par Open Food Facts (« 500 g », « 75 cl », « 4 x 125 g ») est
   enregistrée en g ou ml dans le catalogue (`ingredients.package_quantity` / `package_unit`, migration 010). L'ajout au
   garde-manger se fait en nombre d'emballages (converti en g/ml), ou en poids/volume saisi si la taille est inconnue,
-  avec une date de péremption facultative.
+  avec une date de péremption facultative. Un seul écran sert les deux parcours : la bascule « Au garde-manger /
+  Au journal » part de l'écran d'origine (`/scanner?from=journal&date=…`), et le bouton annonce ce qui sera
+  enregistré (« Ajouter 800 g au garde-manger », « Ajouter 73 g au journal »). La caméra s'ouvre d'elle-même et le
+  scan reprend après chaque ajout.
 - **Unités** : un aliment n'a qu'une ligne et une unité dans le garde-manger. Ce qu'on ajoute est converti dans l'unité
   du stock existant (kg → g, œufs en grammes → pièces…) ; si c'est impossible, l'API répond `409` au lieu de mélanger
   les unités. Un stock épuisé repart de zéro avec la nouvelle unité.

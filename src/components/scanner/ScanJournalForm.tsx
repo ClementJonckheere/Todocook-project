@@ -1,0 +1,139 @@
+"use client";
+
+import { useEffect, useRef, useState } from "react";
+import { Check, Minus, Plus } from "lucide-react";
+import { apiUrl } from "@/lib/api";
+import { journalPantryMessage, MEAL_LABELS, type MealType } from "@/lib/food-journal";
+import { formatAmount } from "@/lib/package-size";
+import { unitLabel } from "@/lib/units";
+import { chipClass } from "@/components/scanner/ScanStockForm";
+
+/** Repas proposé selon l'heure (modifiable). */
+export function mealForHour(hour: number): MealType {
+  if (hour < 10) return "petit-dejeuner";
+  if (hour < 15) return "dejeuner";
+  if (hour < 18) return "collation";
+  return "diner";
+}
+
+const SHORT_LABELS: Record<MealType, string> = {
+  "petit-dejeuner": "Petit-déj.",
+  dejeuner: "Déjeuner",
+  diner: "Dîner",
+  collation: "Collation",
+};
+
+/**
+ * Scanner → journal : grammes mangés tapés au clavier (la balance affiche 73 g ? on recopie 73),
+ * boutons ±10 g, repas, « Pris dans mon garde-manger » si le produit est en stock.
+ */
+export function ScanJournalForm({ product, day, nutritionComplete, onDone }: {
+  product: { id: number; name: string; calories: number | null };
+  day: string;
+  nutritionComplete: boolean;
+  onDone: (message: string) => void;
+}) {
+  const [gramsText, setGramsText] = useState("");
+  const [meal, setMeal] = useState<MealType>("collation");
+  const [stock, setStock] = useState<{ quantity: number; unit: string } | null>(null);
+  const [fromPantry, setFromPantry] = useState(true);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+  // Clé d'idempotence : un nouvel envoi après une coupure réseau ne crée pas de doublon
+  const entryKey = useRef("");
+
+  // Repas selon l'heure, lue après l'affichage (pas pendant le rendu serveur)
+  useEffect(() => {
+    const timer = setTimeout(() => setMeal(mealForHour(new Date().getHours())), 0);
+    return () => clearTimeout(timer);
+  }, []);
+
+  // Le produit est-il au frais dans le garde-manger ?
+  useEffect(() => {
+    let active = true;
+    fetch(apiUrl("/api/pantry"))
+      .then((res) => (res.ok ? res.json() : []))
+      .then((items: { ingredient_id: number; quantity: number; unit: string; storage?: string }[]) => {
+        if (!active || !Array.isArray(items)) return;
+        const line = items.find((item) => item.ingredient_id === product.id && (item.storage ?? "frais") === "frais" && Number(item.quantity) > 0);
+        setStock(line ? { quantity: Number(line.quantity), unit: line.unit } : null);
+      })
+      .catch(() => undefined);
+    return () => { active = false; };
+  }, [product.id]);
+
+  const parsed = Number(gramsText.replace(",", "."));
+  const grams = Number.isFinite(parsed) && parsed > 0 && parsed <= 10000 ? parsed : 0;
+  const step = (delta: number) => setGramsText(String(Math.min(10000, Math.max(10, Math.round(grams + delta)))));
+  const kcal = product.calories !== null ? Math.round((product.calories * grams) / 100) : null;
+
+  const submit = async () => {
+    if (!grams) return;
+    setBusy(true);
+    setError("");
+    if (!entryKey.current) entryKey.current = crypto.randomUUID();
+    try {
+      const res = await fetch(apiUrl("/api/food-journal"), {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ date: day, meal_type: meal, grams, ingredient_id: product.id, entry_key: entryKey.current, ...(stock ? { from_pantry: fromPantry } : {}) }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(data.error || data.errors?.[0]?.message || "Ajout impossible.");
+      onDone([`${formatAmount(grams)} g de ${product.name} ajoutés au journal (${MEAL_LABELS[meal].toLowerCase()}).`, journalPantryMessage(data.pantry)].filter(Boolean).join(" "));
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Ajout impossible.");
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  if (!nutritionComplete) {
+    return (
+      <p role="status" className="rounded-2xl bg-accent-100 px-4 py-3 text-sm text-accent-800 dark:bg-accent-900/40 dark:text-accent-100">
+        Valeurs nutritionnelles incomplètes sur Open Food Facts : ce produit ne peut pas être ajouté au journal.
+        Cherchez un aliment équivalent par son nom dans le journal.
+      </p>
+    );
+  }
+
+  return (
+    <div className="flex flex-col gap-4">
+      <div className="flex items-center justify-between gap-3">
+        <span className="flex flex-col gap-0.5">
+          <label htmlFor="scan-grams" className="text-[15px] font-semibold">Quantité mangée</label>
+          <span className="font-numeric text-[13px] text-muted dark:text-gray-400">{kcal !== null && grams ? `${kcal} kcal` : "En grammes"}</span>
+        </span>
+        <span className="flex items-center gap-1.5">
+          <button type="button" aria-label="10 g de moins" onClick={() => step(-10)} className="flex h-10 w-10 items-center justify-center rounded-full bg-warm-50 dark:bg-gray-800"><Minus size={16} aria-hidden="true" /></button>
+          <span className="flex h-12 items-center gap-1 rounded-[14px] bg-white px-3 ring-2 ring-inset ring-primary-500 dark:bg-gray-900">
+            <input id="scan-grams" inputMode="decimal" autoComplete="off" placeholder="60" value={gramsText}
+              onChange={(event) => setGramsText(event.target.value.replace(/[^0-9.,]/g, "").slice(0, 6))}
+              className="w-14 bg-transparent text-right text-xl font-semibold outline-none font-numeric" />
+            <span className="text-base font-semibold text-muted">g</span>
+          </span>
+          <button type="button" aria-label="10 g de plus" onClick={() => step(10)} className="flex h-10 w-10 items-center justify-center rounded-full bg-warm-50 dark:bg-gray-800"><Plus size={16} aria-hidden="true" /></button>
+        </span>
+      </div>
+      <div className="flex flex-wrap gap-2" role="group" aria-label="Repas">
+        {(Object.keys(SHORT_LABELS) as MealType[]).map((value) => (
+          <button key={value} type="button" aria-pressed={meal === value} onClick={() => setMeal(value)} className={chipClass(meal === value)}>
+            {SHORT_LABELS[value]}
+          </button>
+        ))}
+      </div>
+      {stock && (
+        <button type="button" role="checkbox" aria-checked={fromPantry} onClick={() => setFromPantry(!fromPantry)} className="flex min-h-[44px] items-center gap-2.5 text-left text-sm">
+          <span className={`flex h-[22px] w-[22px] shrink-0 items-center justify-center rounded-[7px] ${fromPantry ? "bg-primary-500 text-white" : "bg-white ring-[1.5px] ring-inset ring-warm-500 dark:bg-gray-900"}`}>
+            {fromPantry && <Check size={14} strokeWidth={3} aria-hidden="true" />}
+          </span>
+          <span>Pris dans mon garde-manger <span className="text-muted">({formatAmount(stock.quantity)} {unitLabel(stock.unit, stock.quantity)} en stock)</span></span>
+        </button>
+      )}
+      {error && <p role="alert" className="rounded-2xl bg-red-50 px-3.5 py-2.5 text-sm text-red-800 dark:bg-red-950/50 dark:text-red-200">{error}</p>}
+      <button type="button" disabled={!grams || busy} onClick={submit} className="h-14 rounded-full bg-primary-500 text-base font-semibold text-white transition active:scale-[0.98] disabled:opacity-50">
+        {grams ? `Ajouter ${formatAmount(grams)} g au journal` : "Indiquez la quantité mangée"}
+      </button>
+    </div>
+  );
+}
