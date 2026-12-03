@@ -33,6 +33,7 @@ interface PantryItem {
   quantity: number;
   unit: string;
   expires_at: string | null;
+  lots?: { quantity: number; expires_at: string | null }[];
 }
 
 interface HomeData {
@@ -43,6 +44,15 @@ interface HomeData {
   totals: { calories: number; protein: number; carbs: number; fat: number } | null;
   pantry: PantryItem[];
 }
+
+/**
+ * Quantité qui arrive à la date affichée : celle des lots à la date la plus proche
+ * (100 g au 4 sur 500 g, le reste au 12), ou toute la quantité sans détail par lot.
+ */
+const dueQuantity = (item: { quantity: number; expires_at: string | null; lots?: { quantity: number; expires_at: string | null }[] }) =>
+  item.lots?.length
+    ? item.lots.filter((lot) => lot.expires_at === item.expires_at).reduce((sum, lot) => sum + Number(lot.quantity), 0)
+    : Number(item.quantity);
 
 const MEAL_LABELS: Record<string, string> = {
   "petit-dejeuner": "Petit-déjeuner",
@@ -193,7 +203,7 @@ export default function DashboardPage() {
               {soon.map(({ item, info }) => (
                 <li key={item.id} className="flex min-w-[136px] shrink-0 flex-col gap-1.5 rounded-[18px] bg-white px-3.5 py-3 dark:bg-gray-900">
                   <span className="text-[15px] font-semibold">{item.name}</span>
-                  <span className="font-numeric text-xs text-muted dark:text-gray-400">{Number(item.quantity).toLocaleString("fr-FR")} {unitLabel(item.unit, Number(item.quantity))}</span>
+                  <span className="font-numeric text-xs text-muted dark:text-gray-400">{dueQuantity(item).toLocaleString("fr-FR")} {unitLabel(item.unit, dueQuantity(item))}</span>
                   <span className="self-start rounded-full bg-accent-100 px-2.5 py-0.5 text-xs font-semibold text-accent-700">
                     {info.status === "expired" ? "Date dépassée" : capitalize(info.label.replace("Expire ", ""))}
                   </span>

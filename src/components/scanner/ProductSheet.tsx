@@ -68,7 +68,7 @@ export function ProductSheet({ product, nutritionComplete, initialTarget, today,
               </div>
             ))}
           </dl>
-          <span className="-mt-2 text-center text-xs text-muted dark:text-gray-400">Pour 100 g</span>
+          <span className="-mt-2 text-center text-xs text-muted dark:text-gray-400">Pour 100 {product.package_unit === "ml" ? "ml" : "g"}</span>
 
           <div role="tablist" aria-label="Ajouter à" className="grid grid-cols-2 gap-1 rounded-full bg-warm-100 p-1 dark:bg-gray-800">
             <button type="button" role="tab" aria-selected={target === "stock"} onClick={() => setChoice({ id: product.id, target: "stock" })} className={tab(target === "stock")}>

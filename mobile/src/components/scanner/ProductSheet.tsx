@@ -86,7 +86,7 @@ export function ProductSheet({ product, nutritionComplete, initialTarget, today,
                 </View>
               ))}
             </View>
-            <Text style={[s.cellLabel, { textAlign: "center" }]}>Pour 100 g</Text>
+            <Text style={[s.cellLabel, { textAlign: "center" }]}>Pour 100 {product.package_unit === "ml" ? "ml" : "g"}</Text>
           </View>
 
           <View style={s.tabs} accessibilityRole="tablist" accessibilityLabel="Ajouter à">
