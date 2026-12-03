@@ -109,7 +109,8 @@ export async function POST(request: Request) {
  * Modifie la quantité, la date de péremption et/ou son type (null les efface) d'un aliment du garde-manger.
  * Avec `lot_id`, la modification porte sur ce lot. Sans lot : une baisse de quantité est retirée des lots
  * qui expirent le plus tôt, une hausse s'ajoute au lot qui expire le premier (la date la plus prudente),
- * le type de date s'applique à tous les lots, et la date n'est modifiable que s'il n'y a qu'un lot.
+ * le type de date s'applique à tous les lots s'ils ont le même (sinon : lot par lot), et la date n'est
+ * modifiable que s'il n'y a qu'un lot.
  */
 export async function PATCH(request: Request) {
   try {
@@ -145,6 +146,15 @@ export async function PATCH(request: Request) {
         if (expires_at !== undefined && lots.length > 1) {
           return { status: 409, error: "Cet aliment a plusieurs lots : modifiez la date de l’un d’eux." };
         }
+        // Lots de types différents : le type de la ligne n'est que celui du premier lot. L'ancienne fiche le
+        // renvoyait inchangé avec la quantité ; il ne doit pas écraser le type des autres lots.
+        let typeChange = date_type;
+        if (date_type !== undefined && new Set(lots.map((lot) => lot.date_type)).size > 1) {
+          if (date_type !== items[0].date_type) {
+            return { status: 409, error: "Les lots de cet aliment n’ont pas le même type de date : modifiez celui de l’un d’eux." };
+          }
+          typeChange = undefined;
+        }
         if (quantity !== undefined) {
           const current = lots.reduce((sum, lot) => sum + lot.quantity, 0);
           if (quantity < current) {
@@ -157,13 +167,13 @@ export async function PATCH(request: Request) {
           }
         }
         const remaining = await lockLots(client, id);
-        if (expires_at !== undefined || date_type !== undefined) {
+        if (expires_at !== undefined || typeChange !== undefined) {
           if (remaining.length > 0) {
             await client.query(
               `UPDATE pantry_lots SET expires_at = CASE WHEN $2::boolean THEN $3::date ELSE expires_at END,
                  date_type = CASE WHEN $4::boolean THEN $5 ELSE date_type END
                WHERE pantry_item_id = $1`,
-              [id, expires_at !== undefined, expires_at ?? null, date_type !== undefined, date_type ?? null]
+              [id, expires_at !== undefined, expires_at ?? null, typeChange !== undefined, typeChange ?? null]
             );
           } else {
             // Stock épuisé, sans lot : la date reste modifiable sur la ligne
@@ -171,7 +181,7 @@ export async function PATCH(request: Request) {
               `UPDATE pantry_items SET expires_at = CASE WHEN $2::boolean THEN $3::date ELSE expires_at END,
                  date_type = CASE WHEN $4::boolean THEN $5 ELSE date_type END
                WHERE id = $1`,
-              [id, expires_at !== undefined, expires_at ?? null, date_type !== undefined, date_type ?? null]
+              [id, expires_at !== undefined, expires_at ?? null, typeChange !== undefined, typeChange ?? null]
             );
           }
         }

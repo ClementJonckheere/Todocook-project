@@ -8,6 +8,7 @@ import { apiRequest, apiUrl } from "../../lib/api";
 import { freshness, FREEZER_MONTHS, THAWED_DAYS, type DateType } from "../../lib/expiry";
 import { toDisplayDate, toIsoDate } from "../../lib/date-input";
 import { unitLabel } from "../../lib/units";
+import { pantrySaveRequests } from "../../lib/pantry-edit";
 import { BottomSheet } from "../ui/BottomSheet";
 import { colors } from "../../theme/colors";
 import { fonts, numeric } from "../../theme/typography";
@@ -65,7 +66,7 @@ export function PantryItemSheet({ item, today, onClose, onChanged }: {
   return (
     <BottomSheet open={item !== null} title={item ? (item.storage === "congelateur" ? `${item.name} · congelé` : item.name) : "Aliment"} onClose={onClose}>
       {/* Clé : la fiche repart des valeurs de l'aliment à chaque ouverture */}
-      {item && <PantryItemForm key={`${item.id}-${item.quantity}-${item.expires_at}-${item.date_type}-${(item.lots ?? []).map((lot) => `${lot.id}:${lot.quantity}:${lot.expires_at}`).join()}`} item={item} today={today} onClose={onClose} onChanged={onChanged} />}
+      {item && <PantryItemForm key={`${item.id}-${item.quantity}-${item.expires_at}-${item.date_type}-${(item.lots ?? []).map((lot) => `${lot.id}:${lot.quantity}:${lot.expires_at}:${lot.date_type}`).join()}`} item={item} today={today} onClose={onClose} onChanged={onChanged} />}
     </BottomSheet>
   );
 }
@@ -89,13 +90,17 @@ function PantryItemForm({ item, today, onClose, onChanged }: {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
 
-  // Plusieurs achats à des dates différentes : chaque lot garde sa date, modifiable séparément
+  // Plusieurs achats : chaque lot garde sa date ET son type (DLC/DDM), modifiables séparément
   const lots = item.lots ?? [];
   const multiLots = lots.length > 1;
-  const [lotTexts, setLotTexts] = useState<Record<number, string>>(() => Object.fromEntries(lots.map((lot) => [lot.id, toDisplayDate(lot.expires_at)])));
-  const lotDate = (lot: PantryLot) => ((lotTexts[lot.id] ?? "").trim() === "" ? null : toIsoDate(lotTexts[lot.id]));
-  const lotValid = (lot: PantryLot) => (lotTexts[lot.id] ?? "").trim() === "" || lotDate(lot) !== null;
-  const changedLots = multiLots ? lots.filter((lot) => lotValid(lot) && lotDate(lot) !== lot.expires_at) : [];
+  const [lotEdits, setLotEdits] = useState<Record<number, { text: string; date_type: DateType }>>(
+    () => Object.fromEntries(lots.map((lot) => [lot.id, { text: toDisplayDate(lot.expires_at), date_type: lot.date_type }]))
+  );
+  const lotEdit = (lot: PantryLot) => lotEdits[lot.id] ?? { text: toDisplayDate(lot.expires_at), date_type: lot.date_type };
+  const setLot = (lot: PantryLot, next: Partial<{ text: string; date_type: DateType }>) =>
+    setLotEdits({ ...lotEdits, [lot.id]: { ...lotEdit(lot), ...next } });
+  const lotDate = (lot: PantryLot) => (lotEdit(lot).text.trim() === "" ? null : toIsoDate(lotEdit(lot).text));
+  const lotValid = (lot: PantryLot) => lotEdit(lot).text.trim() === "" || lotDate(lot) !== null;
 
   const quantity = parseAmount(quantityText);
   const quantityValid = quantityText.trim() !== "" && Number.isFinite(quantity) && quantity >= 0 && quantity <= 100000;
@@ -103,15 +108,21 @@ function PantryItemForm({ item, today, onClose, onChanged }: {
   const expiresAt = dateText.trim() === "" ? null : toIsoDate(dateText);
   const dateValid = multiLots ? lots.every(lotValid) : dateText.trim() === "" || expiresAt !== null;
   const unit = (value: number) => unitLabel(item.unit, value);
-  const lotStates = lots.map((lot) => freshness(multiLots ? lotDate(lot) : expiresAt, today, dateType));
-  const earliestDate = lots.map(lotDate).filter((date): date is string => date !== null).sort()[0] ?? null;
+  // Chaque lot jugé avec son propre type de date
+  const lotStates = lots.map((lot) => (multiLots ? freshness(lotDate(lot), today, lotEdit(lot).date_type) : freshness(expiresAt, today, dateType)));
+  const firstIndex = multiLots
+    ? lots.map((lot, index) => ({ date: lotDate(lot), index })).filter(({ date }) => date !== null).sort((x, y) => x.date!.localeCompare(y.date!))[0]?.index ?? 0
+    : 0;
   const state = multiLots
-    ? { ...freshness(earliestDate, today, dateType), canFreeze: lotStates.some((lotState) => lotState.canFreeze) }
+    ? { ...lotStates[firstIndex], canFreeze: lotStates.some((lotState) => lotState.canFreeze) }
     : freshness(expiresAt, today, dateType);
   const moveAmount = parseAmount(moveText);
   const moveValid = Number.isFinite(moveAmount) && moveAmount > 0 && moveAmount <= stock;
-  const changed = quantityValid && dateValid && (quantity !== stock || dateType !== item.date_type
-    || (multiLots ? changedLots.length > 0 : expiresAt !== item.expires_at));
+  // Seulement ce qui a changé : une correction de stock n'envoie que la quantité
+  const requestsFor = (nextQuantity: number) => pantrySaveRequests(item, multiLots
+    ? { quantity: nextQuantity, lots: Object.fromEntries(lots.map((lot) => [lot.id, { expires_at: lotDate(lot), date_type: lotEdit(lot).date_type }])) }
+    : { quantity: nextQuantity, expires_at: expiresAt, date_type: dateType });
+  const changed = quantityValid && dateValid && requestsFor(quantity).length > 0;
   const freezeDate = format(moveMonths === 12 ? addYears(parseISO(today), 1) : addMonths(parseISO(today), moveMonths), "yyyy-MM-dd");
   const canMove = (frozen || state.canFreeze) && stock > 0 && dateValid;
 
@@ -134,25 +145,21 @@ function PantryItemForm({ item, today, onClose, onChanged }: {
   };
 
   const patch = async (body: Record<string, unknown>) => {
-    const res = await apiRequest(apiUrl("/api/pantry"), { method: "PATCH", body: JSON.stringify({ id: item.id, ...body }) });
+    const res = await apiRequest(apiUrl("/api/pantry"), { method: "PATCH", body: JSON.stringify(body) });
     const data = await res.json().catch(() => ({}));
     if (!res.ok) throw new Error(data.error || data.errors?.[0]?.message || "L’opération n’a pas abouti.");
-    return data;
-  };
-  // Dates des lots modifiés d'abord (une baisse de quantité peut ensuite vider un lot)
-  const saveLotDates = async () => {
-    for (const lot of changedLots) await patch({ lot_id: lot.id, expires_at: lotDate(lot) });
+    return data as PantryLine;
   };
 
   const save = async () => {
     setBusy(true);
     setError("");
     try {
-      await saveLotDates();
-      // Réponse du serveur : quantité totale, date du premier lot et lots à jour
-      const saved: PantryLine = await patch(multiLots ? { quantity, date_type: dateType } : { quantity, expires_at: expiresAt, date_type: dateType });
+      // Réponse du serveur à la dernière requête : quantité totale, date du premier lot et lots à jour
+      let saved: PantryLine | null = null;
+      for (const body of requestsFor(quantity)) saved = await patch(body);
       Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success).catch(() => undefined);
-      onChanged(`${item.name} mis à jour.`, { id: item.id, next: saved });
+      onChanged(`${item.name} mis à jour.`, saved ? { id: item.id, next: saved } : undefined);
       onClose();
     } catch (err) {
       setError(err instanceof Error ? err.message : "L’opération n’a pas abouti.");
@@ -161,11 +168,9 @@ function PantryItemForm({ item, today, onClose, onChanged }: {
     }
   };
 
-  // La date et son type choisis dans la fiche sont enregistrés avant de congeler : le serveur s'appuie sur eux
+  // Dates et types choisis dans la fiche enregistrés avant de congeler (le serveur s'appuie sur eux), sans la quantité
   const saveDate = async () => {
-    await saveLotDates();
-    if (multiLots ? dateType === item.date_type : expiresAt === item.expires_at && dateType === item.date_type) return;
-    await patch(multiLots ? { date_type: dateType } : { expires_at: expiresAt, date_type: dateType });
+    for (const body of requestsFor(stock)) await patch(body);
   };
 
   const moveTo = () => run("/api/pantry/move", {
@@ -181,7 +186,7 @@ function PantryItemForm({ item, today, onClose, onChanged }: {
     ? `Revient au frais, à consommer sous ${THAWED_DAYS} jours`
     : stock <= 0 ? "Plus rien en stock"
     : state.canFreeze ? "Une ligne au congélateur, avec sa propre date"
-    : dateType === "dlc" ? "Impossible : la date limite est dépassée"
+    : (multiLots ? lotEdit(lots[firstIndex]).date_type : dateType) === "dlc" ? "Impossible : la date limite est dépassée"
     : "Précisez d’abord le type de date";
 
   const typeCard = (value: Exclude<DateType, null>, title: string, hint: string) => {
@@ -223,23 +228,38 @@ function PantryItemForm({ item, today, onClose, onChanged }: {
             <Text style={s.label}>{lots.length} achats · dates sur l’emballage</Text>
             {lots.map((lot, index) => (
               <View key={lot.id} style={s.lot}>
-                <View style={{ flex: 1, gap: 2 }}>
-                  <Text style={[s.label, numeric]}>{shown(lot.quantity)} {unit(lot.quantity)}</Text>
-                  {lotStates[index].label ? (
-                    <Text style={[s.small, lotStates[index].tone !== "ok" && { color: TONES[lotStates[index].tone].color }]}>{lotStates[index].label}</Text>
-                  ) : null}
+                <View style={s.lotRow}>
+                  <View style={{ flex: 1, gap: 2 }}>
+                    <Text style={[s.label, numeric]}>{shown(lot.quantity)} {unit(lot.quantity)}</Text>
+                    {lotStates[index].label ? (
+                      <Text style={[s.small, lotStates[index].tone !== "ok" && { color: TONES[lotStates[index].tone].color }]}>{lotStates[index].label}</Text>
+                    ) : null}
+                  </View>
+                  <View style={[s.field, !lotValid(lot) && s.fieldError]}>
+                    <TextInput
+                      accessibilityLabel={`Date du lot de ${shown(lot.quantity)} ${unit(lot.quantity)}, au format jour mois année`}
+                      keyboardType="number-pad"
+                      placeholder="JJ/MM/AAAA"
+                      placeholderTextColor={colors.warm[600]}
+                      value={lotEdit(lot).text}
+                      onChangeText={(text) => setLot(lot, { text: dateInput(text) })}
+                      style={[s.input, { width: 116, textAlign: "center" }]}
+                    />
+                  </View>
                 </View>
-                <View style={[s.field, !lotValid(lot) && s.fieldError]}>
-                  <TextInput
-                    accessibilityLabel={`Date du lot de ${shown(lot.quantity)} ${unit(lot.quantity)}, au format jour mois année`}
-                    keyboardType="number-pad"
-                    placeholder="JJ/MM/AAAA"
-                    placeholderTextColor={colors.warm[600]}
-                    value={lotTexts[lot.id] ?? ""}
-                    onChangeText={(text) => setLotTexts({ ...lotTexts, [lot.id]: dateInput(text) })}
-                    style={[s.input, { width: 116, textAlign: "center" }]}
-                  />
-                </View>
+                {!frozen && (
+                  <View style={s.lotTypes} accessibilityRole="radiogroup" accessibilityLabel={`Type de date du lot de ${shown(lot.quantity)} ${unit(lot.quantity)}`}>
+                    {([["dlc", "DLC", "DLC · à consommer jusqu’au"], ["ddm", "DDM", "DDM · de préférence avant"]] as const).map(([value, short, label]) => {
+                      const on = lotEdit(lot).date_type === value;
+                      return (
+                        <Pressable key={value} accessibilityRole="radio" accessibilityState={{ checked: on }} aria-checked={on} accessibilityLabel={label}
+                          onPress={() => setLot(lot, { date_type: on ? null : value })} style={[s.lotType, on && s.lotTypeOn]}>
+                          <Text style={[s.lotTypeText, on && { color: colors.primary[700] }]}>{short}</Text>
+                        </Pressable>
+                      );
+                    })}
+                  </View>
+                )}
               </View>
             ))}
           </View>
@@ -259,7 +279,7 @@ function PantryItemForm({ item, today, onClose, onChanged }: {
             </View>
           </View>
         )}
-        {!frozen && (
+        {!frozen && !multiLots && (
           <View style={s.typeRow} accessibilityRole="radiogroup" accessibilityLabel="Type de date">
             {typeCard("dlc", "À consommer jusqu’au", "DLC · produits frais")}
             {typeCard("ddm", "De préférence avant", "DDM · se garde au-delà")}
@@ -394,7 +414,12 @@ const s = StyleSheet.create({
   fieldError: { borderColor: colors.red[600] },
   small: { fontFamily: fonts.regular, fontSize: 12, color: colors.muted },
   typeRow: { flexDirection: "row", gap: 8 },
-  lot: { flexDirection: "row", alignItems: "center", gap: 12, borderRadius: 16, backgroundColor: colors.warm[50], paddingLeft: 14, paddingRight: 8, paddingVertical: 8 },
+  lot: { gap: 8, borderRadius: 16, backgroundColor: colors.warm[50], paddingLeft: 14, paddingRight: 8, paddingVertical: 8 },
+  lotRow: { flexDirection: "row", alignItems: "center", gap: 12 },
+  lotTypes: { flexDirection: "row", flexWrap: "wrap", gap: 6 },
+  lotType: { height: 32, borderRadius: 999, paddingHorizontal: 12, justifyContent: "center", backgroundColor: colors.white, borderWidth: 1.5, borderColor: colors.warm[300] },
+  lotTypeOn: { backgroundColor: colors.primary[100], borderColor: colors.primary[500] },
+  lotTypeText: { fontFamily: fonts.semibold, fontSize: 12, color: colors.ink },
   typeCard: { flex: 1, minHeight: 64, borderRadius: 16, paddingHorizontal: 12, paddingVertical: 10, justifyContent: "center", gap: 2, backgroundColor: colors.white, borderWidth: 1.5, borderColor: colors.warm[300] },
   typeCardOn: { backgroundColor: colors.primary[100], borderWidth: 2, borderColor: colors.primary[500] },
   typeTitle: { fontFamily: fonts.semibold, fontSize: 14, color: colors.ink },

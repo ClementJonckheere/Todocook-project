@@ -6,6 +6,7 @@ import * as foodJournal from "@/app/api/food-journal/route";
 import * as shoppingList from "@/app/api/shopping-list/route";
 import * as suggestions from "@/app/api/suggestions/route";
 import * as exportRoute from "@/app/api/export/route";
+import { pantrySaveRequests } from "@/lib/pantry-edit";
 
 describeDb("lots du garde-manger, repas figés, boissons en ml", () => {
   let user: TestUser;
@@ -16,7 +17,7 @@ describeDb("lots du garde-manger, repas figés, boissons en ml", () => {
   const add = (ingredientId: number, quantity: number, expiresAt: string | null, dateType: string | null = "dlc", unit = "g") =>
     call(pantry.POST, "/x", { method: "POST", token: user.token, body: { ingredient_id: ingredientId, quantity, unit, expires_at: expiresAt, date_type: dateType } });
   const line = async (ingredientId: number, storage = "frais") =>
-    ((await call(pantry.GET, "/x", { token: user.token })).body as { id: number; ingredient_id: number; storage: string; quantity: number; expires_at: string | null; lots: { id: number; quantity: number; expires_at: string | null }[] }[])
+    ((await call(pantry.GET, "/x", { token: user.token })).body as { id: number; ingredient_id: number; storage: string; quantity: number; expires_at: string | null; date_type: "dlc" | "ddm" | null; lots: { id: number; quantity: number; expires_at: string | null; date_type: "dlc" | "ddm" | null }[] }[])
       .find((item) => item.ingredient_id === ingredientId && item.storage === storage)!;
   const lotsOf = async (ingredientId: number, storage = "frais") =>
     (await line(ingredientId, storage))?.lots.map((lot) => [lot.quantity, lot.expires_at]) ?? [];
@@ -85,6 +86,42 @@ describeDb("lots du garde-manger, repas figés, boissons en ml", () => {
     expect(moved.status).toBe(200);
     expect(await lotsOf(lait.id)).toEqual([[250, "2026-12-16"]]);
     expect(await lotsOf(lait.id, "congelateur")).toEqual([[100, "2027-06-03"]]);
+  });
+
+  it("corriger le stock depuis la fiche garde le type de chaque lot : 100 g DDM + 400 g DLC passés, 500 → 490 g, 160 g à acheter", async () => {
+    const yaourt = await createIngredient();
+    await add(yaourt.id, 100, "2026-12-01", "ddm");
+    await add(yaourt.id, 400, "2026-12-02", "dlc");
+    const recipe = await createRecipe(user, { servings: 1, ingredients: [{ id: yaourt.id, quantity: 250 }] });
+    await plan(recipe.id, TODAY);
+    const toBuy = async () => ((await call(shoppingList.GET, "/x", { token: user.token, query: { startDate: TODAY, endDate: TODAY, today: TODAY } })).body as { id: number; to_buy: number }[])
+      .find((item) => item.id === yaourt.id)?.to_buy;
+    expect(await toBuy()).toBe(150);
+
+    // Ce que la fiche envoie quand seul le total passe de 500 à 490 g
+    const item = await line(yaourt.id);
+    const requests = pantrySaveRequests(item, {
+      quantity: 490,
+      lots: Object.fromEntries(item.lots.map((lot) => [lot.id, { expires_at: lot.expires_at, date_type: lot.date_type }])),
+    });
+    expect(requests).toEqual([{ id: item.id, quantity: 490 }]);
+    for (const body of requests) expect((await call(pantry.PATCH, "/x", { method: "PATCH", token: user.token, body })).status).toBe(200);
+
+    expect((await line(yaourt.id)).lots.map((lot) => [lot.quantity, lot.date_type])).toEqual([[90, "ddm"], [400, "dlc"]]);
+    expect(await toBuy()).toBe(160);
+
+    // L'ancienne fiche renvoyait le type du premier lot avec la quantité : il n'écrase plus les autres
+    expect((await call(pantry.PATCH, "/x", { method: "PATCH", token: user.token, body: { id: item.id, quantity: 480, date_type: "ddm" } })).status).toBe(200);
+    expect((await line(yaourt.id)).lots.map((lot) => [lot.quantity, lot.date_type])).toEqual([[80, "ddm"], [400, "dlc"]]);
+    expect(await toBuy()).toBe(170);
+    // Un type différent pour tous les lots, sans lot désigné, est refusé
+    expect((await call(pantry.PATCH, "/x", { method: "PATCH", token: user.token, body: { id: item.id, date_type: "dlc" } })).status).toBe(409);
+
+    // Changer le type d'un lot (lot_id) ne touche que ce lot
+    const ddmLot = (await line(yaourt.id)).lots[0];
+    expect((await call(pantry.PATCH, "/x", { method: "PATCH", token: user.token, body: { id: item.id, lot_id: ddmLot.id, date_type: "dlc" } })).status).toBe(200);
+    expect((await line(yaourt.id)).lots.map((lot) => [lot.quantity, lot.date_type])).toEqual([[80, "dlc"], [400, "dlc"]]);
+    expect(await toBuy()).toBe(250);
   });
 
   it("suggestions : un lot périmé n'efface pas un lot encore bon", async () => {
