@@ -27,7 +27,15 @@ interface User {
   daily_fat_goal: number;
 }
 interface MealPlan extends DinnerPlan { meal_type: string }
-interface PantryItem { id: number; name: string; quantity: number; unit: string; expires_at: string | null; storage?: string }
+interface PantryItem { id: number; name: string; quantity: number; unit: string; expires_at: string | null; storage?: string; lots?: { quantity: number; expires_at: string | null }[] }
+/**
+ * Quantité qui arrive à la date affichée : celle des lots à la date la plus proche
+ * (100 g au 4 sur 500 g, le reste au 12), ou toute la quantité sans détail par lot.
+ */
+const dueQuantity = (item: { quantity: number; expires_at: string | null; lots?: { quantity: number; expires_at: string | null }[] }) =>
+  item.lots?.length
+    ? item.lots.filter((lot) => lot.expires_at === item.expires_at).reduce((sum, lot) => sum + Number(lot.quantity), 0)
+    : Number(item.quantity);
 interface HomeData { day: string; user: User | null; meals: MealPlan[]; totals: { calories: number; protein: number; carbs: number; fat: number } | null; pantry: PantryItem[] }
 
 const MEAL_LABELS: Record<string, string> = { "petit-dejeuner": "Petit-déjeuner", dejeuner: "Déjeuner", diner: "Dîner", collation: "Collation" };
@@ -150,7 +158,7 @@ export default function HomeScreen() {
               {soon.map(({ item, info }) => (
                 <View key={item.id} style={s.soonCard}>
                   <Text style={s.soonName}>{item.name}</Text>
-                  <Text style={[s.soonQty, numeric]}>{Number(item.quantity).toLocaleString("fr-FR")} {unitLabel(item.unit, Number(item.quantity))}</Text>
+                  <Text style={[s.soonQty, numeric]}>{dueQuantity(item).toLocaleString("fr-FR")} {unitLabel(item.unit, dueQuantity(item))}</Text>
                   <Text style={s.soonBadge}>{info.status === "expired" ? "Date dépassée" : capitalize(info.label.replace("Expire ", ""))}</Text>
                 </View>
               ))}

@@ -5,6 +5,7 @@ import * as mealPlans from "@/app/api/meal-plans/route";
 import * as foodJournal from "@/app/api/food-journal/route";
 import * as shoppingList from "@/app/api/shopping-list/route";
 import * as suggestions from "@/app/api/suggestions/route";
+import * as exportRoute from "@/app/api/export/route";
 
 describeDb("lots du garde-manger, repas figés, boissons en ml", () => {
   let user: TestUser;
@@ -33,6 +34,10 @@ describeDb("lots du garde-manger, repas figés, boissons en ml", () => {
     // Un troisième achat à la même date rejoint le lot existant
     await add(yaourt.id, 50, "2026-12-12");
     expect(await lotsOf(yaourt.id)).toEqual([[100, "2026-12-04"], [450, "2026-12-12"]]);
+
+    // L'export garde une ligne par achat, chacune avec sa date
+    const exported = (await call(exportRoute.GET, "/x", { token: user.token, query: { type: "pantry" } })).body.pantry as { name: string; quantity: number; expires_at: string }[];
+    expect(exported.filter((row) => row.name === yaourt.name).map((row) => [row.quantity, row.expires_at])).toEqual([[100, "2026-12-04"], [450, "2026-12-12"]]);
 
     const recipe = await createRecipe(user, { servings: 1, ingredients: [{ id: yaourt.id, quantity: 200 }] });
     await plan(recipe.id, "2026-12-06");

@@ -38,11 +38,16 @@ export async function GET(request: NextRequest) {
     }
 
     if (type === "all" || type === "pantry") {
+      // Une ligne par lot (achat), avec sa quantité, sa date et son type ; un aliment épuisé garde sa ligne à 0
       const { rows: pantry } = await query(
-        `SELECT i.name, pi.quantity, pi.unit, pi.expires_at, pi.date_type, pi.storage, i.category
+        `SELECT i.name, COALESCE(l.quantity, pi.quantity) AS quantity, pi.unit,
+                to_char(CASE WHEN l.id IS NULL THEN pi.expires_at ELSE l.expires_at END, 'YYYY-MM-DD') AS expires_at,
+                CASE WHEN l.id IS NULL THEN pi.date_type ELSE l.date_type END AS date_type, pi.storage, i.category
          FROM pantry_items pi
          JOIN ingredients i ON pi.ingredient_id = i.id
-         WHERE pi.user_id = $1`,
+         LEFT JOIN pantry_lots l ON l.pantry_item_id = pi.id
+         WHERE pi.user_id = $1
+         ORDER BY i.name, pi.storage, l.expires_at ASC NULLS LAST, l.id`,
         [userId]
       );
       exportData.pantry = pantry;
