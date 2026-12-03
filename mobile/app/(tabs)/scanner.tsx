@@ -15,6 +15,7 @@ import { CameraView, useCameraPermissions } from "expo-camera";
 import { Ionicons } from "@expo/vector-icons";
 import { useLocalSearchParams, useRouter } from "expo-router";
 import { colors } from "../../src/theme/colors";
+import { TAB_BAR_SPACE } from "../../src/theme/layout";
 import { apiUrl, getHeaders, apiRequest } from "../../src/lib/api";
 import { shownValue } from "../../src/lib/food-journal";
 import { useToday } from "../../src/lib/use-today";
@@ -89,7 +90,7 @@ export default function ScannerScreen() {
 
   return (
     <SafeAreaView style={s.container}>
-      <ScrollView showsVerticalScrollIndicator={false}>
+      <ScrollView showsVerticalScrollIndicator={false} contentContainerStyle={{ paddingBottom: TAB_BAR_SPACE }}>
         <View style={s.header}>
           <Text style={s.title}>Scanner</Text>
           <Text style={s.subtitle}>Scannez un produit pour l'ajouter</Text>

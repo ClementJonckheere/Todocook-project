@@ -14,6 +14,7 @@ import { format, addDays, startOfWeek, addWeeks } from "date-fns";
 import { fr } from "date-fns/locale";
 import { apiUrl, getHeaders, apiRequest } from "../../src/lib/api";
 import { colors } from "../../src/theme/colors";
+import { TAB_BAR_SPACE } from "../../src/theme/layout";
 import { MealConsumption } from "../../src/components/MealConsumption";
 import { formatNumber } from "../../src/lib/food-journal";
 import { useToday } from "../../src/lib/use-today";
@@ -95,7 +96,7 @@ export default function CalendrierScreen() {
 
   return (
     <SafeAreaView style={s.container}>
-      <ScrollView showsVerticalScrollIndicator={false}>
+      <ScrollView showsVerticalScrollIndicator={false} contentContainerStyle={{ paddingBottom: TAB_BAR_SPACE }}>
         {/* Header with nav */}
         <View style={s.header}>
           <Text style={s.title}>Calendrier</Text>
