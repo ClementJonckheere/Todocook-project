@@ -5,7 +5,7 @@ import { dinnerSuggestion } from "@/lib/dinner-suggestion";
 import { query } from "@/lib/db";
 import { getAuthUser, UNAUTHENTICATED_RESPONSE } from "@/lib/auth";
 import { journalDate } from "@/lib/food-journal";
-import { EXPIRY_SOON_DAYS } from "@/lib/expiry";
+import { EXPIRY_SOON_DAYS, stockUsability, type DateType } from "@/lib/expiry";
 import { todayInAppTimezone } from "@/lib/timezone";
 
 interface StockCheck {
@@ -18,6 +18,7 @@ interface StockCheck {
   required: number;
   available: number | null;
   expiresAt: string | null;
+  dateType: DateType;
 }
 
 export const dynamic = "force-dynamic";
@@ -33,6 +34,12 @@ export async function GET(request: NextRequest) {
     const limit = 10;
 
     const dinner = searchParams.get("personalize") === "dinner";
+    // « Une recette avec… » depuis le garde-manger : seulement les recettes qui utilisent cet aliment
+    const rawIngredient = searchParams.get("ingredient");
+    const ingredientId = rawIngredient === null ? null : Number(rawIngredient);
+    if (ingredientId !== null && (!Number.isSafeInteger(ingredientId) || ingredientId < 1)) {
+      return NextResponse.json({ error: "Aliment invalide." }, { status: 400 });
+    }
     const rawMinutes = searchParams.get("maxMinutes");
     const minutes = rawMinutes === null ? null : Number(rawMinutes);
     if (minutes !== null && (!Number.isInteger(minutes) || minutes < 1 || minutes > 1440)) {
@@ -51,7 +58,7 @@ export async function GET(request: NextRequest) {
       `SELECT r.*, jsonb_agg(jsonb_build_object(
           'id', i.id, 'name', i.name, 'unit', i.unit, 'barcode', i.barcode,
           'required', ri.quantity / GREATEST(r.servings, 1), 'recipeUnit', ri.unit,
-          'available', pi.quantity, 'stockUnit', pi.unit, 'expiresAt', pi.expires_at) ORDER BY i.name) AS ingredients
+          'available', pi.quantity, 'stockUnit', pi.unit, 'expiresAt', pi.expires_at, 'dateType', pi.date_type) ORDER BY i.name) AS ingredients
        FROM recipes r
        JOIN recipe_ingredients ri ON ri.recipe_id = r.id
        JOIN ingredients i ON i.id = ri.ingredient_id
@@ -64,10 +71,18 @@ export async function GET(request: NextRequest) {
            JOIN dinner_exclusions x ON x.ingredient_id = line.ingredient_id AND x.user_id = $1
            WHERE line.recipe_id = r.id
          ))
+         AND ($4::integer IS NULL OR EXISTS (
+           SELECT 1 FROM recipe_ingredients line WHERE line.recipe_id = r.id AND line.ingredient_id = $4
+         ))
        GROUP BY r.id ORDER BY r.id`,
-      [userId, minutes, dinner]
+      [userId, minutes, dinner, ingredientId]
     );
-    const filtered = rows.map(({ ingredients, ...recipe }) => {
+    const filtered = rows.map(({ ingredients: lines, ...recipe }) => {
+      // DLC dépassée : le stock ne compte plus ; date dépassée de type inconnu : pas compté non plus,
+      // mais signalé à part (« date à vérifier ») ; DDM dépassée : encore utilisable
+      const checks = (lines as StockCheck[]).map((food) => ({ food, usability: stockUsability(food.expiresAt, today, food.dateType) }));
+      const ingredients = checks.map(({ food, usability }) => (usability === "usable" ? food : { ...food, available: null }));
+      const unverified = checks.filter(({ food, usability }) => usability === "unverified" && Number(food.available) > 0).map(({ food }) => food.name);
       const servings = Math.max(1, recipe.servings || 1);
       const suggestion = personalized
         ? dinnerSuggestion(recipe.calories / servings, recipe.protein / servings, profile.daily_calorie_goal, profile.daily_protein_goal)
@@ -90,11 +105,15 @@ export async function GET(request: NextRequest) {
         missing_ingredient_ids: missing.map(food => food.id),
         missing_ingredient_names: missing.map(food => food.name),
         expiring_count: expiring.length,
+        unverified_ingredient_names: unverified,
         expiring_ingredient_names: expiring.map(food => food.name) };
     }).filter(recipe => recipe.missing_count <= maxMissing)
       .sort((a, b) => (personalized ? a.distance - b.distance : 0) || a.missing_count - b.missing_count || b.expiring_count - a.expiring_count);
     const total = filtered.length;
+    const ingredient = ingredientId === null ? null
+      : (await query<{ id: number; name: string }>("SELECT id, name FROM ingredients WHERE id = $1", [ingredientId])).rows[0] ?? null;
     return NextResponse.json({
+      ingredient,
       recipes: filtered.slice(offset, offset + limit).map(({ distance, ...recipe }) => recipe),
       dinner_target: personalized ? { goal: profile.nutrition_goal, calories: Math.round(profile.daily_calorie_goal / 3),
         protein: Math.round(profile.daily_protein_goal / 3) } : null,

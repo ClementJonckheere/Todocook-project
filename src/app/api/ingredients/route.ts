@@ -40,10 +40,12 @@ export async function POST(request: Request) {
     if (parsed.response) return parsed.response;
     const { name, barcode, calories, protein, carbs, fat, fiber, unit, image_url, brand, category } = parsed.data;
 
+    // Valeur absente = inconnue (null), pas 0 : une fiche sans valeurs nutritionnelles reste « incomplète »
+    // et le journal la refuse, au lieu de compter 0 kcal ; un 0 saisi explicitement est conservé
     const { rows } = await query(
       `INSERT INTO ingredients (name, barcode, calories, protein, carbs, fat, fiber, unit, image_url, brand, category)
        VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11) RETURNING *`,
-      [name, barcode || null, calories || 0, protein || 0, carbs || 0, fat || 0, fiber || 0, unit || "g", image_url || null, brand || null, category || null]
+      [name, barcode || null, calories ?? null, protein ?? null, carbs ?? null, fat ?? null, fiber ?? null, unit || "g", image_url || null, brand || null, category || null]
     );
 
     return NextResponse.json(rows[0], { status: 201 });

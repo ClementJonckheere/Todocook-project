@@ -4,6 +4,9 @@ import { query } from "@/lib/db";
 import { getAuthUser, UNAUTHENTICATED_RESPONSE } from "@/lib/auth";
 import { parseQuery } from "@/lib/api-validation";
 import { dateRangeQuerySchema } from "@/lib/schemas";
+import { journalDate } from "@/lib/food-journal";
+import { stockUsability, type DateType } from "@/lib/expiry";
+import { todayInAppTimezone } from "@/lib/timezone";
 
 export const dynamic = "force-dynamic";
 
@@ -19,6 +22,10 @@ export async function GET(request: NextRequest) {
     if (!startDate || !endDate) {
       return NextResponse.json({ error: "startDate et endDate sont requis" }, { status: 400 });
     }
+    // Date locale du client (son fuseau), pour écarter le stock périmé
+    const rawToday = new URL(request.url).searchParams.get("today");
+    if (rawToday !== null && !journalDate(rawToday)) return NextResponse.json({ error: "Date invalide." }, { status: 400 });
+    const today = rawToday ?? todayInAppTimezone();
 
     // Besoins : seulement les portions encore à manger (un repas déjà mangé n'est plus à acheter)
     const { rows } = await query<{
@@ -37,14 +44,20 @@ export async function GET(request: NextRequest) {
        ORDER BY i.category, i.name`,
       [userId, startDate, endDate]
     );
-    const { rows: pantryRows } = await query<{ ingredient_id: number; quantity: number; unit: string }>(
-      "SELECT ingredient_id, quantity, unit FROM pantry_items WHERE user_id = $1 AND ingredient_id = ANY($2)",
+    const { rows: pantryRows } = await query<{ ingredient_id: number; quantity: number; unit: string; expires_at: string | null; date_type: DateType }>(
+      "SELECT ingredient_id, quantity, unit, expires_at, date_type FROM pantry_items WHERE user_id = $1 AND ingredient_id = ANY($2)",
       [userId, [...new Set(rows.map((row) => row.id))]]
     );
     // Stock restant par ingrédient (frais et congelé), chaque ligne dans son unité : consommé une seule
     // fois, même si l'ingrédient apparaît dans plusieurs unités (ex. g et pièce)
+    // Une DLC dépassée ne couvre plus le besoin ; une date dépassée de type inconnu non plus, mais
+    // l'article est marqué « date à vérifier » (la DDM dépassée, elle, reste comptée)
     const stock = new Map<number, { left: number; unit: string }[]>();
+    const toCheck = new Set<number>();
     for (const row of pantryRows) {
+      const usability = stockUsability(row.expires_at, today, row.date_type);
+      if (usability === "unverified" && Number(row.quantity) > 0) toCheck.add(row.ingredient_id);
+      if (usability !== "usable") continue;
       const lines = stock.get(row.ingredient_id) ?? [];
       lines.push({ left: Number(row.quantity) || 0, unit: row.unit || "g" });
       stock.set(row.ingredient_id, lines);
@@ -82,6 +95,7 @@ export async function GET(request: NextRequest) {
       total_needed: round(item.total_needed),
       in_pantry: round(item.in_pantry),
       to_buy: round(Math.max(0, item.total_needed - item.in_pantry)),
+      to_check: toCheck.has(item.id),
     })).filter((item) => item.to_buy > 0);
 
     return NextResponse.json(shoppingList);

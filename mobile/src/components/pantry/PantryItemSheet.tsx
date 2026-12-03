@@ -262,7 +262,7 @@ function PantryItemForm({ item, today, onClose, onChanged }: {
           </View>
         )}
         <Pressable
-          onPress={() => { onClose(); router.push("/suggestions-recettes"); }}
+          onPress={() => { onClose(); router.push({ pathname: "/suggestions-recettes", params: { aliment: String(item.ingredient_id) } }); }}
           accessibilityRole="link"
           style={[s.panelRow, s.panelBorder]}
         >

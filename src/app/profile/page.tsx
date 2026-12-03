@@ -154,19 +154,42 @@ export default function ProfilePage() {
         alert("Ce fichier n'est pas un export TodoCook valide (JSON illisible).");
         return;
       }
-      const res = await fetch(apiUrl("/api/import"), {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(data),
-      });
-      const result = await res.json().catch(() => ({}));
-      if (!res.ok) {
+      const send = async (homonyms?: "copy") => {
+        const res = await fetch(apiUrl("/api/import"), {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify(homonyms && data && typeof data === "object" ? { ...data, homonyms } : data),
+        });
+        return { ok: res.ok, result: await res.json().catch(() => ({})) };
+      };
+      let { ok, result } = await send();
+      if (!ok) {
         alert(result.error || "Erreur lors de l'import");
         return;
+      }
+      // Recettes du fichier portant le nom d'une recette personnelle : laissées intactes, copie au choix
+      if (result.homonyms?.length) {
+        const copy = confirm(
+          `Vous avez déjà une recette personnelle nommée : ${result.homonyms.join(", ")}.\n` +
+          "Elle n'a pas été modifiée. Importer aussi la version du fichier, sous le nom « … (importée) » ?"
+        );
+        if (copy) {
+          const first = result;
+          ({ ok, result } = await send("copy"));
+          if (!ok) {
+            alert(result.error || "Erreur lors de l'import");
+            return;
+          }
+          // Le second passage revoit les recettes du premier, désormais « déjà présentes » : on ne les compte qu'une fois
+          result.skipped = Math.max(0, (result.skipped ?? 0) - first.imported - first.completed);
+          result.imported += first.imported;
+          result.completed += first.completed;
+        }
       }
       const lines = [`Import terminé : ${result.imported} recette(s) importée(s).`];
       if (result.completed) lines.push(`${result.completed} recette(s) déjà présente(s) complétée(s) avec des ingrédients désormais au catalogue.`);
       if (result.skipped) lines.push(`${result.skipped} recette(s) déjà présente(s), inchangée(s).`);
+      if (result.homonyms?.length) lines.push(`Recette(s) personnelle(s) du même nom, laissée(s) intacte(s) : ${result.homonyms.join(", ")}.`);
       if (result.unmatched_ingredients?.length) {
         lines.push(`Ingrédients absents du catalogue (non rattachés) : ${result.unmatched_ingredients.join(", ")}.`);
       }

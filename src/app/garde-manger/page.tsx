@@ -18,6 +18,7 @@ interface ShoppingItem {
   category: string | null;
   unit: string;
   to_buy: number;
+  to_check?: boolean;
 }
 
 const amount = (value: number, unit: string) => `${(Math.round(Number(value) * 1000) / 1000).toLocaleString("fr-FR")} ${unitLabel(unit, Number(value))}`;
@@ -67,12 +68,12 @@ export default function GardeMangerPage() {
       .then((res) => (res.ok ? res.json() : []))
       .then((data) => { if (active) setItems(Array.isArray(data) ? data : []); })
       .catch(() => { if (active) setItems([]); });
-    fetch(apiUrl(`/api/shopping-list?startDate=${weekStart}&endDate=${weekEnd}`))
+    fetch(apiUrl(`/api/shopping-list?startDate=${weekStart}&endDate=${weekEnd}&today=${today}`))
       .then((res) => (res.ok ? res.json() : []))
       .then((data) => { if (active) setShopping(Array.isArray(data) ? data : []); })
       .catch(() => { if (active) setShopping([]); });
     return () => { active = false; };
-  }, [revision, weekStart, weekEnd]);
+  }, [revision, weekStart, weekEnd, today]);
 
   const term = normalize(search.trim());
   const visible = (items ?? []).filter((item) => !term || normalize(item.name).includes(term));
@@ -136,7 +137,7 @@ export default function GardeMangerPage() {
                       </span>
                     </div>
                     {action.recipe ? (
-                      <Link href="/suggestions-recettes" className="inline-flex h-9 items-center self-start rounded-full bg-white px-3.5 text-[13px] font-semibold text-accent-800 dark:bg-gray-900 dark:text-accent-100">
+                      <Link href={`/suggestions-recettes?aliment=${item.ingredient_id}`} className="inline-flex h-9 items-center self-start rounded-full bg-white px-3.5 text-[13px] font-semibold text-accent-800 dark:bg-gray-900 dark:text-accent-100">
                         {action.label}
                       </Link>
                     ) : (
@@ -198,7 +199,10 @@ export default function GardeMangerPage() {
                 <ul className="divide-y divide-warm-100 overflow-hidden rounded-[20px] bg-white dark:divide-gray-800 dark:bg-gray-900">
                   {lines.map((line) => (
                     <li key={`${line.id}-${line.unit}`} className="flex items-center justify-between gap-3 px-4 py-3.5">
-                      <span className="text-[15px] font-semibold">{line.name}</span>
+                      <span className="flex flex-col gap-0.5">
+                        <span className="text-[15px] font-semibold">{line.name}</span>
+                        {line.to_check && <span className="text-xs font-semibold text-accent-700 dark:text-accent-200">Date dépassée au garde-manger · à vérifier</span>}
+                      </span>
                       <span className="font-numeric text-[15px] font-semibold">{amount(line.to_buy, line.unit)}</span>
                     </li>
                   ))}
