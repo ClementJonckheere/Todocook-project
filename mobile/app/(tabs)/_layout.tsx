@@ -42,6 +42,7 @@ function FloatingTabBar({ state, emitter, navigateToTab }: BottomTabBarProps) {
               onPress={onPress}
               accessibilityRole="tab"
               accessibilityState={{ selected: focused }}
+              aria-selected={focused}
               accessibilityLabel={tab.label}
               style={({ pressed }) => [s.item, pressed && { transform: [{ scale: 0.95 }] }]}
             >

@@ -1,266 +1,288 @@
-import { useState, useCallback } from "react";
-import {
-  View,
-  Text,
-  TouchableOpacity,
-  ScrollView,
-  StyleSheet,
-  Alert,
-} from "react-native";
+import { useCallback, useEffect, useState } from "react";
+import { View, Text, Pressable, ScrollView, StyleSheet, RefreshControl } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
 import { useFocusEffect, useRouter } from "expo-router";
 import { Ionicons } from "@expo/vector-icons";
-import { format, addDays, startOfWeek, addWeeks } from "date-fns";
+import * as Haptics from "expo-haptics";
+import { addDays, addWeeks, format, parseISO, startOfWeek } from "date-fns";
 import { fr } from "date-fns/locale";
-import { apiUrl, getHeaders, apiRequest } from "../../src/lib/api";
-import { colors } from "../../src/theme/colors";
-import { TAB_BAR_SPACE } from "../../src/theme/layout";
-import { MealConsumption } from "../../src/components/MealConsumption";
-import { formatNumber } from "../../src/lib/food-journal";
+import { apiRequest, apiUrl } from "../../src/lib/api";
 import { useToday } from "../../src/lib/use-today";
+import { capitalize } from "../../src/lib/units";
+import { pantryNotice } from "../../src/lib/pantry-notice";
+import { RecipeSheet } from "../../src/components/RecipeSheet";
+import { RecipeSearchSheet } from "../../src/components/home/RecipeSearchSheet";
+import { MealActionsSheet, type PlannedMeal } from "../../src/components/planning/MealActionsSheet";
+import { Toast, type ToastAction } from "../../src/components/ui/Toast";
+import { colors } from "../../src/theme/colors";
+import { fonts, numeric } from "../../src/theme/typography";
+import { TAB_BAR_SPACE } from "../../src/theme/layout";
 
-interface MealPlan {
-  id: number;
-  recipe_name: string;
-  date: string;
-  meal_type: string;
-  calories: number;
-  protein: number;
-  carbs: number;
-  fat: number;
-  prep_time: number;
-  cook_time: number;
-  servings: number;
-  planned_portions: number;
-  consumed_portions: number;
-}
+const MEAL_LABELS: Record<string, string> = { "petit-dejeuner": "Petit-déjeuner", dejeuner: "Déjeuner", collation: "Collation", diner: "Dîner" };
+const MEAL_ORDER = ["petit-dejeuner", "dejeuner", "collation", "diner"];
 
-const mealTypeColors: Record<string, { bg: string; text: string }> = {
-  "petit-dejeuner": { bg: colors.amber[100], text: colors.amber[700] },
-  dejeuner: { bg: colors.primary[100], text: colors.primary[700] },
-  diner: { bg: colors.purple[100], text: colors.purple[600] },
-  collation: { bg: colors.blue[100], text: colors.blue[600] },
-};
+const iso = (date: Date) => format(date, "yyyy-MM-dd");
+const portionsLabel = (value: number) => `${value.toLocaleString("fr-FR")} portion${value > 1 ? "s" : ""}`;
+const kcal = (value: number) => Math.round(value).toLocaleString("fr-FR");
 
-const mealTypeLabels: Record<string, string> = {
-  "petit-dejeuner": "Petit-déjeuner",
-  dejeuner: "Déjeuner",
-  diner: "Dîner",
-  collation: "Collation",
-};
-
-export default function CalendrierScreen() {
+export default function PlanningScreen() {
   const router = useRouter();
-  const [weekOffset, setWeekOffset] = useState(0);
-  const [meals, setMeals] = useState<MealPlan[]>([]);
-  const [expandedDay, setExpandedDay] = useState<string | null>(format(new Date(), "yyyy-MM-dd"));
+  const today = useToday();
+  const [weekStart, setWeekStart] = useState(() => iso(startOfWeek(parseISO(today), { weekStartsOn: 1 })));
+  const [pickedDay, setPickedDay] = useState<string | null>(null);
+  const [data, setData] = useState<{ week: string; meals: PlannedMeal[] } | null>(null);
+  const [toBuy, setToBuy] = useState<{ week: string; count: number } | null>(null);
+  const [revision, setRevision] = useState(0);
+  const reload = useCallback(() => setRevision((n) => n + 1), []);
+  const [refreshing, setRefreshing] = useState(false);
+  // Portions mangées affichées tout de suite (mise à jour optimiste), avant la réponse du serveur
+  const [optimistic, setOptimistic] = useState<Record<number, number>>({});
+  const [toast, setToast] = useState<{ message: string; detail?: string; actions: ToastAction[] } | null>(null);
+  const [actionsMeal, setActionsMeal] = useState<PlannedMeal | null>(null);
+  const [recipe, setRecipe] = useState<{ id: number; portions: number } | null>(null);
+  const [searchOpen, setSearchOpen] = useState(false);
+  const dismissToast = useCallback(() => setToast(null), []);
 
-  const monday = startOfWeek(addWeeks(new Date(), weekOffset), { weekStartsOn: 1 });
-  const days = Array.from({ length: 7 }, (_, i) => addDays(monday, i));
+  const days = Array.from({ length: 7 }, (_, i) => iso(addDays(parseISO(weekStart), i)));
+  const weekEnd = days[6];
+  const selected = pickedDay && days.includes(pickedDay) ? pickedDay : days.includes(today) ? today : weekStart;
 
-  const loadMeals = useCallback(async () => {
-    const start = format(monday, "yyyy-MM-dd");
-    const end = format(addDays(monday, 6), "yyyy-MM-dd");
+  useEffect(() => {
+    let active = true;
+    apiRequest(apiUrl(`/api/meal-plans?startDate=${weekStart}&endDate=${weekEnd}`))
+      .then((res) => (res.ok ? res.json() : []))
+      .then((meals) => {
+        if (!active) return;
+        setData({ week: weekStart, meals: Array.isArray(meals) ? meals : [] });
+        setOptimistic({});
+      })
+      .catch(() => { if (active) setData({ week: weekStart, meals: [] }); })
+      .finally(() => { if (active) setRefreshing(false); });
+    apiRequest(apiUrl(`/api/shopping-list?startDate=${weekStart}&endDate=${weekEnd}`))
+      .then((res) => (res.ok ? res.json() : []))
+      .then((items) => { if (active) setToBuy({ week: weekStart, count: Array.isArray(items) ? items.length : 0 }); })
+      .catch(() => undefined);
+    return () => { active = false; };
+  }, [weekStart, weekEnd, revision]);
+
+  // Recharge en revenant sur l'onglet (repas mangé depuis l'accueil…)
+  useFocusEffect(reload);
+
+  const loading = data?.week !== weekStart;
+  const meals = (loading ? [] : data!.meals).map((meal) => ({ ...meal, consumed_portions: optimistic[meal.id] ?? meal.consumed_portions }));
+  const mealsOf = (day: string) => meals.filter((meal) => meal.date === day)
+    .sort((a, b) => MEAL_ORDER.indexOf(a.meal_type) - MEAL_ORDER.indexOf(b.meal_type));
+  const dayMeals = mealsOf(selected);
+  const dayKcal = dayMeals.reduce((sum, meal) => sum + meal.calories * (meal.consumed_portions || meal.planned_portions), 0);
+  const canEat = selected <= today;
+  const plannedDays = days.filter((day) => mealsOf(day).length > 0).length;
+  const weekKcal = meals.reduce((sum, meal) => sum + meal.calories * meal.planned_portions, 0);
+
+  const savePortions = async (meal: PlannedMeal, portions: number, confirm = true) => {
+    const previous = meal.consumed_portions;
+    setOptimistic((current) => ({ ...current, [meal.id]: portions }));
+    if (portions > 0) Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success).catch(() => undefined);
     try {
-      const res = await apiRequest(apiUrl(`/api/meal-plans?startDate=${start}&endDate=${end}`), { headers: getHeaders() });
-      const data = await res.json();
-      setMeals(Array.isArray(data) ? data : []);
-    } catch {
-      // API not reachable
-    }
-  }, [weekOffset]);
-
-  useFocusEffect(useCallback(() => { loadMeals(); }, [loadMeals]));
-
-  const removeMeal = async (id: number) => {
-    try {
-      const res = await apiRequest(apiUrl(`/api/meal-plans?id=${id}`), { method: "DELETE", headers: getHeaders() });
+      const res = await apiRequest(apiUrl("/api/meal-plans"), { method: "PATCH", body: JSON.stringify({ id: meal.id, portions }) });
       if (!res.ok) throw new Error();
-      loadMeals();
+      const result = await res.json().catch(() => ({}));
+      if (confirm) {
+        setToast(portions > 0
+          ? {
+              message: `${portionsLabel(portions)} ${portions > 1 ? "enregistrées" : "enregistrée"}`,
+              detail: pantryNotice(portions, result.pantry) || undefined,
+              actions: [
+                { label: "Modifier", onPress: () => setActionsMeal({ ...meal, consumed_portions: portions }) },
+                { label: "Annuler", onPress: () => savePortions({ ...meal, consumed_portions: portions }, 0, false) },
+              ],
+            }
+          : { message: "Repas marqué comme non mangé", detail: pantryNotice(0, result.pantry) || undefined, actions: [] });
+      }
+      reload();
     } catch {
-      Alert.alert("Erreur", "Impossible de supprimer le repas");
+      setOptimistic((current) => ({ ...current, [meal.id]: previous }));
+      setToast({ message: "Le repas n'a pas pu être enregistré. Réessayez.", actions: [] });
     }
   };
 
-  const weekTotals = meals.reduce(
-    (acc, m) => ({
-      calories: acc.calories + (m.calories || 0) * m.planned_portions,
-      protein: acc.protein + (m.protein || 0) * m.planned_portions,
-      carbs: acc.carbs + (m.carbs || 0) * m.planned_portions,
-      fat: acc.fat + (m.fat || 0) * m.planned_portions,
-    }),
-    { calories: 0, protein: 0, carbs: 0, fat: 0 }
-  );
+  const removeMeal = async (meal: PlannedMeal) => {
+    setActionsMeal(null);
+    const res = await apiRequest(apiUrl(`/api/meal-plans?id=${meal.id}`), { method: "DELETE" }).catch(() => null);
+    setToast({ message: res?.ok ? `« ${meal.recipe_name} » retiré du planning` : "Le repas n'a pas pu être retiré.", actions: [] });
+    reload();
+  };
 
-  const today = useToday();
+  const moveWeek = (delta: number) => {
+    setWeekStart(iso(addWeeks(parseISO(weekStart), delta)));
+    setPickedDay(null);
+  };
 
   return (
-    <SafeAreaView style={s.container}>
-      <ScrollView showsVerticalScrollIndicator={false} contentContainerStyle={{ paddingBottom: TAB_BAR_SPACE }}>
-        {/* Header with nav */}
+    <SafeAreaView style={s.container} edges={["top"]}>
+      <ScrollView
+        contentContainerStyle={s.content}
+        showsVerticalScrollIndicator={false}
+        refreshControl={<RefreshControl refreshing={refreshing} onRefresh={() => { setRefreshing(true); reload(); }} tintColor={colors.primary[500]} />}
+      >
         <View style={s.header}>
-          <Text style={s.title}>Calendrier</Text>
-          <View style={s.weekNav}>
-            <TouchableOpacity onPress={() => setWeekOffset((w) => w - 1)} style={s.navBtn}>
-              <Ionicons name="chevron-back" size={20} color={colors.gray[600]} />
-            </TouchableOpacity>
-            <Text style={s.weekLabel}>
-              {format(monday, "d MMM", { locale: fr })} - {format(addDays(monday, 6), "d MMM yyyy", { locale: fr })}
-            </Text>
-            <TouchableOpacity onPress={() => setWeekOffset((w) => w + 1)} style={s.navBtn}>
-              <Ionicons name="chevron-forward" size={20} color={colors.gray[600]} />
-            </TouchableOpacity>
+          <View style={{ flex: 1 }}>
+            <Text style={s.title} accessibilityRole="header">Planning</Text>
+            <Text style={s.subtitle}>Semaine du {format(parseISO(weekStart), "d MMMM", { locale: fr })}</Text>
           </View>
+          <Pressable onPress={() => moveWeek(-1)} accessibilityLabel="Semaine précédente" accessibilityRole="button" style={s.round}>
+            <Ionicons name="chevron-back" size={18} color={colors.ink} />
+          </Pressable>
+          <Pressable onPress={() => moveWeek(1)} accessibilityLabel="Semaine suivante" accessibilityRole="button" style={s.round}>
+            <Ionicons name="chevron-forward" size={18} color={colors.ink} />
+          </Pressable>
         </View>
 
-        {/* Week totals */}
-        <View style={s.totalsCard}>
-          <View style={s.totalItem}>
-            <Text style={s.totalValue}>{Math.round(weekTotals.calories)}</Text>
-            <Text style={s.totalLabel}>kcal</Text>
-          </View>
-          <View style={s.totalDivider} />
-          <View style={s.totalItem}>
-            <Text style={s.totalValue}>{Math.round(weekTotals.protein)}g</Text>
-            <Text style={s.totalLabel}>Protéines</Text>
-          </View>
-          <View style={s.totalDivider} />
-          <View style={s.totalItem}>
-            <Text style={s.totalValue}>{Math.round(weekTotals.carbs)}g</Text>
-            <Text style={s.totalLabel}>Glucides</Text>
-          </View>
-          <View style={s.totalDivider} />
-          <View style={s.totalItem}>
-            <Text style={s.totalValue}>{Math.round(weekTotals.fat)}g</Text>
-            <Text style={s.totalLabel}>Lipides</Text>
-          </View>
-        </View>
-
-        <Text style={s.totalsHint}>Apports prévus cette semaine, selon les portions planifiées</Text>
-
-        {/* Day cards */}
-        {days.map((day) => {
-          const dateStr = format(day, "yyyy-MM-dd");
-          const dayMeals = meals.filter((m) => m.date === dateStr);
-          const isToday = dateStr === today;
-          const expanded = expandedDay === dateStr;
-          const dayCals = Math.round(dayMeals.reduce((sum, m) => sum + (m.calories || 0) * m.planned_portions, 0));
-          const isPastOrToday = dateStr <= today;
-
-          return (
-            <View key={dateStr} style={[s.dayCard, isToday && s.dayCardToday]}>
-              <TouchableOpacity
-                activeOpacity={0.7}
-                onPress={() => setExpandedDay(expanded ? null : dateStr)}
-                style={s.dayHeader}
+        <View style={s.strip} accessibilityRole="tablist">
+          {days.map((day) => {
+            const on = day === selected;
+            const planned = mealsOf(day).length > 0;
+            return (
+              <Pressable
+                key={day}
+                onPress={() => { Haptics.selectionAsync().catch(() => undefined); setPickedDay(day); }}
+                accessibilityRole="tab"
+                accessibilityState={{ selected: on }}
+                aria-selected={on}
+                accessibilityLabel={`${capitalize(format(parseISO(day), "EEEE d MMMM", { locale: fr }))}${planned ? ", repas prévus" : ""}${day === today ? ", aujourd'hui" : ""}`}
+                style={({ pressed }) => [s.day, on && s.dayOn, day === today && !on && s.dayToday, pressed && { transform: [{ scale: 0.95 }] }]}
               >
-                <View>
-                  <Text style={[s.dayName, isToday && { color: colors.primary[600] }]}>
-                    {format(day, "EEEE d MMMM", { locale: fr })}
-                  </Text>
-                  <Text style={s.dayInfo}>
-                    {dayMeals.length} repas · {dayCals} kcal
-                  </Text>
+                <Text style={[s.dayName, on && s.dayTextOn]}>{capitalize(format(parseISO(day), "EEE", { locale: fr })).replace(".", "")}</Text>
+                <Text style={[s.dayNum, numeric, on && s.dayTextOn]}>{format(parseISO(day), "d")}</Text>
+                <View style={[s.dot, { backgroundColor: planned ? (on ? colors.white : colors.primary[500]) : "transparent" }]} />
+              </Pressable>
+            );
+          })}
+        </View>
+
+        <View style={{ gap: 12 }}>
+          <View style={s.sectionHeader}>
+            <Text style={s.sectionTitle} accessibilityRole="header">
+              {selected === today ? "Aujourd'hui" : capitalize(format(parseISO(selected), "EEEE d MMMM", { locale: fr }))}
+            </Text>
+            {!loading && dayMeals.length > 0 && <Text style={[s.muted, numeric]}>{kcal(dayKcal)} kcal</Text>}
+          </View>
+
+          {loading ? (
+            [0, 1].map((i) => <View key={i} style={[s.mealCard, { height: 80, opacity: 0.6 }]} />)
+          ) : dayMeals.length === 0 ? (
+            <View style={s.empty}><Text style={s.muted}>Rien de prévu ce jour-là.</Text></View>
+          ) : (
+            dayMeals.map((meal) => {
+              const eaten = meal.consumed_portions > 0;
+              const highlight = canEat && !eaten && meal.meal_type === "diner" && selected === today;
+              const portions = meal.consumed_portions || meal.planned_portions;
+              return (
+                <View key={meal.id} style={[s.mealCard, highlight && s.mealHighlight]}>
+                  <Pressable style={{ flex: 1, gap: 2 }} onPress={() => setRecipe({ id: meal.recipe_id, portions })} accessibilityRole="button">
+                    <Text style={s.mealType}>{MEAL_LABELS[meal.meal_type] ?? meal.meal_type}</Text>
+                    <Text style={s.mealName} numberOfLines={2}>{meal.recipe_name}</Text>
+                    <Text style={[s.mealMeta, numeric]}>{portionsLabel(portions)} · {kcal(meal.calories * portions)} kcal</Text>
+                  </Pressable>
+                  {eaten ? (
+                    <View style={s.eaten}><Ionicons name="checkmark" size={16} color={colors.primary[500]} /><Text style={s.eatenText}>Mangé</Text></View>
+                  ) : canEat ? (
+                    <Pressable onPress={() => savePortions(meal, meal.planned_portions)} accessibilityRole="button" style={({ pressed }) => [s.eat, pressed && { transform: [{ scale: 0.97 }] }]}>
+                      <Text style={s.eatText}>J'ai mangé</Text>
+                    </Pressable>
+                  ) : null}
+                  <Pressable onPress={() => setActionsMeal(meal)} accessibilityLabel={`Options de ${meal.recipe_name}`} accessibilityRole="button" style={s.more} hitSlop={6}>
+                    <Ionicons name="ellipsis-horizontal" size={20} color={colors.muted} />
+                  </Pressable>
                 </View>
-                <Ionicons
-                  name={expanded ? "chevron-up" : "chevron-down"}
-                  size={20}
-                  color={colors.gray[400]}
-                />
-              </TouchableOpacity>
+              );
+            })
+          )}
 
-              {expanded && dayMeals.length > 0 && (
-                <View style={s.mealsContainer}>
-                  {dayMeals.map((meal) => {
-                    const mtc = mealTypeColors[meal.meal_type] || mealTypeColors.collation;
-                    return (
-                      <View key={meal.id} style={s.mealBlock}>
-                        <View style={s.mealRow}>
-                          <View style={[s.mealTypeBadge, { backgroundColor: mtc.bg }]}>
-                            <Text style={[s.mealTypeText, { color: mtc.text }]}>
-                              {mealTypeLabels[meal.meal_type] || meal.meal_type}
-                            </Text>
-                          </View>
-                          <View style={{ flex: 1 }}>
-                            <Text style={s.mealName}>{meal.recipe_name}</Text>
-                            <Text style={s.mealDetail}>
-                              {formatNumber(meal.planned_portions, 2)} portion(s) prévue(s) · {Math.round(meal.calories)} kcal / portion
-                              {meal.prep_time || meal.cook_time
-                                ? ` · ${(meal.prep_time || 0) + (meal.cook_time || 0)} min`
-                                : ""}
-                            </Text>
-                          </View>
-                          {meal.consumed_portions === 0 && (
-                            <TouchableOpacity onPress={() => removeMeal(meal.id)} hitSlop={8} accessibilityLabel="Supprimer le repas">
-                              <Ionicons name="trash-outline" size={18} color={colors.red[400]} />
-                            </TouchableOpacity>
-                          )}
-                        </View>
-                        {/* On ne peut déclarer avoir mangé qu'un repas d'aujourd'hui ou d'un jour passé */}
-                        {isPastOrToday && (
-                          <MealConsumption
-                            key={meal.id}
-                            id={meal.id}
-                            planned={meal.planned_portions}
-                            consumed={meal.consumed_portions}
-                            onChange={loadMeals}
-                          />
-                        )}
-                      </View>
-                    );
-                  })}
-                </View>
-              )}
+          <View style={{ flexDirection: "row", gap: 10 }}>
+            <Pressable onPress={() => setSearchOpen(true)} accessibilityRole="button" style={s.add}>
+              <Ionicons name="add" size={18} color={colors.ink} />
+              <Text style={s.addText}>Ajouter un repas</Text>
+            </Pressable>
+            {canEat && (
+              <Pressable onPress={() => router.push({ pathname: "/journal-alimentaire", params: { date: selected } })} accessibilityRole="button" style={s.journal}>
+                <Ionicons name="create-outline" size={18} color={colors.primary[500]} />
+                <Text style={s.addText}>Journal</Text>
+              </Pressable>
+            )}
+          </View>
+        </View>
 
-              {expanded && dayMeals.length === 0 && (
-                <Text style={s.noMeals}>Aucun repas planifié</Text>
-              )}
-
-              {expanded && isPastOrToday && (
-                <TouchableOpacity
-                  style={s.journalLink}
-                  onPress={() => router.push({ pathname: "/journal-alimentaire", params: { date: dateStr } })}
-                >
-                  <Ionicons name="nutrition-outline" size={16} color={colors.primary[600]} />
-                  <Text style={s.journalLinkText}>Voir ou saisir les aliments consommés</Text>
-                </TouchableOpacity>
-              )}
-            </View>
-          );
-        })}
-
-        <View style={{ height: 24 }} />
+        <View style={s.summary}>
+          <View style={s.summaryRow}>
+            <Text style={s.summaryTitle}>Semaine du {format(parseISO(weekStart), "d MMM", { locale: fr })}</Text>
+            <Text style={s.summaryMuted}>{loading ? "…" : `${meals.length} repas prévu${meals.length > 1 ? "s" : ""}`}</Text>
+          </View>
+          {!loading && plannedDays > 0 && <Text style={[s.summaryMuted, numeric]}>≈ {kcal(weekKcal / plannedDays)} kcal prévues par jour planifié</Text>}
+          <Pressable onPress={() => router.push({ pathname: "/garde-manger", params: { onglet: "courses" } })} accessibilityRole="button" style={s.shopping}>
+            <Ionicons name="cart-outline" size={18} color={colors.ink} />
+            <Text style={s.shoppingText}>À acheter{toBuy?.week === weekStart ? ` · ${toBuy.count} article${toBuy.count > 1 ? "s" : ""}` : ""}</Text>
+          </Pressable>
+          <Pressable onPress={() => router.push("/pense-bete")} accessibilityRole="button" style={s.memo}>
+            <Ionicons name="clipboard-outline" size={16} color={colors.warm[300]} />
+            <Text style={s.memoText}>Pense-bête</Text>
+          </Pressable>
+        </View>
       </ScrollView>
+
+      <MealActionsSheet
+        meal={actionsMeal}
+        canEat={actionsMeal ? actionsMeal.date <= today : false}
+        onClose={() => setActionsMeal(null)}
+        onOpenRecipe={(meal) => { setActionsMeal(null); setRecipe({ id: meal.recipe_id, portions: meal.consumed_portions || meal.planned_portions }); }}
+        onSavePortions={(meal, portions) => { setActionsMeal(null); savePortions(meal, portions); }}
+        onRemove={removeMeal}
+      />
+      <RecipeSheet recipeId={recipe?.id ?? null} portions={recipe?.portions} onClose={() => setRecipe(null)} />
+      <RecipeSearchSheet open={searchOpen} today={today} days={days} initialDay={selected} onClose={() => setSearchOpen(false)}
+        onPlanned={(message) => { setToast({ message, actions: [] }); reload(); }} />
+      <Toast message={toast?.message ?? null} detail={toast?.detail} actions={toast?.actions} onDismiss={dismissToast} />
     </SafeAreaView>
   );
 }
 
 const s = StyleSheet.create({
-  container: { flex: 1, backgroundColor: colors.gray[50] },
-  header: { paddingHorizontal: 20, paddingTop: 16, paddingBottom: 8 },
-  title: { fontSize: 22, fontWeight: "bold", color: colors.gray[900] },
-  weekNav: { flexDirection: "row", alignItems: "center", justifyContent: "space-between", marginTop: 12 },
-  navBtn: { width: 36, height: 36, borderRadius: 18, backgroundColor: colors.white, justifyContent: "center", alignItems: "center", shadowColor: "#000", shadowOpacity: 0.05, shadowRadius: 4, elevation: 1 },
-  weekLabel: { fontSize: 14, fontWeight: "600", color: colors.gray[700] },
-  totalsCard: { marginHorizontal: 20, marginTop: 12, backgroundColor: colors.white, borderRadius: 16, padding: 16, flexDirection: "row", justifyContent: "space-around", alignItems: "center", shadowColor: "#000", shadowOpacity: 0.05, shadowRadius: 8, elevation: 2 },
-  totalItem: { alignItems: "center" },
-  totalValue: { fontSize: 16, fontWeight: "bold", color: colors.gray[900] },
-  totalLabel: { fontSize: 10, color: colors.gray[500], marginTop: 2 },
-  totalDivider: { width: 1, height: 28, backgroundColor: colors.gray[200] },
-  dayCard: { marginHorizontal: 20, marginTop: 10, backgroundColor: colors.white, borderRadius: 14, padding: 16, shadowColor: "#000", shadowOpacity: 0.03, shadowRadius: 4, elevation: 1 },
-  dayCardToday: { borderWidth: 2, borderColor: colors.primary[400] },
-  dayHeader: { flexDirection: "row", justifyContent: "space-between", alignItems: "center" },
-  dayName: { fontSize: 14, fontWeight: "700", color: colors.gray[900], textTransform: "capitalize" },
-  dayInfo: { fontSize: 12, color: colors.gray[500], marginTop: 2 },
-  mealsContainer: { marginTop: 12, borderTopWidth: 1, borderTopColor: colors.gray[100], paddingTop: 12 },
-  mealBlock: { marginBottom: 14 },
-  mealRow: { flexDirection: "row", alignItems: "center", gap: 10 },
-  totalsHint: { marginHorizontal: 24, marginTop: 6, fontSize: 11, color: colors.gray[400] },
-  journalLink: { marginTop: 12, flexDirection: "row", alignItems: "center", justifyContent: "center", gap: 6, paddingVertical: 10, borderRadius: 10, backgroundColor: colors.primary[50] },
-  journalLinkText: { fontSize: 13, fontWeight: "600", color: colors.primary[600] },
-  mealTypeBadge: { paddingHorizontal: 8, paddingVertical: 4, borderRadius: 8 },
-  mealTypeText: { fontSize: 10, fontWeight: "700" },
-  mealName: { fontSize: 13, fontWeight: "600", color: colors.gray[900] },
-  mealDetail: { fontSize: 11, color: colors.gray[500], marginTop: 1 },
-  noMeals: { fontSize: 13, color: colors.gray[400], textAlign: "center", marginTop: 12, fontStyle: "italic" },
+  container: { flex: 1, backgroundColor: colors.warm[50] },
+  content: { paddingHorizontal: 20, paddingTop: 12, paddingBottom: TAB_BAR_SPACE, gap: 22 },
+  header: { flexDirection: "row", alignItems: "center", gap: 8 },
+  title: { fontFamily: fonts.display, fontSize: 30, color: colors.ink, letterSpacing: -0.5 },
+  subtitle: { fontFamily: fonts.regular, fontSize: 13, color: colors.muted },
+  round: { width: 44, height: 44, borderRadius: 22, backgroundColor: colors.white, alignItems: "center", justifyContent: "center" },
+  strip: { flexDirection: "row", gap: 6 },
+  day: { flex: 1, height: 72, borderRadius: 18, backgroundColor: colors.white, alignItems: "center", justifyContent: "center", gap: 2 },
+  dayOn: { backgroundColor: colors.primary[500] },
+  dayToday: { borderWidth: 1.5, borderColor: colors.primary[500] },
+  dayName: { fontFamily: fonts.medium, fontSize: 11, color: colors.muted },
+  dayNum: { fontFamily: fonts.semibold, fontSize: 17, color: colors.ink },
+  dayTextOn: { color: colors.white },
+  dot: { width: 5, height: 5, borderRadius: 3 },
+  sectionHeader: { flexDirection: "row", alignItems: "baseline", justifyContent: "space-between" },
+  sectionTitle: { fontFamily: fonts.displaySemibold, fontSize: 20, color: colors.ink },
+  muted: { fontFamily: fonts.regular, fontSize: 13, color: colors.muted },
+  empty: { backgroundColor: colors.white, borderRadius: 20, padding: 20, alignItems: "center" },
+  mealCard: { flexDirection: "row", alignItems: "center", gap: 12, backgroundColor: colors.white, borderRadius: 20, padding: 14 },
+  mealHighlight: { borderWidth: 2, borderColor: colors.primary[500] },
+  mealType: { fontFamily: fonts.semibold, fontSize: 12, color: colors.primary[700] },
+  mealName: { fontFamily: fonts.semibold, fontSize: 15, color: colors.ink },
+  mealMeta: { fontFamily: fonts.regular, fontSize: 12, color: colors.muted },
+  eaten: { flexDirection: "row", alignItems: "center", gap: 4 },
+  eatenText: { fontFamily: fonts.semibold, fontSize: 12, color: colors.primary[500] },
+  eat: { height: 40, borderRadius: 999, backgroundColor: colors.primary[500], paddingHorizontal: 14, justifyContent: "center" },
+  eatText: { fontFamily: fonts.semibold, fontSize: 13, color: colors.white },
+  more: { width: 32, height: 40, alignItems: "center", justifyContent: "center" },
+  add: { flex: 1, height: 52, borderRadius: 20, borderWidth: 1.5, borderStyle: "dashed", borderColor: colors.warm[500], flexDirection: "row", alignItems: "center", justifyContent: "center", gap: 8 },
+  addText: { fontFamily: fonts.semibold, fontSize: 14, color: colors.ink },
+  journal: { height: 52, borderRadius: 20, backgroundColor: colors.white, paddingHorizontal: 16, flexDirection: "row", alignItems: "center", gap: 8 },
+  summary: { backgroundColor: colors.ink, borderRadius: 24, padding: 18, gap: 12 },
+  summaryRow: { flexDirection: "row", alignItems: "baseline", justifyContent: "space-between", gap: 12 },
+  summaryTitle: { fontFamily: fonts.semibold, fontSize: 15, color: colors.white },
+  summaryMuted: { fontFamily: fonts.regular, fontSize: 13, color: colors.warm[400] },
+  shopping: { height: 48, borderRadius: 999, backgroundColor: colors.white, flexDirection: "row", alignItems: "center", justifyContent: "center", gap: 8 },
+  shoppingText: { fontFamily: fonts.semibold, fontSize: 15, color: colors.ink },
+  memo: { height: 44, flexDirection: "row", alignItems: "center", justifyContent: "center", gap: 8 },
+  memoText: { fontFamily: fonts.semibold, fontSize: 14, color: colors.warm[300] },
 });
