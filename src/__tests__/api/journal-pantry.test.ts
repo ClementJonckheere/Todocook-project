@@ -5,7 +5,7 @@ import * as foodJournal from "@/app/api/food-journal/route";
 describeDb("journal alimentaire et garde-manger", () => {
   let user: TestUser;
   beforeAll(async () => { user = await createUser("journal-stock"); });
-  afterAll(closeDb);
+  // closeDb : à la fin du dernier bloc, qui partage la même connexion
 
   const stock = async (ingredientId: number, owner = user) =>
     Number((await query("SELECT quantity FROM pantry_items WHERE user_id = $1 AND ingredient_id = $2", [owner.id, ingredientId])).rows[0]?.quantity);
@@ -81,5 +81,27 @@ describeDb("journal alimentaire et garde-manger", () => {
     // Supprimer la saisie d'autrui est sans effet
     await call(foodJournal.DELETE, "/x", { method: "DELETE", token: user.token, query: { id: res.body.id } });
     expect((await query("SELECT 1 FROM food_journal WHERE id = $1", [res.body.id])).rowCount).toBe(1);
+  });
+});
+
+import * as recent from "@/app/api/food-journal/recent/route";
+
+describeDb("aliments récents du journal", () => {
+  afterAll(closeDb);
+  it("renvoie les derniers aliments saisis, sans doublon, du plus récent au plus ancien, et seulement les siens", async () => {
+    const user = await createUser("recents");
+    const other = await createUser("recents-autre");
+    const [pomme, pain, yaourt] = [await createIngredient(), await createIngredient(), await createIngredient()];
+    const post = (owner: TestUser, ingredientId: number) => call(foodJournal.POST, "/x", {
+      method: "POST", token: owner.token,
+      body: { date: "2026-04-02", meal_type: "collation", grams: 100, ingredient_id: ingredientId, entry_key: randomUUID() },
+    });
+    await post(user, pomme.id);
+    await post(user, pain.id);
+    await post(user, pomme.id);
+    await post(other, yaourt.id);
+    const { body } = await call(recent.GET, "/x", { token: user.token });
+    expect(body.map((food: { id: number }) => food.id)).toEqual([pomme.id, pain.id]);
+    expect((await call(recent.GET, "/x", {})).status).toBe(401);
   });
 });
