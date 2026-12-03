@@ -3,7 +3,7 @@ import { View, Text, TextInput, Pressable, StyleSheet } from "react-native";
 import { Ionicons } from "@expo/vector-icons";
 import * as Crypto from "expo-crypto";
 import { apiRequest, apiUrl } from "../../lib/api";
-import { journalPantryMessage, MEAL_LABELS, type MealType } from "../../lib/food-journal";
+import { journalPantryMessage, journalUnit, MEAL_LABELS, type MealType } from "../../lib/food-journal";
 import { formatAmount } from "../../lib/package-size";
 import { unitLabel } from "../../lib/units";
 import { decimalInput, sheetStyles, TONES } from "../pantry/PantryItemSheet";
@@ -28,9 +28,10 @@ const SHORT_LABELS: Record<MealType, string> = {
 /**
  * Scanner → journal : grammes mangés tapés au clavier (la balance affiche 73 g ? on recopie 73),
  * boutons ±10 g, repas, « Pris dans mon garde-manger » si le produit est en stock.
+ * Un produit vendu en ml (boisson, valeurs pour 100 ml) se saisit en ml : « J'ai bu 200 ml ».
  */
 export function ScanJournalForm({ product, day, nutritionComplete, onDone }: {
-  product: { id: number; name: string; calories: number | null };
+  product: { id: number; name: string; calories: number | null; package_unit?: string | null };
   day: string;
   nutritionComplete: boolean;
   onDone: (message: string) => void;
@@ -60,8 +61,11 @@ export function ScanJournalForm({ product, day, nutritionComplete, onDone }: {
 
   const parsed = Number(gramsText.replace(",", "."));
   const grams = Number.isFinite(parsed) && parsed > 0 && parsed <= 10000 ? parsed : 0;
-  const step = (delta: number) => setGramsText(String(Math.min(10000, Math.max(10, Math.round(grams + delta)))));
+  const step = (change: number) => setGramsText(String(Math.min(10000, Math.max(10, Math.round(grams + change)))));
   const kcal = product.calories !== null ? Math.round((product.calories * grams) / 100) : null;
+  const unit = journalUnit(product);
+  const drink = unit === "ml";
+  const delta = drink ? 50 : 10;
 
   const submit = async () => {
     if (!grams) return;
@@ -71,11 +75,11 @@ export function ScanJournalForm({ product, day, nutritionComplete, onDone }: {
     try {
       const res = await apiRequest(apiUrl("/api/food-journal"), {
         method: "POST",
-        body: JSON.stringify({ date: day, meal_type: meal, grams, ingredient_id: product.id, entry_key: entryKey.current, ...(stock ? { from_pantry: fromPantry } : {}) }),
+        body: JSON.stringify({ date: day, meal_type: meal, grams, unit, ingredient_id: product.id, entry_key: entryKey.current, ...(stock ? { from_pantry: fromPantry } : {}) }),
       });
       const data = await res.json().catch(() => ({}));
       if (!res.ok) throw new Error(data.error || data.errors?.[0]?.message || "Ajout impossible.");
-      onDone([`${formatAmount(grams)} g de ${product.name} ajoutés au journal (${MEAL_LABELS[meal].toLowerCase()}).`, journalPantryMessage(data.pantry)].filter(Boolean).join(" "));
+      onDone([`${formatAmount(grams)} ${unit} de ${product.name} ajoutés au journal (${MEAL_LABELS[meal].toLowerCase()}).`, journalPantryMessage(data.pantry)].filter(Boolean).join(" "));
     } catch (err) {
       setError(err instanceof Error ? err.message : "Ajout impossible.");
     } finally {
@@ -96,26 +100,26 @@ export function ScanJournalForm({ product, day, nutritionComplete, onDone }: {
     <View style={{ gap: 16 }}>
       <View style={s.row}>
         <View style={{ flex: 1, gap: 2 }}>
-          <Text style={s.label}>Quantité mangée</Text>
-          <Text style={s.hint}>{kcal !== null && grams ? `${kcal} kcal` : "En grammes"}</Text>
+          <Text style={s.label}>{drink ? "Quantité bue" : "Quantité mangée"}</Text>
+          <Text style={s.hint}>{kcal !== null && grams ? `${kcal} kcal` : drink ? "En millilitres" : "En grammes"}</Text>
         </View>
         <View style={{ flexDirection: "row", alignItems: "center", gap: 6 }}>
-          <Pressable onPress={() => step(-10)} accessibilityLabel="10 g de moins" accessibilityRole="button" style={s.round}>
+          <Pressable onPress={() => step(-delta)} accessibilityLabel={`${delta} ${unit} de moins`} accessibilityRole="button" style={s.round}>
             <Ionicons name="remove" size={16} color={colors.ink} />
           </Pressable>
           <View style={[s.field, s.fieldFocus]}>
             <TextInput
-              accessibilityLabel="Quantité mangée en grammes"
+              accessibilityLabel={drink ? "Quantité bue en millilitres" : "Quantité mangée en grammes"}
               keyboardType="decimal-pad"
-              placeholder="60"
+              placeholder={drink ? "200" : "60"}
               placeholderTextColor={colors.warm[600]}
               value={gramsText}
               onChangeText={(text) => setGramsText(decimalInput(text).slice(0, 6))}
               style={[s.input, { width: 56, fontSize: 20 }]}
             />
-            <Text style={s.gram}>g</Text>
+            <Text style={s.gram}>{unit}</Text>
           </View>
-          <Pressable onPress={() => step(10)} accessibilityLabel="10 g de plus" accessibilityRole="button" style={s.round}>
+          <Pressable onPress={() => step(delta)} accessibilityLabel={`${delta} ${unit} de plus`} accessibilityRole="button" style={s.round}>
             <Ionicons name="add" size={16} color={colors.ink} />
           </Pressable>
         </View>
@@ -145,7 +149,7 @@ export function ScanJournalForm({ product, day, nutritionComplete, onDone }: {
 
       {error ? <Text accessibilityRole="alert" style={[s.notice, TONES.danger]}>{error}</Text> : null}
       <Pressable disabled={!grams || busy} onPress={submit} accessibilityRole="button" style={({ pressed }) => [s.primary, (!grams || busy) && s.disabled, pressed && { transform: [{ scale: 0.98 }] }]}>
-        <Text style={[s.primaryText, { fontSize: 16 }]}>{grams ? `Ajouter ${formatAmount(grams)} g au journal` : "Indiquez la quantité mangée"}</Text>
+        <Text style={[s.primaryText, { fontSize: 16 }]}>{grams ? (drink ? `J’ai bu ${formatAmount(grams)} ml` : `Ajouter ${formatAmount(grams)} g au journal`) : drink ? "Indiquez la quantité bue" : "Indiquez la quantité mangée"}</Text>
       </Pressable>
     </View>
   );

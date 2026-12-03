@@ -85,8 +85,8 @@ export async function POST(request: Request) {
 }
 
 /**
- * Portions réellement mangées d'un repas planifié. Les valeurs nutritionnelles sont figées à la
- * première consommation, et le garde-manger est ajusté en conséquence (voir syncPantryWithMeal) :
+ * Portions réellement mangées d'un repas planifié. Les valeurs nutritionnelles et les ingrédients
+ * sont figés à la première consommation, et le garde-manger est ajusté en conséquence (voir syncPantryWithMeal) :
  * ingrédients retirés quand on mange, remis en stock quand on ajuste à la baisse ou qu'on annule.
  */
 export async function PATCH(request: Request) {
@@ -108,6 +108,13 @@ export async function PATCH(request: Request) {
             'protein', r.protein / GREATEST(r.servings, 1),
             'carbs', r.carbs / GREATEST(r.servings, 1),
             'fat', r.fat / GREATEST(r.servings, 1)
+          )) END,
+        -- Ingrédients d'une portion, figés eux aussi : une correction reprend ce qui a été mangé ce jour-là
+        ingredients_per_portion = CASE WHEN $3::float8 = 0 THEN NULL ELSE
+          COALESCE(mp.ingredients_per_portion, (
+            SELECT COALESCE(jsonb_agg(jsonb_build_object('ingredient_id', ri.ingredient_id,
+                     'quantity', ri.quantity / GREATEST(r.servings, 1), 'unit', COALESCE(ri.unit, 'g')) ORDER BY ri.id), '[]'::jsonb)
+            FROM recipe_ingredients ri WHERE ri.recipe_id = r.id
           )) END
        FROM recipes r WHERE mp.recipe_id = r.id AND mp.id = $1 AND mp.user_id = $2`,
       [id, user.id, portions]

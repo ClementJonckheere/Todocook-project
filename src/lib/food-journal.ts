@@ -38,3 +38,11 @@ export function journalPantryMessage(pantry: PantryMovement | undefined): string
   if (pantry.not_restored?.length) lines.push(`Non remis dans le garde-manger (stock passé dans une autre unité) : ${pantry.not_restored.join(", ")}.`);
   return lines.join(" ");
 }
+
+/**
+ * Unité de saisie au journal : « ml » pour un produit vendu en ml (boisson, valeurs pour 100 ml),
+ * « g » sinon. Le stock d'une bouteille de 1 000 ml baisse alors des ml bus.
+ */
+export function journalUnit(product: { package_unit?: string | null }): "g" | "ml" {
+  return product.package_unit === "ml" ? "ml" : "g";
+}

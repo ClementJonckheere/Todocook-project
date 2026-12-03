@@ -46,9 +46,11 @@ export async function GET(request: NextRequest) {
       [userId, startDate, endDate]
     );
     const { rows: pantryRows } = await query<{ ingredient_id: number; quantity: number; unit: string; expires_at: string | null; date_type: DateType }>(
-      `SELECT ingredient_id, quantity, unit, to_char(expires_at, 'YYYY-MM-DD') AS expires_at, date_type
-       FROM pantry_items WHERE user_id = $1 AND ingredient_id = ANY($2) AND quantity > 0
-       ORDER BY expires_at ASC NULLS LAST, id`,
+      // Un lot par achat (frais et congelé), chacun avec sa date
+      `SELECT pi.ingredient_id, l.quantity, pi.unit, to_char(l.expires_at, 'YYYY-MM-DD') AS expires_at, l.date_type
+       FROM pantry_lots l JOIN pantry_items pi ON pi.id = l.pantry_item_id
+       WHERE pi.user_id = $1 AND pi.ingredient_id = ANY($2)
+       ORDER BY l.expires_at ASC NULLS LAST, l.id`,
       [userId, [...new Set(rows.map((row) => row.id))]]
     );
     // Lots par ingrédient (frais et congelé), chaque lot dans son unité et consommé une seule fois,

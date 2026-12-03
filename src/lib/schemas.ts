@@ -155,6 +155,8 @@ export const pantryAddSchema = z.object({
 
 export const pantryUpdateSchema = z.object({
   id,
+  /** Lot précis à modifier (fiche de l'aliment) ; sans lot, la modification porte sur l'aliment entier */
+  lot_id: id.optional(),
   quantity: z.number({ error: "Quantité invalide" }).min(0, "La quantité ne peut pas être négative").max(100000).optional(),
   expires_at: expiryDate.optional(),
   date_type: dateTypeSchema.optional(),
@@ -163,6 +165,8 @@ export const pantryUpdateSchema = z.object({
 /** Congeler une partie d'un aliment (vers « congelateur ») ou la décongeler (vers « frais »). */
 export const pantryMoveSchema = z.object({
   id,
+  /** Lot à déplacer ; par défaut, les lots qui expirent le plus tôt */
+  lot_id: id.optional(),
   quantity: z.number({ error: "Quantité requise" }).positive("La quantité doit être positive").max(100000),
   to: z.enum(["frais", "congelateur"], { error: "Destination invalide" }),
   /** Date de la partie déplacée ; par défaut +6 mois au congélateur, +2 jours après décongélation */
@@ -291,7 +295,9 @@ export const dateRangeQuerySchema = z.object({
 export const foodJournalCreateSchema = z.object({
   date: isoDate,
   meal_type: mealType,
-  grams: z.number({ error: "Quantité en grammes requise" }).positive("La quantité doit être positive").max(10000, "10 000 g maximum"),
+  grams: z.number({ error: "Quantité requise" }).positive("La quantité doit être positive").max(10000, "10 000 maximum"),
+  /** Unité de la quantité : « ml » seulement pour un produit vendu en ml (valeurs pour 100 ml) */
+  unit: z.enum(["g", "ml"], { error: "Unité invalide" }).optional(),
   ingredient_id: id,
   entry_key: z.uuid("Clé de saisie invalide"),
   /** L'aliment vient du garde-manger : il en est retiré (false par défaut, comme les anciens clients). */
@@ -300,7 +306,7 @@ export const foodJournalCreateSchema = z.object({
 
 export const foodJournalUpdateSchema = z.object({
   id,
-  grams: z.number({ error: "Quantité en grammes requise" }).positive("La quantité doit être positive").max(10000, "10 000 g maximum"),
+  grams: z.number({ error: "Quantité requise" }).positive("La quantité doit être positive").max(10000, "10 000 maximum"),
   meal_type: mealType,
   from_pantry: z.boolean({ error: "from_pantry doit être un booléen" }).optional(),
 });

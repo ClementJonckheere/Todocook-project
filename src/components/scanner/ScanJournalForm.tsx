@@ -6,6 +6,7 @@ import { apiUrl } from "@/lib/api";
 import { journalPantryMessage, MEAL_LABELS, type MealType } from "@/lib/food-journal";
 import { formatAmount } from "@/lib/package-size";
 import { unitLabel } from "@/lib/units";
+import { journalUnit } from "@/lib/food-journal";
 import { chipClass } from "@/components/scanner/ScanStockForm";
 
 /** Repas proposé selon l'heure (modifiable). */
@@ -26,9 +27,10 @@ const SHORT_LABELS: Record<MealType, string> = {
 /**
  * Scanner → journal : grammes mangés tapés au clavier (la balance affiche 73 g ? on recopie 73),
  * boutons ±10 g, repas, « Pris dans mon garde-manger » si le produit est en stock.
+ * Un produit vendu en ml (boisson, valeurs pour 100 ml) se saisit en ml : « J'ai bu 200 ml ».
  */
 export function ScanJournalForm({ product, day, nutritionComplete, onDone }: {
-  product: { id: number; name: string; calories: number | null };
+  product: { id: number; name: string; calories: number | null; package_unit?: string | null };
   day: string;
   nutritionComplete: boolean;
   onDone: (message: string) => void;
@@ -64,8 +66,11 @@ export function ScanJournalForm({ product, day, nutritionComplete, onDone }: {
 
   const parsed = Number(gramsText.replace(",", "."));
   const grams = Number.isFinite(parsed) && parsed > 0 && parsed <= 10000 ? parsed : 0;
-  const step = (delta: number) => setGramsText(String(Math.min(10000, Math.max(10, Math.round(grams + delta)))));
+  const step = (change: number) => setGramsText(String(Math.min(10000, Math.max(10, Math.round(grams + change)))));
   const kcal = product.calories !== null ? Math.round((product.calories * grams) / 100) : null;
+  const unit = journalUnit(product);
+  const drink = unit === "ml";
+  const delta = drink ? 50 : 10;
 
   const submit = async () => {
     if (!grams) return;
@@ -76,11 +81,11 @@ export function ScanJournalForm({ product, day, nutritionComplete, onDone }: {
       const res = await fetch(apiUrl("/api/food-journal"), {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ date: day, meal_type: meal, grams, ingredient_id: product.id, entry_key: entryKey.current, ...(stock ? { from_pantry: fromPantry } : {}) }),
+        body: JSON.stringify({ date: day, meal_type: meal, grams, unit, ingredient_id: product.id, entry_key: entryKey.current, ...(stock ? { from_pantry: fromPantry } : {}) }),
       });
       const data = await res.json().catch(() => ({}));
       if (!res.ok) throw new Error(data.error || data.errors?.[0]?.message || "Ajout impossible.");
-      onDone([`${formatAmount(grams)} g de ${product.name} ajoutés au journal (${MEAL_LABELS[meal].toLowerCase()}).`, journalPantryMessage(data.pantry)].filter(Boolean).join(" "));
+      onDone([`${formatAmount(grams)} ${unit} de ${product.name} ajoutés au journal (${MEAL_LABELS[meal].toLowerCase()}).`, journalPantryMessage(data.pantry)].filter(Boolean).join(" "));
     } catch (err) {
       setError(err instanceof Error ? err.message : "Ajout impossible.");
     } finally {
@@ -101,18 +106,18 @@ export function ScanJournalForm({ product, day, nutritionComplete, onDone }: {
     <div className="flex flex-col gap-4">
       <div className="flex items-center justify-between gap-3">
         <span className="flex flex-col gap-0.5">
-          <label htmlFor="scan-grams" className="text-[15px] font-semibold">Quantité mangée</label>
-          <span className="font-numeric text-[13px] text-muted dark:text-gray-400">{kcal !== null && grams ? `${kcal} kcal` : "En grammes"}</span>
+          <label htmlFor="scan-grams" className="text-[15px] font-semibold">{drink ? "Quantité bue" : "Quantité mangée"}</label>
+          <span className="font-numeric text-[13px] text-muted dark:text-gray-400">{kcal !== null && grams ? `${kcal} kcal` : drink ? "En millilitres" : "En grammes"}</span>
         </span>
         <span className="flex items-center gap-1.5">
-          <button type="button" aria-label="10 g de moins" onClick={() => step(-10)} className="flex h-10 w-10 items-center justify-center rounded-full bg-warm-50 dark:bg-gray-800"><Minus size={16} aria-hidden="true" /></button>
+          <button type="button" aria-label={`${delta} ${unit} de moins`} onClick={() => step(-delta)} className="flex h-10 w-10 items-center justify-center rounded-full bg-warm-50 dark:bg-gray-800"><Minus size={16} aria-hidden="true" /></button>
           <span className="flex h-12 items-center gap-1 rounded-[14px] bg-white px-3 ring-2 ring-inset ring-primary-500 dark:bg-gray-900">
-            <input id="scan-grams" inputMode="decimal" autoComplete="off" placeholder="60" value={gramsText}
+            <input id="scan-grams" inputMode="decimal" autoComplete="off" placeholder={drink ? "200" : "60"} value={gramsText}
               onChange={(event) => setGramsText(event.target.value.replace(/[^0-9.,]/g, "").slice(0, 6))}
               className="w-14 bg-transparent text-right text-xl font-semibold outline-none font-numeric" />
-            <span className="text-base font-semibold text-muted">g</span>
+            <span className="text-base font-semibold text-muted">{unit}</span>
           </span>
-          <button type="button" aria-label="10 g de plus" onClick={() => step(10)} className="flex h-10 w-10 items-center justify-center rounded-full bg-warm-50 dark:bg-gray-800"><Plus size={16} aria-hidden="true" /></button>
+          <button type="button" aria-label={`${delta} ${unit} de plus`} onClick={() => step(delta)} className="flex h-10 w-10 items-center justify-center rounded-full bg-warm-50 dark:bg-gray-800"><Plus size={16} aria-hidden="true" /></button>
         </span>
       </div>
       <div className="flex flex-wrap gap-2" role="group" aria-label="Repas">
@@ -132,7 +137,7 @@ export function ScanJournalForm({ product, day, nutritionComplete, onDone }: {
       )}
       {error && <p role="alert" className="rounded-2xl bg-red-50 px-3.5 py-2.5 text-sm text-red-800 dark:bg-red-950/50 dark:text-red-200">{error}</p>}
       <button type="button" disabled={!grams || busy} onClick={submit} className="h-14 rounded-full bg-primary-500 text-base font-semibold text-white transition active:scale-[0.98] disabled:opacity-50">
-        {grams ? `Ajouter ${formatAmount(grams)} g au journal` : "Indiquez la quantité mangée"}
+        {grams ? (drink ? `J’ai bu ${formatAmount(grams)} ml` : `Ajouter ${formatAmount(grams)} g au journal`) : drink ? "Indiquez la quantité bue" : "Indiquez la quantité mangée"}
       </button>
     </div>
   );

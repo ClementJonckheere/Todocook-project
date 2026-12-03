@@ -237,7 +237,7 @@ export default function JournalAlimentaireScreen() {
                   <Pressable key={food.id} onPress={() => choose(food)} accessibilityRole="button" style={({ pressed }) => [s.result, index > 0 && s.rowBorder, pressed && { backgroundColor: colors.warm[50] }]}>
                     <Text style={s.rowName}>{food.name}</Text>
                     <Text style={s.rowMeta}>
-                      {[food.brand, food.calories !== null ? `${Math.round(food.calories)} kcal / 100 g` : "valeurs inconnues"].filter(Boolean).join(" · ")}
+                      {[food.brand, food.calories !== null ? `${Math.round(food.calories)} kcal / 100 ${food.package_unit === "ml" ? "ml" : "g"}` : "valeurs inconnues"].filter(Boolean).join(" · ")}
                     </Text>
                   </Pressable>
                 ))
@@ -286,7 +286,7 @@ export default function JournalAlimentaireScreen() {
                 {section.meals.map((meal, index) => (
                   <Pressable
                     key={`plan-${meal.id}`}
-                    onPress={() => router.navigate("/calendrier")}
+                    onPress={() => router.navigate({ pathname: "/calendrier", params: { jour: day, repas: String(meal.id) } })}
                     accessibilityRole="link"
                     style={({ pressed }) => [s.row, index > 0 && s.rowBorder, pressed && { backgroundColor: colors.warm[50] }]}
                   >
@@ -302,13 +302,13 @@ export default function JournalAlimentaireScreen() {
                     key={entry.id}
                     onPress={() => setEditing(entry)}
                     accessibilityRole="button"
-                    accessibilityLabel={`${entry.name}, ${entry.grams.toLocaleString("fr-FR")} g, ${kcal((entry.calories_100g * entry.grams) / 100)} kcal`}
+                    accessibilityLabel={`${entry.name}, ${entry.grams.toLocaleString("fr-FR")} ${entry.unit ?? "g"}, ${kcal((entry.calories_100g * entry.grams) / 100)} kcal`}
                     style={({ pressed }) => [s.row, (index > 0 || section.meals.length > 0) && s.rowBorder, pressed && { backgroundColor: colors.warm[50] }]}
                   >
                     <View style={{ flex: 1, gap: 2 }}>
                       <Text style={s.rowName} numberOfLines={1}>{entry.name}</Text>
                       <View style={{ flexDirection: "row", alignItems: "center", gap: 6 }}>
-                        <Text style={s.rowMeta}>{entry.grams.toLocaleString("fr-FR")} g</Text>
+                        <Text style={s.rowMeta}>{entry.grams.toLocaleString("fr-FR")} {entry.unit ?? "g"}</Text>
                         {entry.from_pantry && <Text style={s.badge}>Garde-manger</Text>}
                       </View>
                     </View>

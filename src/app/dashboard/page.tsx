@@ -39,7 +39,8 @@ interface HomeData {
   day: string;
   user: User | null;
   meals: MealPlan[];
-  totals: { calories: number; protein: number; carbs: number; fat: number };
+  /** null : totaux non chargés (erreur serveur ou réseau) */
+  totals: { calories: number; protein: number; carbs: number; fat: number } | null;
   pantry: PantryItem[];
 }
 
@@ -52,6 +53,11 @@ const MEAL_LABELS: Record<string, string> = {
 const MEAL_ORDER = ["petit-dejeuner", "dejeuner", "collation", "diner"];
 
 const json = (res: Response) => (res.ok ? res.json() : null);
+/** Liste attendue : une réponse en erreur ou mal formée est un échec (null), pas une liste vide. */
+const listOrNull = async (res: Response) => {
+  const data = res.ok ? await res.json().catch(() => null) : null;
+  return Array.isArray(data) ? data : null;
+};
 
 export default function DashboardPage() {
   const today = useToday();
@@ -59,6 +65,7 @@ export default function DashboardPage() {
   // Incrémenté pour recharger après une modification (repas prévu, mangé…)
   const [revision, setRevision] = useState(0);
   const reload = () => setRevision((n) => n + 1);
+  const [retrying, setRetrying] = useState(false);
   const [searchOpen, setSearchOpen] = useState(false);
   const [recipe, setRecipe] = useState<{ id: number; portions: number } | null>(null);
   const [notice, setNotice] = useState("");
@@ -74,26 +81,27 @@ export default function DashboardPage() {
     Promise.all([
       fetch(apiUrl("/api/users")).then(json),
       fetch(apiUrl(`/api/meal-plans?startDate=${today}&endDate=${today}`)).then(json),
-      fetch(apiUrl(`/api/daily-logs?date=${today}`)).then(json),
+      fetch(apiUrl(`/api/daily-logs?date=${today}`)).then(listOrNull).catch(() => null),
       fetch(apiUrl("/api/pantry")).then(json),
     ])
       .then(([user, meals, logs, pantry]) => {
         if (!active) return;
-        const totals = Array.isArray(logs) && logs[0] ? logs[0] : null;
+        const totals = logs?.[0];
         setData({
           day: today,
           user,
           meals: Array.isArray(meals) ? meals : [],
-          totals: {
+          totals: logs ? {
             calories: Number(totals?.calories ?? 0),
             protein: Number(totals?.protein ?? 0),
             carbs: Number(totals?.carbs ?? 0),
             fat: Number(totals?.fat ?? 0),
-          },
+          } : null,
           pantry: Array.isArray(pantry) ? pantry : [],
         });
       })
-      .catch(() => undefined);
+      .catch(() => undefined)
+      .finally(() => { if (active) setRetrying(false); });
     return () => { active = false; };
   }, [today, revision]);
 
@@ -139,7 +147,9 @@ export default function DashboardPage() {
       <div className="mt-5 flex flex-col gap-6">
         <CalorieRing
           loading={loading}
-          consumed={current?.totals ?? { calories: 0, protein: 0, carbs: 0, fat: 0 }}
+          consumed={current?.totals ?? null}
+          onRetry={() => { setRetrying(true); reload(); }}
+          retrying={retrying}
           goals={{
             calories: user?.daily_calorie_goal || 2000,
             protein: user?.daily_protein_goal || 50,

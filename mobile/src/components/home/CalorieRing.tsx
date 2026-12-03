@@ -1,4 +1,4 @@
-import { View, Text, StyleSheet } from "react-native";
+import { View, Text, Pressable, StyleSheet } from "react-native";
 import Svg, { Circle } from "react-native-svg";
 import { colors } from "../../theme/colors";
 import { fonts, numeric } from "../../theme/typography";
@@ -9,8 +9,27 @@ const RADIUS = 52;
 const CIRCUMFERENCE = 2 * Math.PI * RADIUS;
 const format = (value: number) => Math.round(value).toLocaleString("fr-FR");
 
-/** Anneau des calories du jour et barres des macronutriments, par rapport aux objectifs. */
-export function CalorieRing({ consumed, goals, loading }: { consumed: Totals; goals: Totals; loading?: boolean }) {
+/**
+ * Anneau des calories du jour et barres des macronutriments, par rapport aux objectifs.
+ * `consumed` null (totaux non chargés) : « Total indisponible » et « Réessayer », jamais un faux 0.
+ */
+export function CalorieRing({ consumed, goals, loading, onRetry, retrying }: {
+  consumed: Totals | null; goals: Totals; loading?: boolean; onRetry?: () => void; retrying?: boolean;
+}) {
+  if (!consumed && !loading) {
+    return (
+      <View style={[s.card, s.unavailable]} accessibilityRole="alert">
+        <Text style={s.title}>Total indisponible.</Text>
+        <Text style={[s.goal, { fontSize: 13, textAlign: "center" }]}>Vos repas sont bien enregistrés : le total n’a pas pu être chargé.</Text>
+        {onRetry && (
+          <Pressable onPress={onRetry} disabled={retrying} accessibilityRole="button" style={[s.retry, retrying && { opacity: 0.6 }]}>
+            <Text style={s.retryText}>{retrying ? "Chargement…" : "Réessayer"}</Text>
+          </Pressable>
+        )}
+      </View>
+    );
+  }
+  consumed = consumed ?? { calories: 0, protein: 0, carbs: 0, fat: 0 };
   const ratio = goals.calories > 0 ? Math.min(consumed.calories / goals.calories, 1) : 0;
   const macros = [
     { label: "Protéines", value: consumed.protein, goal: goals.protein, color: colors.primary[500] },
@@ -52,6 +71,10 @@ export function CalorieRing({ consumed, goals, loading }: { consumed: Totals; go
 const s = StyleSheet.create({
   card: { flexDirection: "row", alignItems: "center", gap: 20, backgroundColor: colors.white, borderRadius: 24, padding: 20 },
   ring: { width: 120, height: 120 },
+  unavailable: { flexDirection: "column", gap: 4, padding: 24 },
+  title: { fontFamily: fonts.semibold, fontSize: 15, color: colors.ink, textAlign: "center" },
+  retry: { marginTop: 10, height: 44, borderRadius: 999, backgroundColor: colors.primary[500], paddingHorizontal: 22, justifyContent: "center" },
+  retryText: { fontFamily: fonts.semibold, fontSize: 15, color: colors.white },
   center: { ...StyleSheet.absoluteFill, alignItems: "center", justifyContent: "center" },
   value: { fontFamily: fonts.semibold, fontSize: 24, color: colors.ink },
   goal: { fontFamily: fonts.regular, fontSize: 12, color: colors.muted },

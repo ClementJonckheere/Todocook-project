@@ -28,11 +28,16 @@ interface User {
 }
 interface MealPlan extends DinnerPlan { meal_type: string }
 interface PantryItem { id: number; name: string; quantity: number; unit: string; expires_at: string | null; storage?: string }
-interface HomeData { day: string; user: User | null; meals: MealPlan[]; totals: { calories: number; protein: number; carbs: number; fat: number }; pantry: PantryItem[] }
+interface HomeData { day: string; user: User | null; meals: MealPlan[]; totals: { calories: number; protein: number; carbs: number; fat: number } | null; pantry: PantryItem[] }
 
 const MEAL_LABELS: Record<string, string> = { "petit-dejeuner": "Petit-déjeuner", dejeuner: "Déjeuner", diner: "Dîner", collation: "Collation" };
 const MEAL_ORDER = ["petit-dejeuner", "dejeuner", "collation", "diner"];
 const json = (res: Response) => (res.ok ? res.json() : null);
+/** Liste attendue : une réponse en erreur ou mal formée est un échec (null), pas une liste vide. */
+const listOrNull = async (res: Response) => {
+  const data = res.ok ? await res.json().catch(() => null) : null;
+  return Array.isArray(data) ? data : null;
+};
 
 export default function HomeScreen() {
   const router = useRouter();
@@ -50,17 +55,18 @@ export default function HomeScreen() {
     Promise.all([
       apiRequest(apiUrl("/api/users")).then(json),
       apiRequest(apiUrl(`/api/meal-plans?startDate=${today}&endDate=${today}`)).then(json),
-      apiRequest(apiUrl(`/api/daily-logs?date=${today}`)).then(json),
+      apiRequest(apiUrl(`/api/daily-logs?date=${today}`)).then(listOrNull).catch(() => null),
       apiRequest(apiUrl("/api/pantry")).then(json),
     ])
       .then(([user, meals, logs, pantry]) => {
         if (!active) return;
-        const totals = Array.isArray(logs) && logs[0] ? logs[0] : null;
+        const totals = logs?.[0];
         setData({
           day: today,
           user,
           meals: Array.isArray(meals) ? meals : [],
-          totals: { calories: Number(totals?.calories ?? 0), protein: Number(totals?.protein ?? 0), carbs: Number(totals?.carbs ?? 0), fat: Number(totals?.fat ?? 0) },
+          // null : totaux non chargés → « Total indisponible », jamais un faux 0
+          totals: logs ? { calories: Number(totals?.calories ?? 0), protein: Number(totals?.protein ?? 0), carbs: Number(totals?.carbs ?? 0), fat: Number(totals?.fat ?? 0) } : null,
           pantry: Array.isArray(pantry) ? pantry : [],
         });
       })
@@ -109,7 +115,9 @@ export default function HomeScreen() {
 
         <CalorieRing
           loading={!current}
-          consumed={current?.totals ?? { calories: 0, protein: 0, carbs: 0, fat: 0 }}
+          consumed={current?.totals ?? null}
+          onRetry={() => { setRefreshing(true); reload(); }}
+          retrying={refreshing}
           goals={{ calories: user?.daily_calorie_goal || 2000, protein: user?.daily_protein_goal || 50, carbs: user?.daily_carbs_goal || 250, fat: user?.daily_fat_goal || 70 }}
         />
 

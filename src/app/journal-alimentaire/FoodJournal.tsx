@@ -193,7 +193,7 @@ export function FoodJournal({ initialFood, initialDate }: { initialFood: Journal
                     <button type="button" onClick={() => choose(food)} className="flex min-h-[52px] w-full flex-col justify-center px-4 text-left">
                       <span className="text-[15px] font-semibold">{food.name}</span>
                       <span className="text-xs text-muted dark:text-gray-400">
-                        {[food.brand, food.calories !== null ? `${Math.round(food.calories)} kcal / 100 g` : "valeurs inconnues"].filter(Boolean).join(" · ")}
+                        {[food.brand, food.calories !== null ? `${Math.round(food.calories)} kcal / 100 ${food.package_unit === "ml" ? "ml" : "g"}` : "valeurs inconnues"].filter(Boolean).join(" · ")}
                       </span>
                     </button>
                   </li>
@@ -246,7 +246,7 @@ export function FoodJournal({ initialFood, initialDate }: { initialFood: Journal
               <ul className="divide-y divide-warm-100 overflow-hidden rounded-[20px] bg-white dark:divide-gray-800 dark:bg-gray-900">
                 {section.meals.map((meal) => (
                   <li key={`plan-${meal.id}`}>
-                    <Link href="/calendrier" className="flex min-h-[60px] items-center gap-3 px-4 py-3">
+                    <Link href={`/calendrier?jour=${day}&repas=${meal.id}`} className="flex min-h-[60px] items-center gap-3 px-4 py-3">
                       <span className="flex min-w-0 flex-1 flex-col gap-0.5">
                         <span className="truncate text-[15px] font-semibold">{meal.recipe_name}</span>
                         <span className="text-xs text-muted dark:text-gray-400">Repas planifié · {meal.consumed_portions.toLocaleString("fr-FR")} portion{meal.consumed_portions > 1 ? "s" : ""}</span>
@@ -261,7 +261,7 @@ export function FoodJournal({ initialFood, initialDate }: { initialFood: Journal
                       <span className="flex min-w-0 flex-1 flex-col gap-0.5">
                         <span className="truncate text-[15px] font-semibold">{entry.name}</span>
                         <span className="flex items-center gap-1.5 text-xs text-muted dark:text-gray-400">
-                          {entry.grams.toLocaleString("fr-FR")} g
+                          {entry.grams.toLocaleString("fr-FR")} {entry.unit ?? "g"}
                           {entry.from_pantry && <span className="rounded-full bg-primary-100 px-2 py-0.5 font-semibold text-primary-700 dark:bg-primary-900/40 dark:text-primary-100">Garde-manger</span>}
                         </span>
                       </span>

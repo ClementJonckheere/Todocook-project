@@ -1,6 +1,7 @@
 "use client";
 
-import { useCallback, useEffect, useState } from "react";
+import { Suspense, useCallback, useEffect, useState } from "react";
+import { useRouter, useSearchParams } from "next/navigation";
 import Link from "next/link";
 import { Check, ChevronLeft, ChevronRight, ClipboardList, MoreHorizontal, NotebookPen, Plus, ShoppingCart } from "lucide-react";
 import { addDays, addWeeks, format, parseISO, startOfWeek } from "date-fns";
@@ -32,9 +33,29 @@ const portionsLabel = (value: number) => `${value.toLocaleString("fr-FR")} porti
 const kcal = (value: number) => Math.round(value).toLocaleString("fr-FR");
 
 export default function PlanningPage() {
+  return (
+    <Suspense fallback={null}>
+      <Planning />
+    </Suspense>
+  );
+}
+
+function Planning() {
   const today = useToday();
-  const [weekStart, setWeekStart] = useState(() => iso(startOfWeek(parseISO(today), { weekStartsOn: 1 })));
-  const [pickedDay, setPickedDay] = useState<string | null>(null);
+  const router = useRouter();
+  // Repas ouvert depuis le journal (?jour=AAAA-MM-JJ&repas=id) : sa semaine, son jour, puis sa fiche
+  const searchParams = useSearchParams();
+  const [request] = useState(() => {
+    const jour = searchParams.get("jour");
+    return jour && /^\d{4}-\d{2}-\d{2}$/.test(jour) ? { day: jour, meal: Number(searchParams.get("repas")) || null } : null;
+  });
+  const [weekStart, setWeekStart] = useState(() => iso(startOfWeek(parseISO(request?.day ?? today), { weekStartsOn: 1 })));
+  const [pickedDay, setPickedDay] = useState<string | null>(request?.day ?? null);
+  const [pendingMeal, setPendingMeal] = useState<number | null>(request?.meal ?? null);
+  // La demande est consommée : l'adresse redevient /calendrier
+  useEffect(() => {
+    if (request) router.replace("/calendrier", { scroll: false });
+  }, [request, router]);
   const [data, setData] = useState<{ week: string; meals: Meal[] } | null>(null);
   const [toBuy, setToBuy] = useState<{ week: string; count: number } | null>(null);
   const [revision, setRevision] = useState(0);
@@ -70,6 +91,12 @@ export default function PlanningPage() {
   }, [weekStart, weekEnd, revision, today]);
 
   const loading = data?.week !== weekStart;
+  // Fiche du repas demandé, dès que sa semaine est chargée (ajustement pendant le rendu)
+  if (pendingMeal !== null && !loading) {
+    const target = data!.meals.find((meal) => meal.id === pendingMeal);
+    setPendingMeal(null);
+    if (target) setActionsMeal(target);
+  }
   const meals = (loading ? [] : data!.meals).map((meal) => ({ ...meal, consumed_portions: optimistic[meal.id] ?? meal.consumed_portions }));
   const mealsOf = (day: string) =>
     meals.filter((meal) => meal.date === day).sort((a, b) => MEAL_ORDER.indexOf(a.meal_type) - MEAL_ORDER.indexOf(b.meal_type));

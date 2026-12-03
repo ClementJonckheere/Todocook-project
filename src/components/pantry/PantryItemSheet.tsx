@@ -20,9 +20,19 @@ export interface PantryLine {
   date_type: DateType;
   storage: "frais" | "congelateur";
   created_at?: string;
+  /** Lots (un par achat), du plus proche de l'expiration au plus lointain */
+  lots?: PantryLot[];
 }
 
-const parseAmount = (text: string) => Number(text.trim().replace(",", "."));
+export interface PantryLot {
+  id: number;
+  quantity: number;
+  expires_at: string | null;
+  date_type: DateType;
+}
+
+// Espaces retirées : « 1 500 » (séparateur de milliers affiché par toLocaleString) vaut 1500
+const parseAmount = (text: string) => Number(text.replace(/[\s\u00a0\u202f]/g, "").replace(",", "."));
 const shown = (value: number) => (Math.round(value * 1000) / 1000).toLocaleString("fr-FR");
 const TONE_STYLES = {
   danger: "bg-red-50 text-red-800 dark:bg-red-950/50 dark:text-red-200",
@@ -47,7 +57,7 @@ export function PantryItemSheet({ item, today, onClose, onChanged }: {
   return (
     <BottomSheet open={item !== null} title={item ? (item.storage === "congelateur" ? `${item.name} · congelé` : item.name) : "Aliment"} onClose={onClose}>
       {/* Clé : la fiche repart des valeurs de l'aliment à chaque ouverture */}
-      {item && <PantryItemForm key={`${item.id}-${item.quantity}-${item.expires_at}-${item.date_type}`} item={item} today={today} onClose={onClose} onChanged={onChanged} />}
+      {item && <PantryItemForm key={`${item.id}-${item.quantity}-${item.expires_at}-${item.date_type}-${(item.lots ?? []).map((lot) => `${lot.id}:${lot.quantity}:${lot.expires_at}`).join()}`} item={item} today={today} onClose={onClose} onChanged={onChanged} />}
     </BottomSheet>
   );
 }
@@ -68,14 +78,26 @@ function PantryItemForm({ item, today, onClose, onChanged }: {
   const [confirmRemove, setConfirmRemove] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
+  // Plusieurs achats à des dates différentes : chaque lot garde sa date, modifiable séparément
+  const lots = item.lots ?? [];
+  const multiLots = lots.length > 1;
+  const [lotDates, setLotDates] = useState<Record<number, string>>(() => Object.fromEntries(lots.map((lot) => [lot.id, lot.expires_at ?? ""])));
+  const changedLots = multiLots ? lots.filter((lot) => (lotDates[lot.id] || null) !== lot.expires_at) : [];
+  const earliestDate = multiLots
+    ? lots.map((lot) => lotDates[lot.id] || null).filter((date): date is string => date !== null).sort()[0] ?? null
+    : expiresAt || null;
 
   const quantity = parseAmount(quantityText);
   const quantityValid = Number.isFinite(quantity) && quantity >= 0 && quantity <= 100000;
   const unit = (value: number) => unitLabel(item.unit, value);
-  const state = freshness(expiresAt || null, today, dateType);
+  const lotStates = lots.map((lot) => freshness((multiLots ? lotDates[lot.id] : expiresAt) || null, today, dateType));
+  const state = multiLots
+    ? { ...freshness(earliestDate, today, dateType), canFreeze: lotStates.some((lotState) => lotState.canFreeze) }
+    : freshness(expiresAt || null, today, dateType);
   const moveAmount = parseAmount(moveText);
   const moveValid = Number.isFinite(moveAmount) && moveAmount > 0 && moveAmount <= Number(item.quantity);
-  const changed = quantityValid && (quantity !== Number(item.quantity) || (expiresAt || null) !== item.expires_at || dateType !== item.date_type);
+  const changed = quantityValid && (quantity !== Number(item.quantity) || dateType !== item.date_type
+    || (multiLots ? changedLots.length > 0 : (expiresAt || null) !== item.expires_at));
   const freezeDate = format(moveMonths === 12 ? addYears(parseISO(today), 1) : addMonths(parseISO(today), moveMonths), "yyyy-MM-dd");
 
   const run = async (work: () => Promise<Response>, success: string, update?: PantryUpdate, before?: () => Promise<void>) => {
@@ -95,22 +117,38 @@ function PantryItemForm({ item, today, onClose, onChanged }: {
     }
   };
 
-  const save = () => run(() => fetch(apiUrl("/api/pantry"), {
-    method: "PATCH",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ id: item.id, quantity, expires_at: expiresAt || null, date_type: dateType }),
-  }), `${item.name} mis à jour.`, { id: item.id, next: { quantity, expires_at: expiresAt || null, date_type: dateType } });
+  const patch = async (body: Record<string, unknown>) => {
+    const res = await fetch(apiUrl("/api/pantry"), { method: "PATCH", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ id: item.id, ...body }) });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) throw new Error(data.error || data.errors?.[0]?.message || "L’opération n’a pas abouti.");
+    return data;
+  };
+  // Dates des lots modifiés d'abord (une baisse de quantité peut ensuite vider un lot)
+  const saveLotDates = async () => {
+    for (const lot of changedLots) await patch({ lot_id: lot.id, expires_at: lotDates[lot.id] || null });
+  };
+
+  const save = async () => {
+    setBusy(true);
+    setError("");
+    try {
+      await saveLotDates();
+      // Réponse du serveur : quantité totale, date du premier lot et lots à jour
+      const saved: PantryLine = await patch(multiLots ? { quantity, date_type: dateType } : { quantity, expires_at: expiresAt || null, date_type: dateType });
+      onChanged(`${item.name} mis à jour.`, { id: item.id, next: saved });
+      onClose();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "L’opération n’a pas abouti.");
+    } finally {
+      setBusy(false);
+    }
+  };
 
   // La date et son type choisis dans la fiche sont enregistrés avant de congeler : le serveur s'appuie sur eux
   const saveDate = async () => {
-    if ((expiresAt || null) === item.expires_at && dateType === item.date_type) return;
-    const res = await fetch(apiUrl("/api/pantry"), {
-      method: "PATCH",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ id: item.id, expires_at: expiresAt || null, date_type: dateType }),
-    });
-    const data = await res.json().catch(() => ({}));
-    if (!res.ok) throw new Error(data.error || data.errors?.[0]?.message || "La date n’a pas pu être enregistrée.");
+    await saveLotDates();
+    if (multiLots ? dateType === item.date_type : (expiresAt || null) === item.expires_at && dateType === item.date_type) return;
+    await patch(multiLots ? { date_type: dateType } : { expires_at: expiresAt || null, date_type: dateType });
   };
 
   const moveTo = () => run(() => fetch(apiUrl("/api/pantry/move"), {
@@ -157,10 +195,33 @@ function PantryItemForm({ item, today, onClose, onChanged }: {
       </div>
 
       <div className="flex flex-col gap-2.5">
-        <div className="flex items-center justify-between gap-3">
-          <label htmlFor="pantry-date" className="text-[15px] font-semibold">Date sur l’emballage</label>
-          <input id="pantry-date" type="date" value={expiresAt} onChange={(event) => setExpiresAt(event.target.value)} className={`${field} w-[164px] font-numeric`} />
-        </div>
+        {multiLots ? (
+          <fieldset className="flex flex-col gap-2">
+            <legend className="mb-2 text-[15px] font-semibold">{lots.length} achats · dates sur l’emballage</legend>
+            {lots.map((lot, index) => (
+              <div key={lot.id} className="flex items-center justify-between gap-3 rounded-2xl bg-warm-50 py-2 pl-3.5 pr-2 dark:bg-gray-800">
+                <span className="flex flex-col">
+                  <label htmlFor={`pantry-lot-${lot.id}`} className="font-numeric text-[15px] font-semibold">{shown(lot.quantity)} {unit(lot.quantity)}</label>
+                  {lotStates[index].label && (
+                    <span className={`text-xs ${lotStates[index].tone === "danger" ? "text-red-700 dark:text-red-300" : lotStates[index].tone === "warning" ? "text-accent-800 dark:text-accent-200" : "text-muted dark:text-gray-400"}`}>{lotStates[index].label}</span>
+                  )}
+                </span>
+                <input
+                  id={`pantry-lot-${lot.id}`}
+                  type="date"
+                  value={lotDates[lot.id] ?? ""}
+                  onChange={(event) => setLotDates({ ...lotDates, [lot.id]: event.target.value })}
+                  className={`${field} w-[164px] font-numeric`}
+                />
+              </div>
+            ))}
+          </fieldset>
+        ) : (
+          <div className="flex items-center justify-between gap-3">
+            <label htmlFor="pantry-date" className="text-[15px] font-semibold">Date sur l’emballage</label>
+            <input id="pantry-date" type="date" value={expiresAt} onChange={(event) => setExpiresAt(event.target.value)} className={`${field} w-[164px] font-numeric`} />
+          </div>
+        )}
         {!frozen && (
           <div role="radiogroup" aria-label="Type de date" className="grid grid-cols-2 gap-2">
             {typeCard("dlc", "À consommer jusqu’au", "DLC · produits frais")}

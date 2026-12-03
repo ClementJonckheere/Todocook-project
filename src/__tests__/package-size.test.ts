@@ -1,5 +1,5 @@
 import { parsePackageSize } from "@/lib/open-food-facts";
-import { describePackage, pantryAddition } from "@/lib/package-size";
+import { describePackage, pantryAddition, parseAmount } from "@/lib/package-size";
 
 describe("taille d'emballage Open Food Facts", () => {
   it("lit les champs normalisés et ramène tout en g ou ml", () => {
@@ -41,5 +41,14 @@ describe("ajout au garde-manger depuis le scanner", () => {
     expect(pantryAddition(paquet, NaN)).toBeNull();
     expect(pantryAddition(paquet, 0)).toBeNull();
     expect(pantryAddition(paquet, 1000)).toBeNull(); // 500 kg
+  });
+});
+
+describe("parseAmount", () => {
+  it("lit les milliers affichés par toLocaleString (« 1 500 ») et la virgule décimale", () => {
+    expect(parseAmount((1500).toLocaleString("fr-FR"))).toBe(1500);
+    expect(parseAmount("1 000,5")).toBe(1000.5);
+    expect(parseAmount(" 2,5 ")).toBe(2.5);
+    expect(parseAmount("abc")).toBeNaN();
   });
 });
