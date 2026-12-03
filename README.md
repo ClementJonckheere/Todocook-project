@@ -165,6 +165,9 @@ par d'autres ne peut pas redevenir privée.
   les ingrédients de la recette, au prorata des portions (`src/lib/pantry-sync.ts`). Les unités sont converties
   quand c'est possible (g/kg, œufs en pièces ↔ grammes, ml ↔ g pour l'huile et le lait) ; sinon l'ingrédient
   n'est pas déduit et la réponse le signale. Le stock ne descend jamais sous zéro.
+- **Écran du journal** : navigation par jour (jamais dans le futur), total et reste par rapport à l'objectif, ajout par
+  recherche ou scanner, aliments récents en un appui (`GET /api/food-journal/recent`), saisies groupées par repas avec
+  les repas planifiés mangés, fiche pour modifier ou supprimer une saisie.
 - **Journal alimentaire** : une saisie peut être « prise dans le garde-manger » (case proposée quand l'aliment est
   en stock, cochée par défaut ; `from_pantry` dans `POST`/`PATCH /api/food-journal`). Les grammes sont retirés du
   stock (convertis dans son unité). Modifier la saisie recalcule le retrait, la supprimer le remet (migration 011).

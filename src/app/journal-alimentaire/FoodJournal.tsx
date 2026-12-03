@@ -1,241 +1,259 @@
 "use client";
 
-import { FormEvent, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import Link from "next/link";
+import { CalendarDays, ChevronLeft, ChevronRight, ScanBarcode, Search, X } from "lucide-react";
+import { addDays, format, parseISO } from "date-fns";
+import { fr } from "date-fns/locale";
 import { apiUrl } from "@/lib/api";
-import { journalPantryMessage, MEAL_LABELS, validFoodAmount, type MealType } from "@/lib/food-journal";
-import { hasNutrition } from "@/lib/open-food-facts";
+import { MEAL_LABELS, type MealType } from "@/lib/food-journal";
 import { useToday } from "@/lib/use-today";
+import { capitalize } from "@/lib/units";
+import { AddFoodSheet, type JournalFood } from "@/components/journal/AddFoodSheet";
+import { JournalEntrySheet, type JournalEntry } from "@/components/journal/JournalEntrySheet";
+import { Toast } from "@/components/ui/Toast";
 
-interface Food {
+interface ConsumedMeal {
   id: number;
-  name: string;
-  brand: string | null;
-  calories: number | null;
-  protein: number | null;
-  carbs: number | null;
-  fat: number | null;
-}
-
-interface Entry {
-  id: number;
-  ingredient_id: number | null;
-  from_pantry: boolean;
-  name: string;
-  brand: string | null;
-  grams: number;
+  recipe_name: string;
   meal_type: MealType;
-  calories_100g: number;
-  protein_100g: number;
-  carbs_100g: number;
-  fat_100g: number;
+  consumed_portions: number;
+  calories: number; // par portion, figées au moment du repas
 }
 
-function label(food: Pick<Food, "name" | "brand">) {
-  return food.brand ? `${food.name} · ${food.brand}` : food.name;
+interface DayData {
+  day: string;
+  entries: JournalEntry[];
+  meals: ConsumedMeal[];
+  totals: { calories: number; protein: number; carbs: number; fat: number };
 }
 
-const fieldClass = "mt-1 w-full rounded-lg border bg-white px-3 py-2 dark:border-gray-600 dark:bg-gray-800";
+const MEAL_ORDER: MealType[] = ["petit-dejeuner", "dejeuner", "collation", "diner"];
+const json = (res: Response) => (res.ok ? res.json() : null);
+const kcal = (value: number) => Math.round(value).toLocaleString("fr-FR");
+const iso = (date: Date) => format(date, "yyyy-MM-dd");
 
-export function FoodJournal({ initialFood, initialDate }: { initialFood: Food | null; initialDate: string | null }) {
+export function FoodJournal({ initialFood, initialDate }: { initialFood: JournalFood | null; initialDate: string | null }) {
   const today = useToday();
-  const [day, setDay] = useState(initialDate && initialDate <= today ? initialDate : today);
-  return (
-    <section className="space-y-4 px-4 pb-24 pt-8 text-gray-900 dark:text-white">
-      <Link href="/dashboard" className="text-sm text-primary-700 dark:text-primary-300">← Accueil</Link>
-      <h1 className="text-2xl font-bold">Aliments consommés</h1>
-      <label className="block text-sm">Jour du journal
-        <input type="date" max={today} value={day} onChange={e => {
-          if (e.target.value && e.target.value <= today) setDay(e.target.value);
-        }} className={fieldClass} />
-      </label>
-      <DayEntries key={day} day={day} initialFood={initialFood} />
-    </section>
-  );
-}
-
-function DayEntries({ day, initialFood }: { day: string; initialFood: Food | null }) {
-  const [entries, setEntries] = useState<Entry[]>([]);
-  const [loaded, setLoaded] = useState(false);
-  const [revision, refresh] = useState(0);
-  const [listError, setListError] = useState(false);
-  const [food, setFood] = useState<Food | null>(initialFood);
+  const [pickedDay, setPickedDay] = useState(initialDate);
+  // Jamais un jour futur : le journal note ce qui a été mangé
+  const day = pickedDay && pickedDay <= today ? pickedDay : today;
+  const [data, setData] = useState<DayData | null>(null);
+  const [goal, setGoal] = useState<number | null>(null);
+  const [recent, setRecent] = useState<JournalFood[]>([]);
+  const [revision, setRevision] = useState(0);
   const [search, setSearch] = useState("");
-  // Résultat rattaché au terme recherché : celui d'une saisie précédente ne s'affiche pas
-  const [results, setResults] = useState<{ term: string; items: Food[]; status: string }>({ term: "", items: [], status: "" });
-  const [editing, setEditing] = useState<Entry | null>(null);
-  const [amount, setAmount] = useState("100");
-  const [meal, setMeal] = useState<MealType>("collation");
-  const [busy, setBusy] = useState(false);
-  const [message, setMessage] = useState("");
-  // Stock du garde-manger par aliment, pour proposer de l'y retirer
-  const [stock, setStock] = useState<Map<number, { quantity: number; unit: string }>>(new Map());
-  // null : pas encore choisi, la case suit le stock (cochée si l'aliment est en stock)
-  const [pantryOverride, setFromPantry] = useState<boolean | null>(null);
-  const entryKey = useRef("");
-  const formRef = useRef<HTMLFormElement>(null);
+  const [results, setResults] = useState<{ term: string; items: JournalFood[] }>({ term: "", items: [] });
+  const [adding, setAdding] = useState<JournalFood | null>(initialFood);
+  const [editing, setEditing] = useState<JournalEntry | null>(null);
+  const [toast, setToast] = useState<string | null>(null);
+  const dismissToast = useCallback(() => setToast(null), []);
 
   useEffect(() => {
-    const abort = new AbortController();
-    async function load() {
-      setListError(false);
-      try {
-        const response = await fetch(apiUrl(`/api/food-journal?date=${day}`), { signal: abort.signal });
-        if (!response.ok) throw new Error();
-        const data = await response.json();
-        if (!abort.signal.aborted) { setEntries(data); setLoaded(true); }
-      } catch {
-        if (!abort.signal.aborted) setListError(true);
-      }
-    }
-    load();
-    fetch(apiUrl("/api/pantry"), { signal: abort.signal })
-      .then(response => (response.ok ? response.json() : []))
-      .then((items: { ingredient_id: number; quantity: number; unit: string }[]) => {
-        if (!abort.signal.aborted && Array.isArray(items)) setStock(new Map(items.map(item => [item.ingredient_id, { quantity: Number(item.quantity), unit: item.unit }])));
+    let active = true;
+    Promise.all([
+      fetch(apiUrl(`/api/food-journal?date=${day}`)).then(json),
+      fetch(apiUrl(`/api/meal-plans?startDate=${day}&endDate=${day}`)).then(json),
+      fetch(apiUrl(`/api/daily-logs?date=${day}`)).then(json),
+    ])
+      .then(([entries, meals, logs]) => {
+        if (!active) return;
+        const totals = Array.isArray(logs) && logs[0] ? logs[0] : null;
+        setData({
+          day,
+          entries: Array.isArray(entries) ? entries : [],
+          meals: (Array.isArray(meals) ? meals : []).filter((meal: ConsumedMeal) => meal.consumed_portions > 0),
+          totals: {
+            calories: Number(totals?.calories ?? 0),
+            protein: Number(totals?.protein ?? 0),
+            carbs: Number(totals?.carbs ?? 0),
+            fat: Number(totals?.fat ?? 0),
+          },
+        });
       })
-      .catch(() => undefined);
-    return () => abort.abort();
+      .catch(() => { if (active) setData({ day, entries: [], meals: [], totals: { calories: 0, protein: 0, carbs: 0, fat: 0 } }); });
+    return () => { active = false; };
   }, [day, revision]);
 
-  const searchTerm = search.trim();
-  const searching = searchTerm.length >= 2 && !food && !editing;
-  const current = searching && results.term === searchTerm ? results : null;
-  const matches = current?.items ?? [];
-  const searchStatus = current?.status ?? "";
-
   useEffect(() => {
-    const term = searchTerm;
-    if (!searching) return;
-    const abort = new AbortController();
+    let active = true;
+    fetch(apiUrl("/api/users")).then(json).then((user) => { if (active) setGoal(user?.daily_calorie_goal ?? null); }).catch(() => undefined);
+    fetch(apiUrl("/api/food-journal/recent")).then(json).then((foods) => { if (active && Array.isArray(foods)) setRecent(foods); }).catch(() => undefined);
+    return () => { active = false; };
+  }, [revision]);
+
+  const term = search.trim();
+  useEffect(() => {
+    if (term.length < 2) return;
     const timer = setTimeout(async () => {
       try {
-        const response = await fetch(apiUrl(`/api/ingredients?search=${encodeURIComponent(term)}`), { signal: abort.signal });
-        if (!response.ok) throw new Error();
-        const data: Food[] = await response.json();
-        if (!abort.signal.aborted) {
-          setResults({ term, items: data, status: data.length ? "" : "Aucun aliment trouvé. Vous pouvez aussi scanner son code-barres." });
-        }
+        const res = await fetch(apiUrl(`/api/ingredients?search=${encodeURIComponent(term)}`));
+        const items = await res.json();
+        setResults({ term, items: Array.isArray(items) ? items : [] });
       } catch {
-        if (!abort.signal.aborted) setResults({ term, items: [], status: "Recherche indisponible. Réessayez." });
+        setResults({ term, items: [] });
       }
     }, 200);
-    return () => { clearTimeout(timer); abort.abort(); };
-  }, [searchTerm, searching]);
+    return () => clearTimeout(timer);
+  }, [term]);
+  const matches = term.length >= 2 && results.term === term ? results.items : [];
+  const searched = term.length >= 2 && results.term === term;
 
-  function clearForm() {
-    setEditing(null); setFood(null); setSearch(""); setAmount("100"); setMeal("collation"); setFromPantry(null);
-    entryKey.current = "";
-  }
+  const changed = (message: string, removedId?: number) => {
+    setToast(message);
+    // Suppression visible tout de suite, avant le rechargement
+    if (removedId) setData((current) => current && { ...current, entries: current.entries.filter((entry) => entry.id !== removedId) });
+    setRevision((n) => n + 1);
+  };
+  const choose = (food: JournalFood) => { setAdding(food); setSearch(""); };
 
-  async function save(event: FormEvent) {
-    event.preventDefault();
-    if (busy || !validFoodAmount(Number(amount)) || (!food && !editing)) return;
-    setBusy(true); setMessage("");
-    try {
-      if (!editing && !entryKey.current) entryKey.current = crypto.randomUUID();
-      const data = editing ? { id: editing.id } : { ingredient_id: food!.id, entry_key: entryKey.current, date: day };
-      const r = await fetch(apiUrl("/api/food-journal"), {
-        method: editing ? "PATCH" : "POST", headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ ...data, grams: Number(amount), meal_type: meal, ...(pantryChoice ? { from_pantry: fromPantry } : {}) }),
-      });
-      const result = await r.json().catch(() => ({}));
-      if (!r.ok) throw new Error(result.error);
-      setMessage([editing ? "Quantité et repas mis à jour." : "Aliment enregistré.", journalPantryMessage(result.pantry)].filter(Boolean).join(" "));
-      clearForm(); refresh(n => n + 1);
-    } catch (error) {
-      setMessage(error instanceof Error && error.message ? error.message : "Enregistrement impossible. Vérifiez la saisie et réessayez.");
-    }
-    finally { setBusy(false); }
-  }
+  const current = data?.day === day ? data : null;
+  const consumed = current?.totals.calories ?? 0;
+  const remaining = goal ? goal - consumed : null;
+  const dayTitle = day === today ? "Aujourd’hui" : day === iso(addDays(parseISO(today), -1)) ? "Hier" : capitalize(format(parseISO(day), "EEEE d MMMM", { locale: fr }));
+  const sections = MEAL_ORDER.map((meal) => {
+    const meals = (current?.meals ?? []).filter((item) => item.meal_type === meal);
+    const entries = (current?.entries ?? []).filter((item) => item.meal_type === meal);
+    const total = meals.reduce((sum, item) => sum + item.calories * item.consumed_portions, 0)
+      + entries.reduce((sum, item) => sum + (item.calories_100g * item.grams) / 100, 0);
+    return { meal, meals, entries, total };
+  }).filter((section) => section.meals.length + section.entries.length > 0);
 
-  async function remove(entry: Entry) {
-    if (!window.confirm(`Supprimer « ${label(entry)} » du journal ?`)) return;
-    setBusy(true); setMessage("");
-    try {
-      const r = await fetch(apiUrl(`/api/food-journal?id=${entry.id}`), { method: "DELETE" });
-      if (!r.ok) throw new Error();
-      const result = await r.json().catch(() => ({}));
-      if (editing?.id === entry.id) clearForm();
-      const notRestored = journalPantryMessage(result.pantry);
-      setMessage(notRestored ? `Aliment supprimé. ${notRestored}` : entry.from_pantry ? "Aliment supprimé et remis dans le garde-manger." : "Aliment supprimé.");
-      refresh(n => n + 1);
-    } catch { setMessage("Suppression impossible. Réessayez."); }
-    finally { setBusy(false); }
-  }
-
-  const selected = editing || food;
-  const selectedId = editing ? editing.ingredient_id : food?.id;
-  const inStock = selectedId ? stock.get(selectedId) : undefined;
-  // Case proposée si l'aliment est en stock, ou si la saisie modifiée en avait déjà été retirée
-  const pantryChoice = Boolean((inStock && inStock.quantity > 0) || editing?.from_pantry);
-  const fromPantry = pantryOverride ?? (editing ? editing.from_pantry : (inStock?.quantity ?? 0) > 0);
-  // Produit scanné sans valeurs nutritionnelles complètes : il compterait pour 0 kcal
-  const unknownNutrition = Boolean(food && !editing && !hasNutrition(food));
-  const calories = editing?.calories_100g ?? food?.calories ?? 0;
-  const protein = editing?.protein_100g ?? food?.protein ?? 0;
   return (
-    <>
-      <form ref={formRef} onSubmit={save} className="rounded-2xl bg-white p-4 shadow-card dark:bg-gray-800">
-        <fieldset disabled={busy} className="space-y-3">
-          <legend className="mb-2 font-semibold">{editing ? "Modifier la saisie" : "Ajouter un aliment"}</legend>
-          {selected ? (
-            <div className="flex items-center justify-between gap-3">
-              <strong>{label(selected)}</strong>
-              <button type="button" onClick={clearForm} className="text-sm underline">{editing ? "Annuler" : "Changer"}</button>
-            </div>
-          ) : (
-            <>
-              <label className="block text-sm">Rechercher dans le catalogue
-                <input type="search" value={search} onChange={e => setSearch(e.target.value)} placeholder="Nom d’un aliment ou marque" className={fieldClass} />
-              </label>
-              {searchStatus && <p role="status" className="text-sm">{searchStatus}</p>}
-              {matches.length > 0 && <ul className="max-h-48 overflow-auto divide-y">
-                {matches.map(item => <li key={item.id}><button type="button" className="w-full py-2 text-left" onClick={() => {setFood(item); setSearch(""); setMessage(""); setFromPantry(null);}}>{label(item)}</button></li>)}
-              </ul>}
-              <Link href={`/scanner?from=journal&date=${day}`} className="text-sm underline">Scanner un produit</Link>
-            </>
-          )}
-          {selected && <>
-            <div className="grid grid-cols-2 gap-3">
-              <label className="text-sm">Quantité mangée (g)
-                <input required type="number" min="0.01" max="10000" step="0.01" value={amount} onChange={e => setAmount(e.target.value)} className={fieldClass} />
-              </label>
-              <div className="text-sm">
-                <label htmlFor="journal-meal">Repas</label>
-                <select id="journal-meal" value={meal} onChange={e => setMeal(e.target.value as MealType)} className={fieldClass}>
-                  {Object.entries(MEAL_LABELS).map(([key, name]) => <option key={key} value={key}>{name}</option>)}
-                </select>
-              </div>
-            </div>
-            {pantryChoice && (
-              <label className="flex items-center gap-2 text-sm">
-                <input type="checkbox" checked={fromPantry} onChange={e => setFromPantry(e.target.checked)} />
-                Pris dans mon garde-manger
-                {inStock && <span className="text-gray-500">({inStock.quantity.toLocaleString("fr-FR")} {inStock.unit} en stock)</span>}
-              </label>
-            )}
-            {unknownNutrition && <p role="alert" className="text-sm text-amber-700">Valeurs nutritionnelles inconnues pour ce produit : il ne peut pas être ajouté au journal.</p>}
-            {!unknownNutrition && validFoodAmount(Number(amount)) && <p className="text-sm">{Math.round(Number(amount) * calories / 100)} kcal · {(Number(amount) * protein / 100).toLocaleString("fr-FR", { maximumFractionDigits: 1 })} g de protéines</p>}
-            <button disabled={unknownNutrition || !validFoodAmount(Number(amount))} className="rounded-lg bg-primary-600 px-4 py-2 font-medium text-white disabled:opacity-50">{editing ? "Enregistrer la modification" : "Ajouter au journal"}</button>
-          </>}
-        </fieldset>
-      </form>
-      {message && <p role="status">{message}</p>}
-      <h2 className="font-semibold">Aliments du jour sélectionné</h2>
-      {listError ? <p role="alert">Journal indisponible. <button className="underline" onClick={() => refresh(n => n + 1)}>Réessayer</button></p> :
-        !loaded ? <p>Chargement…</p> : !entries.length && <p className="text-sm">Aucun aliment saisi pour cette date.</p>}
-      {entries.map(entry => <article key={entry.id} className="rounded-xl bg-white p-3 shadow-card dark:bg-gray-800">
-        <h3 className="font-semibold">{label(entry)}</h3>
-        <p className="text-sm">{MEAL_LABELS[entry.meal_type]} · {entry.grams.toLocaleString("fr-FR")} g · {Math.round(entry.grams * entry.calories_100g / 100)} kcal{entry.from_pantry && " · pris dans le garde-manger"}</p>
-        <div className="mt-2 flex gap-4 text-sm">
-          <button disabled={busy} onClick={() => {
-            setEditing(entry); setAmount(String(entry.grams)); setMeal(entry.meal_type); setMessage(""); setFromPantry(entry.from_pantry);
-            formRef.current?.scrollIntoView({ block: "start" });
-          }} className="underline">Modifier</button>
-          <button disabled={busy} onClick={() => remove(entry)} className="underline">Supprimer</button>
+    <div className="min-h-screen bg-warm-50 px-5 pb-8 pt-12 text-ink dark:bg-gray-950 dark:text-white">
+      <header className="flex items-center justify-between gap-3">
+        <button type="button" onClick={() => setPickedDay(iso(addDays(parseISO(day), -1)))} aria-label="Jour précédent" className="flex h-11 w-11 shrink-0 items-center justify-center rounded-full bg-white dark:bg-gray-900">
+          <ChevronLeft size={18} aria-hidden="true" />
+        </button>
+        <div className="flex min-w-0 flex-col items-center gap-0.5">
+          <h1 className="truncate font-display text-[26px] font-bold leading-tight tracking-tight">{dayTitle}</h1>
+          <label className="relative flex items-center gap-1 text-[13px] text-muted dark:text-gray-400">
+            <CalendarDays size={14} aria-hidden="true" />
+            {capitalize(format(parseISO(day), "EEEE d MMMM", { locale: fr }))}
+            <input type="date" aria-label="Choisir le jour du journal" max={today} value={day}
+              onChange={(event) => { if (event.target.value) setPickedDay(event.target.value); }}
+              className="absolute inset-0 opacity-0" />
+          </label>
         </div>
-      </article>)}
-    </>
+        <button type="button" disabled={day >= today} onClick={() => setPickedDay(iso(addDays(parseISO(day), 1)))} aria-label="Jour suivant" className="flex h-11 w-11 shrink-0 items-center justify-center rounded-full bg-white disabled:opacity-40 dark:bg-gray-900">
+          <ChevronRight size={18} aria-hidden="true" />
+        </button>
+      </header>
+
+      <section aria-label="Total du jour" aria-busy={!current} className="mt-5 flex flex-col gap-2.5 rounded-card bg-white px-[18px] py-4 dark:bg-gray-900">
+        <div className="flex items-baseline justify-between gap-3">
+          <span className="font-numeric text-[26px] font-semibold">{current ? kcal(consumed) : "…"} <span className="text-sm font-medium text-muted">kcal</span></span>
+          {remaining !== null && current && (
+            <span className="text-[13px] text-muted dark:text-gray-400">{remaining >= 0 ? `Reste ${kcal(remaining)} kcal` : `${kcal(-remaining)} kcal au-dessus de l’objectif`}</span>
+          )}
+        </div>
+        <div className="h-2 rounded-full bg-warm-100 dark:bg-gray-800">
+          <div className={`h-2 rounded-full transition-[width] duration-700 ${remaining !== null && remaining < 0 ? "bg-accent-500" : "bg-primary-500"}`}
+            style={{ width: `${goal ? Math.min((consumed / goal) * 100, 100) : 0}%` }} />
+        </div>
+        {current && (
+          <span className="font-numeric text-xs text-muted dark:text-gray-400">
+            Protéines {kcal(current.totals.protein)} g · Glucides {kcal(current.totals.carbs)} g · Lipides {kcal(current.totals.fat)} g
+          </span>
+        )}
+      </section>
+
+      <div className="relative mt-4">
+        <div className="flex h-[52px] items-center gap-2.5 rounded-full bg-white pl-4 pr-1.5 ring-[1.5px] ring-inset ring-warm-300 focus-within:ring-2 focus-within:ring-primary-500 dark:bg-gray-900 dark:ring-gray-700">
+          <Search size={18} className="text-muted" aria-hidden="true" />
+          <label htmlFor="journal-search" className="sr-only">Ajouter un aliment au journal</label>
+          <input id="journal-search" type="search" autoComplete="off" value={search} onChange={(event) => setSearch(event.target.value)}
+            placeholder="Ajouter un aliment" className="flex-1 bg-transparent text-base outline-none placeholder:text-muted" />
+          {search && (
+            <button type="button" onClick={() => setSearch("")} aria-label="Effacer la recherche" className="flex h-10 w-10 items-center justify-center rounded-full text-muted"><X size={18} aria-hidden="true" /></button>
+          )}
+          <Link href={`/scanner?from=journal&date=${day}`} aria-label="Scanner un produit" className="flex h-10 w-10 items-center justify-center rounded-full bg-primary-100 text-primary-700 dark:bg-primary-900/40 dark:text-primary-100">
+            <ScanBarcode size={18} aria-hidden="true" />
+          </Link>
+        </div>
+        {term.length >= 2 && (
+          <div className="absolute inset-x-0 top-[58px] z-20 max-h-72 overflow-y-auto rounded-[20px] bg-white shadow-float dark:bg-gray-900">
+            {searched && matches.length === 0 ? (
+              <p role="status" className="px-4 py-3.5 text-sm text-muted">Aucun aliment trouvé. Essayez le scanner.</p>
+            ) : (
+              <ul className="divide-y divide-warm-100 dark:divide-gray-800">
+                {matches.map((food) => (
+                  <li key={food.id}>
+                    <button type="button" onClick={() => choose(food)} className="flex min-h-[52px] w-full flex-col justify-center px-4 text-left">
+                      <span className="text-[15px] font-semibold">{food.name}</span>
+                      <span className="text-xs text-muted dark:text-gray-400">
+                        {[food.brand, food.calories !== null ? `${Math.round(food.calories)} kcal / 100 g` : "valeurs inconnues"].filter(Boolean).join(" · ")}
+                      </span>
+                    </button>
+                  </li>
+                ))}
+              </ul>
+            )}
+          </div>
+        )}
+      </div>
+
+      {recent.length > 0 && (
+        <div className="-mx-5 mt-3 flex items-center gap-2 overflow-x-auto px-5 pb-1 scrollbar-hide">
+          <span className="shrink-0 text-[13px] text-muted dark:text-gray-400">Récents</span>
+          {recent.map((food) => (
+            <button key={food.id} type="button" onClick={() => choose(food)} className="h-9 shrink-0 rounded-full bg-white px-3.5 text-[13px] font-medium dark:bg-gray-900">
+              {food.name}
+            </button>
+          ))}
+        </div>
+      )}
+
+      <div className="mt-5 flex flex-col gap-5">
+        {!current ? (
+          [0, 1].map((i) => <div key={i} aria-hidden="true" className="h-24 animate-shimmer rounded-[20px] bg-white dark:bg-gray-900" />)
+        ) : sections.length === 0 ? (
+          <div className="rounded-card bg-white p-6 text-center dark:bg-gray-900">
+            <p className="text-[15px] font-semibold">Rien de noté pour ce jour.</p>
+            <p className="mt-1 text-sm text-muted dark:text-gray-400">Ajoutez un aliment ci-dessus, ou marquez un repas planifié comme mangé.</p>
+          </div>
+        ) : (
+          sections.map((section) => (
+            <section key={section.meal} aria-labelledby={`repas-${section.meal}`} className="flex flex-col gap-2">
+              <div className="flex items-baseline justify-between px-1">
+                <h2 id={`repas-${section.meal}`} className="text-[13px] font-semibold text-muted dark:text-gray-400">{MEAL_LABELS[section.meal]}</h2>
+                <span className="font-numeric text-[13px] text-muted dark:text-gray-400">{kcal(section.total)} kcal</span>
+              </div>
+              <ul className="divide-y divide-warm-100 overflow-hidden rounded-[20px] bg-white dark:divide-gray-800 dark:bg-gray-900">
+                {section.meals.map((meal) => (
+                  <li key={`plan-${meal.id}`}>
+                    <Link href="/calendrier" className="flex min-h-[60px] items-center gap-3 px-4 py-3">
+                      <span className="flex min-w-0 flex-1 flex-col gap-0.5">
+                        <span className="truncate text-[15px] font-semibold">{meal.recipe_name}</span>
+                        <span className="text-xs text-muted dark:text-gray-400">Repas planifié · {meal.consumed_portions.toLocaleString("fr-FR")} portion{meal.consumed_portions > 1 ? "s" : ""}</span>
+                      </span>
+                      <span className="font-numeric shrink-0 text-sm font-semibold">{kcal(meal.calories * meal.consumed_portions)}</span>
+                    </Link>
+                  </li>
+                ))}
+                {section.entries.map((entry) => (
+                  <li key={entry.id}>
+                    <button type="button" onClick={() => setEditing(entry)} className="flex min-h-[60px] w-full items-center gap-3 px-4 py-3 text-left">
+                      <span className="flex min-w-0 flex-1 flex-col gap-0.5">
+                        <span className="truncate text-[15px] font-semibold">{entry.name}</span>
+                        <span className="flex items-center gap-1.5 text-xs text-muted dark:text-gray-400">
+                          {entry.grams.toLocaleString("fr-FR")} g
+                          {entry.from_pantry && <span className="rounded-full bg-primary-100 px-2 py-0.5 font-semibold text-primary-700 dark:bg-primary-900/40 dark:text-primary-100">Garde-manger</span>}
+                        </span>
+                      </span>
+                      <span className="font-numeric shrink-0 text-sm font-semibold">{kcal((entry.calories_100g * entry.grams) / 100)}</span>
+                    </button>
+                  </li>
+                ))}
+              </ul>
+            </section>
+          ))
+        )}
+      </div>
+
+      <AddFoodSheet food={adding} day={day} onClose={() => setAdding(null)} onAdded={(message) => changed(message)} />
+      <JournalEntrySheet entry={editing} onClose={() => setEditing(null)} onChanged={changed} />
+      <Toast message={toast} onDismiss={dismissToast} />
+    </div>
   );
 }

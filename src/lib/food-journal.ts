@@ -1,3 +1,4 @@
+import { unitLabel } from "./units";
 import { isMatch } from "date-fns";
 
 export const MEAL_LABELS = {
@@ -30,7 +31,7 @@ export interface PantryMovement {
 /** Message affiché après une saisie du journal prise dans le garde-manger. */
 export function journalPantryMessage(pantry: PantryMovement | undefined): string {
   if (!pantry) return "";
-  const parts = (pantry.deducted ?? []).map((d) => `${d.amount.toLocaleString("fr-FR")} ${d.unit} de ${d.name}`);
+  const parts = (pantry.deducted ?? []).map((d) => `${d.amount.toLocaleString("fr-FR")} ${unitLabel(d.unit, d.amount)} de ${d.name}`);
   const lines: string[] = [];
   if (parts.length) lines.push(`Retiré du garde-manger : ${parts.join(", ")}.`);
   if (pantry.not_converted?.length) lines.push(`Non retiré du garde-manger (stock dans une autre unité) : ${pantry.not_converted.join(", ")}.`);
