@@ -1,306 +1,327 @@
-import { useState, useEffect } from "react";
-import {
-  View,
-  Text,
-  TouchableOpacity,
-  ScrollView,
-  StyleSheet,
-  Alert,
-} from "react-native";
+import { useCallback, useEffect, useState } from "react";
+import { View, Text, TextInput, Pressable, ScrollView, StyleSheet, RefreshControl } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
-import { useRouter } from "expo-router";
+import { useFocusEffect, useLocalSearchParams, useRouter } from "expo-router";
 import { Ionicons } from "@expo/vector-icons";
-import { apiUrl, getHeaders, apiRequest } from "../../src/lib/api";
-import { colors } from "../../src/theme/colors";
-import { TAB_BAR_SPACE } from "../../src/theme/layout";
-import { compareExpiry, expiryInfo } from "../../src/lib/expiry";
+import * as Haptics from "expo-haptics";
+import { addDays, format, parseISO, startOfWeek } from "date-fns";
+import { apiRequest, apiUrl } from "../../src/lib/api";
 import { useToday } from "../../src/lib/use-today";
-import { EXPIRY_COLORS, PantryExpiry } from "../../src/components/PantryExpiry";
+import { compareExpiry, freshness, type Freshness } from "../../src/lib/expiry";
+import { unitLabel } from "../../src/lib/units";
+import { PantryItemSheet, type PantryLine, type PantryUpdate } from "../../src/components/pantry/PantryItemSheet";
+import { AddPantrySheet } from "../../src/components/pantry/AddPantrySheet";
+import { Toast } from "../../src/components/ui/Toast";
+import { colors } from "../../src/theme/colors";
+import { fonts, numeric } from "../../src/theme/typography";
+import { TAB_BAR_SPACE } from "../../src/theme/layout";
 
-interface PantryItem {
+interface ShoppingItem {
   id: number;
   name: string;
-  calories: number | null;
-  category: string;
-  quantity: number;
+  category: string | null;
   unit: string;
-  expires_at: string | null;
+  to_buy: number;
 }
 
-interface MissingIngredient {
-  id: number;
-  name: string;
-  category: string;
-  quantity: number;
-  unit: string;
-  recipe_name: string;
+type Tab = "stock" | "courses";
+
+const amount = (value: number, unit: string) => `${(Math.round(Number(value) * 1000) / 1000).toLocaleString("fr-FR")} ${unitLabel(unit, Number(value))}`;
+const normalize = (text: string) => text.normalize("NFD").replace(/[̀-ͯ]/g, "").toLowerCase();
+const groupBy = <T,>(items: T[], key: (item: T) => string) =>
+  items.reduce((groups, item) => {
+    const name = key(item);
+    (groups[name] ??= []).push(item);
+    return groups;
+  }, {} as Record<string, T[]>);
+
+/** Action proposée dans l'encart « À consommer en priorité » : vérifier d'abord, cuisiner ensuite. */
+function priorityAction(state: Freshness, dateType: PantryLine["date_type"]) {
+  if (state.expired && dateType === null) return { label: "Vérifier la date", recipe: false };
+  if (state.expired && dateType === "dlc") return { label: "Retirer du stock", recipe: false };
+  return { label: "Une recette avec", recipe: true };
 }
 
 export default function GardeMangerScreen() {
   const router = useRouter();
-  const [pantryItems, setPantryItems] = useState<PantryItem[]>([]);
-  const [missingItems, setMissingItems] = useState<MissingIngredient[]>([]);
-  const [tab, setTab] = useState<"pantry" | "missing">("pantry");
-  const [filterMissing, setFilterMissing] = useState(0);
-  const [showFilter, setShowFilter] = useState(false);
   const today = useToday();
-
-  const loadData = async () => {
-    try {
-      const [pantryRes, missingRes] = await Promise.all([
-        apiRequest(apiUrl("/api/pantry"), { headers: getHeaders() }),
-        apiRequest(apiUrl("/api/pantry/missing"), { headers: getHeaders() }),
-      ]);
-
-      // Check if responses are ok
-      if (!pantryRes.ok || !missingRes.ok) {
-        console.error("API error:", pantryRes.status, missingRes.status);
-        return;
-      }
-
-      const pantryData = await pantryRes.json();
-      const missingData = await missingRes.json();
-
-      // Ensure we have arrays
-      setPantryItems(Array.isArray(pantryData) ? pantryData : []);
-      setMissingItems(Array.isArray(missingData) ? missingData : []);
-    } catch (err) {
-      console.error("Load data error:", err);
-      // Keep empty arrays on error
-      setPantryItems([]);
-      setMissingItems([]);
-    }
+  // « À acheter » ouvert directement depuis le planning (?onglet=courses)
+  const { onglet } = useLocalSearchParams<{ onglet?: string }>();
+  const [picked, setPicked] = useState<{ param?: string; tab: Tab } | null>(null);
+  const tab: Tab = picked && picked.param === onglet ? picked.tab : onglet === "courses" ? "courses" : "stock";
+  const pickTab = (next: Tab) => {
+    if (next !== tab) Haptics.selectionAsync().catch(() => undefined);
+    setPicked({ param: onglet, tab: next });
   };
+
+  const [search, setSearch] = useState("");
+  const [items, setItems] = useState<PantryLine[] | null>(null);
+  const [shopping, setShopping] = useState<ShoppingItem[] | null>(null);
+  const [revision, setRevision] = useState(0);
+  const reload = useCallback(() => setRevision((n) => n + 1), []);
+  const [refreshing, setRefreshing] = useState(false);
+  const [selected, setSelected] = useState<PantryLine | null>(null);
+  const [adding, setAdding] = useState(false);
+  const [toast, setToast] = useState<string | null>(null);
+  const dismissToast = useCallback(() => setToast(null), []);
+
+  const changed = (message: string, update?: PantryUpdate) => {
+    setToast(message);
+    // Reflété aussitôt dans la liste, puis confirmé par le rechargement
+    if (update) {
+      setItems((current) => current && (update.next === null
+        ? current.filter((line) => line.id !== update.id)
+        : current.map((line) => (line.id === update.id ? { ...line, ...update.next } : line))));
+    }
+    reload();
+  };
+
+  const weekStart = format(startOfWeek(parseISO(today), { weekStartsOn: 1 }), "yyyy-MM-dd");
+  const weekEnd = format(addDays(parseISO(weekStart), 6), "yyyy-MM-dd");
 
   useEffect(() => {
-    loadData();
-  }, []);
+    let active = true;
+    const pantry = apiRequest(apiUrl("/api/pantry"))
+      .then((res) => (res.ok ? res.json() : []))
+      .then((data) => { if (active) setItems(Array.isArray(data) ? data : []); })
+      .catch(() => { if (active) setItems((current) => current ?? []); });
+    const list = apiRequest(apiUrl(`/api/shopping-list?startDate=${weekStart}&endDate=${weekEnd}`))
+      .then((res) => (res.ok ? res.json() : []))
+      .then((data) => { if (active) setShopping(Array.isArray(data) ? data : []); })
+      .catch(() => { if (active) setShopping((current) => current ?? []); });
+    Promise.all([pantry, list]).finally(() => { if (active) setRefreshing(false); });
+    return () => { active = false; };
+  }, [revision, weekStart, weekEnd]);
 
-  const removeItem = async (id: number) => {
-    try {
-      await apiRequest(apiUrl(`/api/pantry?id=${id}`), { method: "DELETE", headers: getHeaders() });
-      loadData();
-    } catch {
-      Alert.alert("Erreur", "Impossible de supprimer.");
-    }
+  // Recharge en revenant sur l'onglet (repas mangé, produit scanné…)
+  useFocusEffect(reload);
+
+  const term = normalize(search.trim());
+  const visible = (items ?? []).filter((item) => !term || normalize(item.name).includes(term));
+  const fresh = visible.filter((item) => item.storage === "frais").sort((a, b) => compareExpiry(a.expires_at, b.expires_at));
+  // Une ligne de congélateur vidée (tout a été décongelé) n'a plus d'intérêt
+  const frozen = visible.filter((item) => item.storage === "congelateur" && Number(item.quantity) > 0).sort((a, b) => compareExpiry(a.expires_at, b.expires_at));
+  const inStock = (items ?? []).filter((item) => Number(item.quantity) > 0);
+  const priority = (items ?? [])
+    .filter((item) => item.storage === "frais" && Number(item.quantity) > 0)
+    .map((item) => ({ item, state: freshness(item.expires_at, today, item.date_type) }))
+    .filter(({ state }) => state.expired || state.tone === "warning")
+    .sort((a, b) => compareExpiry(a.item.expires_at, b.item.expires_at));
+  const groups = groupBy(fresh, (item) => item.category || "Autres");
+  const shoppingGroups = groupBy(shopping ?? [], (item) => item.category || "Autres");
+
+  const segment = (value: Tab, label: string, wide: boolean) => {
+    const on = tab === value;
+    return (
+      <Pressable
+        onPress={() => pickTab(value)}
+        accessibilityRole="tab"
+        accessibilityState={{ selected: on }}
+        aria-selected={on}
+        style={[s.segment, wide ? { flex: 1 } : { paddingHorizontal: 20 }, on && s.segmentOn]}
+      >
+        <Text numberOfLines={1} style={[s.segmentText, on && s.segmentTextOn]}>{label}</Text>
+      </Pressable>
+    );
   };
 
-  // À consommer en priorité : périmés ou expirant dans les prochains jours, du plus urgent au moins urgent
-  const urgent = pantryItems
-    .map((item) => ({ item, info: expiryInfo(item.expires_at, today) }))
-    .filter(({ item, info }) => Number(item.quantity) > 0 && (info.status === "expired" || info.status === "soon"))
-    .sort((a, b) => compareExpiry(a.item.expires_at, b.item.expires_at));
-
-  // Group pantry by category (dans chaque catégorie : dates les plus proches d'abord)
-  const grouped = [...pantryItems].sort((a, b) => compareExpiry(a.expires_at, b.expires_at)).reduce((acc, item) => {
-    const cat = item.category || "Autre";
-    if (!acc[cat]) acc[cat] = [];
-    acc[cat].push(item);
-    return acc;
-  }, {} as Record<string, PantryItem[]>);
-
-  // Group missing by recipe
-  const missingByRecipe = missingItems.reduce((acc, item) => {
-    if (!acc[item.recipe_name]) acc[item.recipe_name] = [];
-    acc[item.recipe_name].push(item);
-    return acc;
-  }, {} as Record<string, MissingIngredient[]>);
-
   return (
-    <SafeAreaView style={s.container}>
-      <ScrollView showsVerticalScrollIndicator={false} contentContainerStyle={{ paddingBottom: TAB_BAR_SPACE }}>
-        {/* Header */}
+    <SafeAreaView style={s.container} edges={["top"]}>
+      <ScrollView
+        contentContainerStyle={s.content}
+        showsVerticalScrollIndicator={false}
+        keyboardShouldPersistTaps="handled"
+        refreshControl={<RefreshControl refreshing={refreshing} onRefresh={() => { setRefreshing(true); reload(); }} tintColor={colors.primary[500]} />}
+      >
         <View style={s.header}>
-          <Text style={s.title}>Garde-manger</Text>
-          <Text style={s.subtitle}>{pantryItems.length} aliments</Text>
+          <View style={{ flex: 1, gap: 2 }}>
+            <Text style={s.title} accessibilityRole="header">Garde-manger</Text>
+            <Text style={s.subtitle}>{items === null ? "…" : `${inStock.length} aliment${inStock.length > 1 ? "s" : ""} en stock`}</Text>
+          </View>
+          <Pressable onPress={() => setAdding(true)} accessibilityLabel="Ajouter un aliment" accessibilityRole="button" style={({ pressed }) => [s.add, pressed && { transform: [{ scale: 0.95 }] }]}>
+            <Ionicons name="add" size={22} color={colors.white} />
+          </Pressable>
         </View>
 
-        {/* Tabs */}
-        <View style={s.tabRow}>
-          <TouchableOpacity
-            style={[s.tab, tab === "pantry" && s.tabActive]}
-            onPress={() => setTab("pantry")}
-          >
-            <Text style={[s.tabText, tab === "pantry" && s.tabTextActive]}>Mes aliments</Text>
-          </TouchableOpacity>
-          <TouchableOpacity
-            style={[s.tab, tab === "missing" && s.tabMissingActive]}
-            onPress={() => setTab("missing")}
-          >
-            <Text style={[s.tabText, tab === "missing" && s.tabTextActive]}>Manquants</Text>
-            {missingItems.length > 0 && (
-              <View style={s.badge}>
-                <Text style={s.badgeText}>{missingItems.length}</Text>
+        <View style={s.segments} accessibilityRole="tablist" accessibilityLabel="Affichage">
+          {segment("stock", "En stock", false)}
+          {segment("courses", `À acheter cette semaine${shopping ? ` · ${shopping.length}` : ""}`, true)}
+        </View>
+
+        {tab === "stock" ? (
+          <>
+            <View style={s.search}>
+              <Ionicons name="search" size={18} color={colors.muted} />
+              <TextInput
+                accessibilityLabel="Rechercher dans le garde-manger"
+                value={search}
+                onChangeText={setSearch}
+                placeholder="Rechercher un aliment"
+                placeholderTextColor={colors.muted}
+                style={s.searchInput}
+                returnKeyType="search"
+                clearButtonMode="while-editing"
+              />
+            </View>
+
+            {!term && priority.length > 0 && (
+              <View style={s.priority}>
+                <Text style={s.priorityTitle} accessibilityRole="header">À consommer en priorité</Text>
+                {priority.map(({ item, state }, index) => {
+                  const action = priorityAction(state, item.date_type);
+                  return (
+                    <View key={item.id} style={[{ gap: 8 }, index > 0 && s.priorityBorder]}>
+                      <View style={s.priorityRow}>
+                        <Text style={s.priorityName}>{item.name} · {amount(item.quantity, item.unit)}</Text>
+                        <Text style={[s.priorityState, { color: state.tone === "danger" ? colors.red[700] : state.tone === "ok" ? colors.primary[700] : colors.accent[700] }]}>
+                          {state.label}
+                        </Text>
+                      </View>
+                      <Pressable
+                        onPress={() => (action.recipe ? router.push("/suggestions-recettes") : setSelected(item))}
+                        accessibilityRole={action.recipe ? "link" : "button"}
+                        style={s.priorityAction}
+                      >
+                        <Text style={s.priorityActionText}>{action.label}</Text>
+                      </Pressable>
+                    </View>
+                  );
+                })}
               </View>
             )}
-          </TouchableOpacity>
-        </View>
 
-        {urgent.length > 0 && (
-          <View style={s.urgentCard}>
-            <View style={{ flexDirection: "row", alignItems: "center", gap: 6 }}>
-              <Ionicons name="alert-circle" size={18} color={colors.orange[700]} />
-              <Text style={s.urgentTitle}>À consommer en priorité</Text>
-            </View>
-            {urgent.map(({ item, info }) => (
-              <View key={item.id} style={s.urgentRow}>
-                <Text style={s.urgentName}>{item.name}</Text>
-                <Text style={[s.urgentLabel, { color: EXPIRY_COLORS[info.status].text, backgroundColor: EXPIRY_COLORS[info.status].background }]}>
-                  {info.label}
-                </Text>
+            {items === null ? (
+              <View style={{ gap: 8 }} accessibilityLabel="Chargement">
+                {[0, 1, 2].map((i) => <View key={i} style={s.skeleton} />)}
               </View>
-            ))}
-            <Text style={s.urgentHint}>Les suggestions de recettes mettent en avant celles qui les utilisent (hors produits périmés).</Text>
-          </View>
-        )}
-
-        {/* Recipe suggestions */}
-        <View style={s.suggestCard}>
-          <View style={s.suggestHeader}>
-            <View style={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
-              <Ionicons name="bulb-outline" size={20} color={colors.primary[600]} />
-              <Text style={s.suggestTitle}>Suggestions de recettes</Text>
-            </View>
-            <TouchableOpacity onPress={() => setShowFilter(!showFilter)}>
-              <Ionicons name="options-outline" size={20} color={colors.primary[600]} />
-            </TouchableOpacity>
-          </View>
-
-          {showFilter && (
-            <View style={s.filterRow}>
-              <Text style={s.filterLabel}>Aliments manquants autorisés :</Text>
-              <View style={s.filterBtns}>
-                {[0, 1, 2, 3, 4, 5].map((n) => (
-                  <TouchableOpacity
-                    key={n}
-                    style={[s.filterBtn, filterMissing === n && s.filterBtnActive]}
-                    onPress={() => setFilterMissing(n)}
-                  >
-                    <Text style={[s.filterBtnText, filterMissing === n && { color: colors.white }]}>
-                      {n}
-                    </Text>
-                  </TouchableOpacity>
-                ))}
+            ) : visible.length === 0 ? (
+              <View style={s.empty}>
+                <Text style={s.emptyTitle}>{term ? "Aucun aliment ne correspond." : "Votre garde-manger est vide."}</Text>
+                {!term && <Text style={[s.subtitle, { textAlign: "center" }]}>Ajoutez un aliment avec le bouton + ou scannez un produit.</Text>}
               </View>
-            </View>
-          )}
-
-          <TouchableOpacity
-            style={s.suggestBtn}
-            onPress={() =>
-              router.push({ pathname: "/suggestions-recettes", params: { maxMissing: String(filterMissing) } })
-            }
-          >
-            <Text style={s.suggestBtnText}>
-              Voir les recettes ({filterMissing} manquant{filterMissing !== 1 ? "s" : ""} max)
-            </Text>
-          </TouchableOpacity>
-        </View>
-
-        {/* Content */}
-        {tab === "pantry" ? (
-          Object.keys(grouped).length > 0 ? (
-            Object.entries(grouped).map(([category, items]) => (
-              <View key={category} style={s.group}>
-                <Text style={s.groupTitle}>{category}</Text>
-                <View style={s.groupCard}>
-                  {items.map((item, idx) => (
-                    <View
-                      key={item.id}
-                      style={[s.itemRow, idx < items.length - 1 && s.itemBorder]}
-                    >
-                      <View style={{ flex: 1 }}>
-                        <Text style={s.itemName}>{item.name}</Text>
-                        <Text style={s.itemInfo}>
-                          {item.quantity} {item.unit} · {item.calories ?? "?"} kcal/100g
-                        </Text>
-                        <PantryExpiry key={item.expires_at ?? "none"} id={item.id} name={item.name} expiresAt={item.expires_at} today={today} onSaved={loadData} />
-                      </View>
-                      <TouchableOpacity onPress={() => removeItem(item.id)} accessibilityLabel={`Retirer ${item.name} du garde-manger`} hitSlop={8}>
-                        <Ionicons name="trash-outline" size={18} color={colors.red[400]} />
-                      </TouchableOpacity>
-                    </View>
-                  ))}
-                </View>
-              </View>
-            ))
-          ) : (
-            <View style={s.emptyCard}>
-              <Ionicons name="basket-outline" size={36} color={colors.gray[300]} />
-              <Text style={s.emptyText}>Votre garde-manger est vide</Text>
-              <Text style={s.emptyHint}>Utilisez le scanner pour ajouter des produits</Text>
-            </View>
-          )
-        ) : Object.keys(missingByRecipe).length > 0 ? (
-          Object.entries(missingByRecipe).map(([recipeName, items]) => (
-            <View key={recipeName} style={s.group}>
-              <Text style={s.groupTitle}>Pour : {recipeName}</Text>
-              <View style={s.groupCard}>
-                {items.map((item, idx) => (
-                  <View key={`${item.id}-${idx}`} style={[s.itemRow, idx < items.length - 1 && s.itemBorder]}>
-                    <Ionicons name="alert-circle" size={16} color={colors.accent[500]} style={{ marginRight: 10 }} />
-                    <View style={{ flex: 1 }}>
-                      <Text style={s.itemName}>{item.name}</Text>
-                      <Text style={s.itemInfo}>{item.quantity} {item.unit}</Text>
+            ) : (
+              <>
+                {Object.entries(groups).map(([category, lines]) => (
+                  <View key={category} style={s.group}>
+                    <Text style={s.groupTitle} accessibilityRole="header">{category}</Text>
+                    <View style={s.list}>
+                      {lines.map((item, index) => <PantryRow key={item.id} item={item} today={today} first={index === 0} onOpen={() => setSelected(item)} />)}
                     </View>
                   </View>
                 ))}
-              </View>
-            </View>
-          ))
+                {frozen.length > 0 && (
+                  <View style={s.group}>
+                    <View style={{ flexDirection: "row", alignItems: "center", gap: 6, paddingHorizontal: 4 }}>
+                      <Ionicons name="snow-outline" size={14} color={colors.muted} />
+                      <Text style={[s.groupTitle, { paddingHorizontal: 0 }]} accessibilityRole="header">Congélateur</Text>
+                    </View>
+                    <View style={s.list}>
+                      {frozen.map((item, index) => <PantryRow key={item.id} item={item} today={today} first={index === 0} onOpen={() => setSelected(item)} />)}
+                    </View>
+                  </View>
+                )}
+              </>
+            )}
+          </>
         ) : (
-          <View style={s.emptyCard}>
-            <Ionicons name="checkmark-circle" size={36} color={colors.primary[500]} />
-            <Text style={[s.emptyText, { color: colors.primary[600] }]}>
-              Vous avez tout ce qu'il vous faut !
+          <>
+            <Text style={[s.subtitle, { paddingHorizontal: 4 }]}>
+              Pour les repas encore à manger cette semaine, une fois le garde-manger (frais et congelé) déduit.
             </Text>
-          </View>
+            {shopping === null ? (
+              <View style={[s.skeleton, { height: 128 }]} accessibilityLabel="Chargement" />
+            ) : shopping.length === 0 ? (
+              <View style={s.empty}><Text style={s.emptyTitle}>Rien à acheter pour les repas prévus.</Text></View>
+            ) : (
+              Object.entries(shoppingGroups).map(([category, lines]) => (
+                <View key={category} style={s.group}>
+                  <Text style={s.groupTitle} accessibilityRole="header">{category}</Text>
+                  <View style={s.list}>
+                    {lines.map((line, index) => (
+                      <View key={`${line.id}-${line.unit}`} style={[s.row, index > 0 && s.rowBorder]}>
+                        <Text style={[s.rowName, { flex: 1 }]}>{line.name}</Text>
+                        <Text style={s.rowAmount}>{amount(line.to_buy, line.unit)}</Text>
+                      </View>
+                    ))}
+                  </View>
+                </View>
+              ))
+            )}
+            <Pressable onPress={() => router.push("/pense-bete")} accessibilityRole="button" style={s.memo}>
+              <Ionicons name="clipboard-outline" size={18} color={colors.white} />
+              <Text style={s.memoText}>Ouvrir le pense-bête</Text>
+            </Pressable>
+          </>
         )}
-
-        <View style={{ height: 24 }} />
       </ScrollView>
+
+      <PantryItemSheet item={selected} today={today} onClose={() => setSelected(null)} onChanged={changed} />
+      <AddPantrySheet open={adding} today={today} onClose={() => setAdding(false)} onAdded={changed} />
+      <Toast message={toast} onDismiss={dismissToast} />
     </SafeAreaView>
   );
 }
 
+function PantryRow({ item, today, first, onOpen }: { item: PantryLine; today: string; first: boolean; onOpen: () => void }) {
+  const state = freshness(item.expires_at, today, item.date_type);
+  const empty = Number(item.quantity) <= 0;
+  const subtitle = empty
+    ? "Épuisé"
+    : state.label || (item.expires_at ? "" : item.storage === "congelateur" ? "Sans date" : "Ajouter une date");
+  const tone = empty ? s.rowMeta
+    : state.tone === "danger" ? [s.rowMeta, s.rowMetaStrong, { color: colors.red[700] }]
+    : state.tone === "warning" ? [s.rowMeta, s.rowMetaStrong, { color: colors.accent[700] }]
+    : s.rowMeta;
+  return (
+    <Pressable
+      onPress={onOpen}
+      accessibilityRole="button"
+      accessibilityLabel={`${item.name}, ${amount(item.quantity, item.unit)}${subtitle ? `, ${subtitle}` : ""}`}
+      style={({ pressed }) => [s.row, { minHeight: 64 }, !first && s.rowBorder, pressed && { backgroundColor: colors.warm[50] }, empty && { opacity: 0.6 }]}
+    >
+      <View style={{ flex: 1, gap: 2 }}>
+        <Text style={s.rowName} numberOfLines={1}>{item.name}</Text>
+        {subtitle ? <Text style={tone}>{subtitle}</Text> : null}
+      </View>
+      <Text style={s.rowAmount}>{amount(item.quantity, item.unit)}</Text>
+    </Pressable>
+  );
+}
+
 const s = StyleSheet.create({
-  container: { flex: 1, backgroundColor: colors.gray[50] },
-  header: { paddingHorizontal: 20, paddingTop: 16, paddingBottom: 4 },
-  title: { fontSize: 22, fontWeight: "bold", color: colors.gray[900] },
-  subtitle: { fontSize: 14, color: colors.gray[500], marginTop: 2 },
-  tabRow: { flexDirection: "row", gap: 10, marginHorizontal: 20, marginTop: 12 },
-  tab: { flex: 1, paddingVertical: 10, borderRadius: 12, backgroundColor: colors.gray[100], alignItems: "center", flexDirection: "row", justifyContent: "center", gap: 4 },
-  tabActive: { backgroundColor: colors.primary[500] },
-  tabMissingActive: { backgroundColor: colors.accent[500] },
-  tabText: { fontSize: 13, fontWeight: "600", color: colors.gray[600] },
-  tabTextActive: { color: colors.white },
-  badge: { backgroundColor: colors.red[500], width: 20, height: 20, borderRadius: 10, justifyContent: "center", alignItems: "center" },
-  badgeText: { color: colors.white, fontSize: 10, fontWeight: "bold" },
-  urgentCard: { marginHorizontal: 20, marginTop: 16, backgroundColor: colors.orange[50], borderRadius: 16, padding: 16, borderWidth: 1, borderColor: colors.orange[100], gap: 6 },
-  urgentTitle: { fontSize: 14, fontWeight: "700", color: colors.orange[700] },
-  urgentRow: { flexDirection: "row", alignItems: "center", justifyContent: "space-between", gap: 8 },
-  urgentName: { flex: 1, fontSize: 13, color: colors.gray[900] },
-  urgentLabel: { fontSize: 11, fontWeight: "600", borderRadius: 6, paddingHorizontal: 6, paddingVertical: 2, overflow: "hidden" },
-  urgentHint: { fontSize: 11, color: colors.orange[700], marginTop: 2 },
-  suggestCard: { marginHorizontal: 20, marginTop: 16, backgroundColor: colors.primary[50], borderRadius: 16, padding: 16, borderWidth: 1, borderColor: colors.primary[200] },
-  suggestHeader: { flexDirection: "row", justifyContent: "space-between", alignItems: "center" },
-  suggestTitle: { fontSize: 13, fontWeight: "600", color: colors.primary[700] },
-  filterRow: { marginTop: 12 },
-  filterLabel: { fontSize: 11, color: colors.primary[600], marginBottom: 8 },
-  filterBtns: { flexDirection: "row", gap: 8 },
-  filterBtn: { width: 36, height: 36, borderRadius: 10, borderWidth: 1, borderColor: colors.gray[200], backgroundColor: colors.white, justifyContent: "center", alignItems: "center" },
-  filterBtnActive: { backgroundColor: colors.primary[500], borderColor: colors.primary[500] },
-  filterBtnText: { fontSize: 13, fontWeight: "600", color: colors.gray[600] },
-  suggestBtn: { backgroundColor: colors.primary[500], borderRadius: 12, paddingVertical: 12, alignItems: "center", marginTop: 12 },
-  suggestBtnText: { color: colors.white, fontSize: 13, fontWeight: "700" },
-  group: { marginHorizontal: 20, marginTop: 16 },
-  groupTitle: { fontSize: 12, fontWeight: "600", color: colors.gray[500], marginBottom: 6 },
-  groupCard: { backgroundColor: colors.white, borderRadius: 14, overflow: "hidden", shadowColor: "#000", shadowOpacity: 0.03, shadowRadius: 4, elevation: 1 },
-  itemRow: { flexDirection: "row", alignItems: "center", padding: 14 },
-  itemBorder: { borderBottomWidth: 1, borderBottomColor: colors.gray[100] },
-  itemName: { fontSize: 14, fontWeight: "600", color: colors.gray[900] },
-  itemInfo: { fontSize: 11, color: colors.gray[500], marginTop: 2 },
-  emptyCard: { marginHorizontal: 20, marginTop: 20, backgroundColor: colors.white, borderRadius: 16, padding: 32, alignItems: "center" },
-  emptyText: { fontSize: 14, color: colors.gray[500], marginTop: 8 },
-  emptyHint: { fontSize: 12, color: colors.gray[400], marginTop: 4 },
+  container: { flex: 1, backgroundColor: colors.warm[50] },
+  content: { paddingHorizontal: 20, paddingTop: 12, paddingBottom: TAB_BAR_SPACE, gap: 18 },
+  header: { flexDirection: "row", alignItems: "flex-end", gap: 12 },
+  title: { fontFamily: fonts.display, fontSize: 30, color: colors.ink, letterSpacing: -0.5 },
+  subtitle: { fontFamily: fonts.regular, fontSize: 13, color: colors.muted, lineHeight: 19 },
+  add: { width: 44, height: 44, borderRadius: 22, backgroundColor: colors.primary[500], alignItems: "center", justifyContent: "center" },
+  segments: { flexDirection: "row", gap: 4, borderRadius: 999, backgroundColor: colors.warm[200], padding: 4 },
+  segment: { height: 40, borderRadius: 999, alignItems: "center", justifyContent: "center", paddingHorizontal: 12 },
+  segmentOn: { backgroundColor: colors.white, shadowColor: colors.ink, shadowOpacity: 0.08, shadowRadius: 6, shadowOffset: { width: 0, height: 2 }, elevation: 2 },
+  segmentText: { fontFamily: fonts.medium, fontSize: 14, color: colors.muted },
+  segmentTextOn: { fontFamily: fonts.semibold, color: colors.ink },
+  search: { height: 48, borderRadius: 999, backgroundColor: colors.white, flexDirection: "row", alignItems: "center", gap: 10, paddingHorizontal: 16 },
+  searchInput: { flex: 1, fontFamily: fonts.regular, fontSize: 16, color: colors.ink, paddingVertical: 0 },
+  priority: { backgroundColor: colors.accent[100], borderRadius: 24, padding: 16, gap: 10 },
+  priorityTitle: { fontFamily: fonts.semibold, fontSize: 15, color: colors.accent[800] },
+  priorityBorder: { borderTopWidth: 1, borderTopColor: colors.accent[200], paddingTop: 10 },
+  priorityRow: { flexDirection: "row", alignItems: "baseline", justifyContent: "space-between", gap: 12 },
+  priorityName: { flex: 1, fontFamily: fonts.regular, fontSize: 14, color: colors.ink },
+  priorityState: { fontFamily: fonts.semibold, fontSize: 14 },
+  priorityAction: { alignSelf: "flex-start", height: 36, borderRadius: 999, backgroundColor: colors.white, paddingHorizontal: 14, justifyContent: "center" },
+  priorityActionText: { fontFamily: fonts.semibold, fontSize: 13, color: colors.accent[800] },
+  skeleton: { height: 64, borderRadius: 20, backgroundColor: colors.white, opacity: 0.7 },
+  empty: { backgroundColor: colors.white, borderRadius: 24, padding: 24, alignItems: "center", gap: 4 },
+  emptyTitle: { fontFamily: fonts.semibold, fontSize: 15, color: colors.ink, textAlign: "center" },
+  group: { gap: 8 },
+  groupTitle: { fontFamily: fonts.semibold, fontSize: 13, color: colors.muted, paddingHorizontal: 4 },
+  list: { backgroundColor: colors.white, borderRadius: 20, overflow: "hidden" },
+  row: { flexDirection: "row", alignItems: "center", gap: 12, paddingHorizontal: 16, paddingVertical: 14 },
+  rowBorder: { borderTopWidth: 1, borderTopColor: colors.warm[100] },
+  rowName: { fontFamily: fonts.semibold, fontSize: 15, color: colors.ink },
+  rowMeta: { fontFamily: fonts.regular, fontSize: 12, color: colors.muted },
+  rowMetaStrong: { fontFamily: fonts.semibold },
+  rowAmount: { fontFamily: fonts.semibold, fontSize: 15, color: colors.ink, ...numeric },
+  memo: { height: 48, borderRadius: 999, backgroundColor: colors.ink, flexDirection: "row", alignItems: "center", justifyContent: "center", gap: 8 },
+  memoText: { fontFamily: fonts.semibold, fontSize: 15, color: colors.white },
 });

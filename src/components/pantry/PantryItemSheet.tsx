@@ -78,10 +78,11 @@ function PantryItemForm({ item, today, onClose, onChanged }: {
   const changed = quantityValid && (quantity !== Number(item.quantity) || (expiresAt || null) !== item.expires_at || dateType !== item.date_type);
   const freezeDate = format(moveMonths === 12 ? addYears(parseISO(today), 1) : addMonths(parseISO(today), moveMonths), "yyyy-MM-dd");
 
-  const run = async (work: () => Promise<Response>, success: string, update?: PantryUpdate) => {
+  const run = async (work: () => Promise<Response>, success: string, update?: PantryUpdate, before?: () => Promise<void>) => {
     setBusy(true);
     setError("");
     try {
+      await before?.();
       const res = await work();
       const data = await res.json().catch(() => ({}));
       if (!res.ok) throw new Error(data.error || data.errors?.[0]?.message || "L’opération n’a pas abouti.");
@@ -100,13 +101,25 @@ function PantryItemForm({ item, today, onClose, onChanged }: {
     body: JSON.stringify({ id: item.id, quantity, expires_at: expiresAt || null, date_type: dateType }),
   }), `${item.name} mis à jour.`, { id: item.id, next: { quantity, expires_at: expiresAt || null, date_type: dateType } });
 
+  // La date et son type choisis dans la fiche sont enregistrés avant de congeler : le serveur s'appuie sur eux
+  const saveDate = async () => {
+    if ((expiresAt || null) === item.expires_at && dateType === item.date_type) return;
+    const res = await fetch(apiUrl("/api/pantry"), {
+      method: "PATCH",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ id: item.id, expires_at: expiresAt || null, date_type: dateType }),
+    });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) throw new Error(data.error || data.errors?.[0]?.message || "La date n’a pas pu être enregistrée.");
+  };
+
   const moveTo = () => run(() => fetch(apiUrl("/api/pantry/move"), {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({ id: item.id, quantity: moveAmount, to: frozen ? "frais" : "congelateur", today, ...(frozen ? {} : { expires_at: freezeDate }) }),
   }), frozen
     ? `${shown(moveAmount)} ${unit(moveAmount)} de ${item.name} décongelés : à consommer sous ${THAWED_DAYS} jours.`
-    : `${shown(moveAmount)} ${unit(moveAmount)} de ${item.name} au congélateur.`);
+    : `${shown(moveAmount)} ${unit(moveAmount)} de ${item.name} au congélateur.`, undefined, saveDate);
 
   const remove = () => run(() => fetch(apiUrl(`/api/pantry?id=${item.id}`), { method: "DELETE" }), `${item.name} retiré du garde-manger.`, { id: item.id, next: null });
 
