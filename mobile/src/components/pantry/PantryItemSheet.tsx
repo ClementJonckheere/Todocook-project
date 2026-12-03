@@ -1,0 +1,339 @@
+import { useState } from "react";
+import { View, Text, TextInput, Pressable, StyleSheet } from "react-native";
+import { useRouter } from "expo-router";
+import { Ionicons } from "@expo/vector-icons";
+import * as Haptics from "expo-haptics";
+import { addMonths, addYears, format, parseISO } from "date-fns";
+import { apiRequest, apiUrl } from "../../lib/api";
+import { freshness, FREEZER_MONTHS, THAWED_DAYS, type DateType } from "../../lib/expiry";
+import { toDisplayDate, toIsoDate } from "../../lib/date-input";
+import { unitLabel } from "../../lib/units";
+import { BottomSheet } from "../ui/BottomSheet";
+import { colors } from "../../theme/colors";
+import { fonts, numeric } from "../../theme/typography";
+
+export interface PantryLine {
+  id: number;
+  ingredient_id: number;
+  name: string;
+  category: string | null;
+  quantity: number;
+  unit: string;
+  expires_at: string | null;
+  date_type: DateType;
+  storage: "frais" | "congelateur";
+}
+
+/** Changement à refléter tout de suite dans la liste : valeurs modifiées, ou null si retiré. */
+export type PantryUpdate = { id: number; next: Partial<PantryLine> | null };
+
+export const parseAmount = (text: string) => Number(text.trim().replace(",", "."));
+export const shown = (value: number) => (Math.round(value * 1000) / 1000).toLocaleString("fr-FR");
+export const decimalInput = (text: string) => text.replace(/[^0-9.,]/g, "").slice(0, 8);
+/** Saisie JJ/MM/AAAA : les barres s'ajoutent toutes seules. */
+export const dateInput = (text: string) => {
+  const digits = text.replace(/\D/g, "").slice(0, 8);
+  return [digits.slice(0, 2), digits.slice(2, 4), digits.slice(4)].filter(Boolean).join("/");
+};
+
+export const TONES = {
+  danger: { backgroundColor: colors.red[50], color: colors.red[700] },
+  warning: { backgroundColor: colors.accent[100], color: colors.accent[800] },
+  ok: { backgroundColor: colors.primary[100], color: colors.primary[700] },
+};
+
+/**
+ * Fiche d'un aliment du garde-manger : quantité, date et type de date (DLC/DDM), congeler une partie
+ * (ou la décongeler), une recette qui l'utilise, retirer du stock.
+ */
+export function PantryItemSheet({ item, today, onClose, onChanged }: {
+  item: PantryLine | null;
+  today: string;
+  onClose: () => void;
+  onChanged: (message: string, update?: PantryUpdate) => void;
+}) {
+  return (
+    <BottomSheet open={item !== null} title={item ? (item.storage === "congelateur" ? `${item.name} · congelé` : item.name) : "Aliment"} onClose={onClose}>
+      {/* Clé : la fiche repart des valeurs de l'aliment à chaque ouverture */}
+      {item && <PantryItemForm key={`${item.id}-${item.quantity}-${item.expires_at}-${item.date_type}`} item={item} today={today} onClose={onClose} onChanged={onChanged} />}
+    </BottomSheet>
+  );
+}
+
+function PantryItemForm({ item, today, onClose, onChanged }: {
+  item: PantryLine;
+  today: string;
+  onClose: () => void;
+  onChanged: (message: string, update?: PantryUpdate) => void;
+}) {
+  const router = useRouter();
+  const frozen = item.storage === "congelateur";
+  const stock = Number(item.quantity);
+  const [quantityText, setQuantityText] = useState(shown(stock));
+  const [dateText, setDateText] = useState(toDisplayDate(item.expires_at));
+  const [dateType, setDateType] = useState<DateType>(item.date_type);
+  const [moveOpen, setMoveOpen] = useState(false);
+  const [moveText, setMoveText] = useState(shown(frozen ? stock : Math.min(stock, Math.round(stock / 2))));
+  const [moveMonths, setMoveMonths] = useState(FREEZER_MONTHS);
+  const [confirmRemove, setConfirmRemove] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+
+  const quantity = parseAmount(quantityText);
+  const quantityValid = quantityText.trim() !== "" && Number.isFinite(quantity) && quantity >= 0 && quantity <= 100000;
+  // Date vide = sans date ; une saisie incomplète ou impossible (31/02) bloque l'enregistrement
+  const expiresAt = dateText.trim() === "" ? null : toIsoDate(dateText);
+  const dateValid = dateText.trim() === "" || expiresAt !== null;
+  const unit = (value: number) => unitLabel(item.unit, value);
+  const state = freshness(expiresAt, today, dateType);
+  const moveAmount = parseAmount(moveText);
+  const moveValid = Number.isFinite(moveAmount) && moveAmount > 0 && moveAmount <= stock;
+  const changed = quantityValid && dateValid && (quantity !== stock || expiresAt !== item.expires_at || dateType !== item.date_type);
+  const freezeDate = format(moveMonths === 12 ? addYears(parseISO(today), 1) : addMonths(parseISO(today), moveMonths), "yyyy-MM-dd");
+  const canMove = (frozen || state.canFreeze) && stock > 0 && dateValid;
+
+  const run = async (path: string, init: RequestInit, success: string, update?: PantryUpdate, before?: () => Promise<void>) => {
+    setBusy(true);
+    setError("");
+    try {
+      await before?.();
+      const res = await apiRequest(apiUrl(path), init);
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(data.error || data.errors?.[0]?.message || "L’opération n’a pas abouti.");
+      Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success).catch(() => undefined);
+      onChanged(success, update);
+      onClose();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "L’opération n’a pas abouti.");
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const save = () => run("/api/pantry", {
+    method: "PATCH",
+    body: JSON.stringify({ id: item.id, quantity, expires_at: expiresAt, date_type: dateType }),
+  }, `${item.name} mis à jour.`, { id: item.id, next: { quantity, expires_at: expiresAt, date_type: dateType } });
+
+  // La date et son type choisis dans la fiche sont enregistrés avant de congeler : le serveur s'appuie sur eux
+  const saveDate = async () => {
+    if (expiresAt === item.expires_at && dateType === item.date_type) return;
+    const res = await apiRequest(apiUrl("/api/pantry"), { method: "PATCH", body: JSON.stringify({ id: item.id, expires_at: expiresAt, date_type: dateType }) });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) throw new Error(data.error || data.errors?.[0]?.message || "La date n’a pas pu être enregistrée.");
+  };
+
+  const moveTo = () => run("/api/pantry/move", {
+    method: "POST",
+    body: JSON.stringify({ id: item.id, quantity: moveAmount, to: frozen ? "frais" : "congelateur", today, ...(frozen ? {} : { expires_at: freezeDate }) }),
+  }, frozen
+    ? `${shown(moveAmount)} ${unit(moveAmount)} de ${item.name} décongelés : à consommer sous ${THAWED_DAYS} jours.`
+    : `${shown(moveAmount)} ${unit(moveAmount)} de ${item.name} au congélateur.`, undefined, saveDate);
+
+  const remove = () => run(`/api/pantry?id=${item.id}`, { method: "DELETE" }, `${item.name} retiré du garde-manger.`, { id: item.id, next: null });
+
+  const moveHint = frozen
+    ? `Revient au frais, à consommer sous ${THAWED_DAYS} jours`
+    : stock <= 0 ? "Plus rien en stock"
+    : state.canFreeze ? "Une ligne au congélateur, avec sa propre date"
+    : dateType === "dlc" ? "Impossible : la date limite est dépassée"
+    : "Précisez d’abord le type de date";
+
+  const typeCard = (value: Exclude<DateType, null>, title: string, hint: string) => {
+    const on = dateType === value;
+    return (
+      <Pressable
+        accessibilityRole="radio"
+        accessibilityState={{ checked: on }}
+        aria-checked={on}
+        onPress={() => setDateType(on ? null : value)}
+        style={[s.typeCard, on && s.typeCardOn]}
+      >
+        <Text style={s.typeTitle}>{title}</Text>
+        <Text style={s.small}>{hint}</Text>
+      </Pressable>
+    );
+  };
+
+  return (
+    <View style={s.form}>
+      <View style={s.row}>
+        <Text style={s.label} nativeID="pantry-quantity">{frozen ? "Au congélateur" : "En stock"}</Text>
+        <View style={s.field}>
+          <TextInput
+            accessibilityLabel={frozen ? "Quantité au congélateur" : "Quantité en stock"}
+            keyboardType="decimal-pad"
+            value={quantityText}
+            onChangeText={(text) => setQuantityText(decimalInput(text))}
+            style={[s.input, { width: 72 }]}
+            selectTextOnFocus
+          />
+          <Text style={s.fieldUnit}>{unit(quantity)}</Text>
+        </View>
+      </View>
+
+      <View style={{ gap: 10 }}>
+        <View style={s.row}>
+          <Text style={s.label}>Date sur l’emballage</Text>
+          <View style={[s.field, !dateValid && s.fieldError]}>
+            <TextInput
+              accessibilityLabel="Date sur l’emballage, au format jour mois année"
+              keyboardType="number-pad"
+              placeholder="JJ/MM/AAAA"
+              placeholderTextColor={colors.warm[600]}
+              value={dateText}
+              onChangeText={(text) => setDateText(dateInput(text))}
+              style={[s.input, { width: 116, textAlign: "center" }]}
+            />
+          </View>
+        </View>
+        {!frozen && (
+          <View style={s.typeRow} accessibilityRole="radiogroup" accessibilityLabel="Type de date">
+            {typeCard("dlc", "À consommer jusqu’au", "DLC · produits frais")}
+            {typeCard("ddm", "De préférence avant", "DDM · se garde au-delà")}
+          </View>
+        )}
+        {!dateValid ? (
+          <Text style={[s.notice, TONES.danger]}>Date incomplète ou impossible : JJ/MM/AAAA.</Text>
+        ) : state.message ? (
+          <Text accessibilityRole="text" accessibilityLiveRegion="polite" style={[s.notice, TONES[state.tone]]}>{state.message}</Text>
+        ) : null}
+      </View>
+
+      <View style={s.panel}>
+        {!moveOpen ? (
+          <Pressable
+            disabled={!canMove}
+            onPress={() => setMoveOpen(true)}
+            accessibilityRole="button"
+            accessibilityState={{ disabled: !canMove }}
+            style={[s.panelRow, !canMove && { opacity: 0.55 }]}
+          >
+            <Ionicons name={frozen ? "sunny-outline" : "snow-outline"} size={20} color={colors.ink} />
+            <View style={{ flex: 1, gap: 2 }}>
+              <Text style={s.panelTitle}>{frozen ? "Sortir du congélateur" : "Congeler une partie"}</Text>
+              <Text style={s.small}>{moveHint}</Text>
+            </View>
+            <Ionicons name="chevron-forward" size={18} color={colors.muted} />
+          </Pressable>
+        ) : (
+          <View style={{ padding: 16, gap: 12 }}>
+            <View style={s.row}>
+              <Text style={s.label}>{frozen ? "Quantité à décongeler" : "Quantité à congeler"}</Text>
+              <View style={[s.field, s.fieldFocus]}>
+                <TextInput
+                  accessibilityLabel={frozen ? "Quantité à décongeler" : "Quantité à congeler"}
+                  keyboardType="decimal-pad"
+                  value={moveText}
+                  onChangeText={(text) => setMoveText(decimalInput(text))}
+                  style={[s.input, { width: 64 }]}
+                  selectTextOnFocus
+                />
+                <Text style={s.fieldUnit}>{unit(moveAmount)}</Text>
+              </View>
+            </View>
+            {!frozen && (
+              <View style={s.chips} accessibilityLabel="Conservation au congélateur">
+                {[{ months: 3, label: "3 mois" }, { months: 6, label: "6 mois" }, { months: 12, label: "1 an" }].map((option) => {
+                  const on = moveMonths === option.months;
+                  return (
+                    <Pressable key={option.months} onPress={() => setMoveMonths(option.months)} accessibilityRole="button" accessibilityState={{ selected: on }} aria-selected={on} style={[s.chip, on && s.chipOn]}>
+                      <Text style={[s.chipText, on && { color: colors.primary[700] }]}>{option.label}</Text>
+                    </Pressable>
+                  );
+                })}
+              </View>
+            )}
+            <Text style={s.moveSummary}>
+              {moveValid
+                ? frozen
+                  ? `Au frais : ${shown(moveAmount)} ${unit(moveAmount)}, à consommer sous ${THAWED_DAYS} jours.\nReste au congélateur : ${shown(stock - moveAmount)} ${unit(stock - moveAmount)}.`
+                  : `Au congélateur : ${shown(moveAmount)} ${unit(moveAmount)}, jusqu’au ${format(parseISO(freezeDate), "dd/MM/yyyy")}.\nReste au frais : ${shown(stock - moveAmount)} ${unit(stock - moveAmount)}, date inchangée.`
+                : `Entre 0 et ${shown(stock)} ${unit(stock)}.`}
+            </Text>
+            <View style={{ flexDirection: "row", gap: 8 }}>
+              <Pressable disabled={!moveValid || busy} onPress={moveTo} accessibilityRole="button" style={[s.primarySmall, (!moveValid || busy) && s.disabled]}>
+                <Text style={s.primaryText}>{frozen ? "Décongeler" : "Congeler"}{moveValid ? ` ${shown(moveAmount)} ${unit(moveAmount)}` : ""}</Text>
+              </Pressable>
+              <Pressable onPress={() => setMoveOpen(false)} accessibilityRole="button" style={s.ghost}>
+                <Text style={s.ghostText}>Annuler</Text>
+              </Pressable>
+            </View>
+          </View>
+        )}
+        <Pressable
+          onPress={() => { onClose(); router.push("/suggestions-recettes"); }}
+          accessibilityRole="link"
+          style={[s.panelRow, s.panelBorder]}
+        >
+          <Ionicons name="restaurant-outline" size={20} color={colors.ink} />
+          <Text style={[s.panelTitle, { flex: 1 }]}>Une recette avec {item.name.toLowerCase()}</Text>
+          <Ionicons name="chevron-forward" size={18} color={colors.muted} />
+        </Pressable>
+      </View>
+
+      {error ? <Text accessibilityRole="alert" style={[s.notice, TONES.danger]}>{error}</Text> : null}
+
+      <View style={{ gap: 6 }}>
+        <Pressable disabled={!changed || busy} onPress={save} accessibilityRole="button" style={[s.primary, (!changed || busy) && s.disabled]}>
+          <Text style={[s.primaryText, { fontSize: 16 }]}>Enregistrer</Text>
+        </Pressable>
+        {!confirmRemove ? (
+          <Pressable onPress={() => setConfirmRemove(true)} accessibilityRole="button" style={s.removeLink}>
+            <Text style={s.removeText}>Retirer du stock</Text>
+          </Pressable>
+        ) : (
+          <View style={s.confirm}>
+            <Text style={[s.small, { color: colors.ink, fontSize: 14, flexShrink: 1 }]}>Retirer {item.name.toLowerCase()} du garde-manger ?</Text>
+            <Pressable disabled={busy} onPress={remove} accessibilityRole="button" style={s.danger}>
+              <Text style={s.primaryText}>Retirer</Text>
+            </Pressable>
+            <Pressable onPress={() => setConfirmRemove(false)} accessibilityRole="button" style={s.ghost}>
+              <Text style={s.ghostText}>Non</Text>
+            </Pressable>
+          </View>
+        )}
+      </View>
+    </View>
+  );
+}
+
+export const sheetStyles = StyleSheet.create({
+  field: { height: 48, borderRadius: 14, backgroundColor: colors.white, borderWidth: 1.5, borderColor: colors.warm[400], paddingHorizontal: 12, flexDirection: "row", alignItems: "center", gap: 4 },
+  fieldFocus: { borderWidth: 2, borderColor: colors.primary[500] },
+  input: { fontFamily: fonts.semibold, fontSize: 16, color: colors.ink, textAlign: "right", paddingVertical: 0, outlineWidth: 0, ...numeric },
+  chip: { height: 40, borderRadius: 999, paddingHorizontal: 16, justifyContent: "center", backgroundColor: colors.white, borderWidth: 1.5, borderColor: colors.warm[300] },
+  chipOn: { backgroundColor: colors.primary[100], borderColor: colors.primary[500] },
+  chipText: { fontFamily: fonts.semibold, fontSize: 14, color: colors.ink },
+  primary: { height: 56, borderRadius: 999, backgroundColor: colors.primary[500], alignItems: "center", justifyContent: "center" },
+  primaryText: { fontFamily: fonts.semibold, fontSize: 14, color: colors.white },
+  disabled: { opacity: 0.5 },
+  ghost: { height: 44, borderRadius: 999, paddingHorizontal: 14, justifyContent: "center" },
+  ghostText: { fontFamily: fonts.semibold, fontSize: 14, color: colors.ink },
+  notice: { borderRadius: 16, paddingHorizontal: 14, paddingVertical: 10, fontFamily: fonts.medium, fontSize: 13, lineHeight: 19, overflow: "hidden" },
+  label: { fontFamily: fonts.semibold, fontSize: 15, color: colors.ink },
+});
+
+const s = StyleSheet.create({
+  ...sheetStyles,
+  form: { gap: 20, paddingBottom: 8 },
+  row: { flexDirection: "row", alignItems: "center", justifyContent: "space-between", gap: 12 },
+  fieldUnit: { fontFamily: fonts.medium, fontSize: 15, color: colors.muted },
+  fieldError: { borderColor: colors.red[600] },
+  small: { fontFamily: fonts.regular, fontSize: 12, color: colors.muted },
+  typeRow: { flexDirection: "row", gap: 8 },
+  typeCard: { flex: 1, minHeight: 64, borderRadius: 16, paddingHorizontal: 12, paddingVertical: 10, justifyContent: "center", gap: 2, backgroundColor: colors.white, borderWidth: 1.5, borderColor: colors.warm[300] },
+  typeCardOn: { backgroundColor: colors.primary[100], borderWidth: 2, borderColor: colors.primary[500] },
+  typeTitle: { fontFamily: fonts.semibold, fontSize: 14, color: colors.ink },
+  panel: { borderRadius: 20, backgroundColor: colors.warm[50], overflow: "hidden" },
+  panelRow: { minHeight: 64, flexDirection: "row", alignItems: "center", gap: 14, paddingHorizontal: 16, paddingVertical: 10 },
+  panelBorder: { borderTopWidth: 1, borderTopColor: colors.warm[200] },
+  panelTitle: { fontFamily: fonts.semibold, fontSize: 15, color: colors.ink },
+  chips: { flexDirection: "row", flexWrap: "wrap", gap: 8 },
+  moveSummary: { fontFamily: fonts.regular, fontSize: 13, lineHeight: 20, color: colors.muted },
+  primarySmall: { flex: 1, height: 44, borderRadius: 999, backgroundColor: colors.primary[500], alignItems: "center", justifyContent: "center" },
+  removeLink: { height: 44, alignItems: "center", justifyContent: "center" },
+  removeText: { fontFamily: fonts.semibold, fontSize: 14, color: colors.red[700] },
+  confirm: { flexDirection: "row", alignItems: "center", justifyContent: "center", gap: 8, paddingVertical: 4 },
+  danger: { height: 40, borderRadius: 999, backgroundColor: colors.red[700], paddingHorizontal: 16, justifyContent: "center" },
+});
