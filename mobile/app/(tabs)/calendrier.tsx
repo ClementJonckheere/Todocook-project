@@ -58,12 +58,12 @@ export default function PlanningScreen() {
       })
       .catch(() => { if (active) setData({ week: weekStart, meals: [] }); })
       .finally(() => { if (active) setRefreshing(false); });
-    apiRequest(apiUrl(`/api/shopping-list?startDate=${weekStart}&endDate=${weekEnd}`))
+    apiRequest(apiUrl(`/api/shopping-list?startDate=${weekStart}&endDate=${weekEnd}&today=${today}`))
       .then((res) => (res.ok ? res.json() : []))
       .then((items) => { if (active) setToBuy({ week: weekStart, count: Array.isArray(items) ? items.length : 0 }); })
       .catch(() => undefined);
     return () => { active = false; };
-  }, [weekStart, weekEnd, revision]);
+  }, [weekStart, weekEnd, revision, today]);
 
   // Recharge en revenant sur l'onglet (repas mangé depuis l'accueil…)
   useFocusEffect(reload);

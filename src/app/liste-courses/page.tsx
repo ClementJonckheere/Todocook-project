@@ -8,6 +8,7 @@ import {
 import { format, addDays, startOfWeek, addWeeks, subWeeks } from "date-fns";
 import { fr } from "date-fns/locale";
 import { apiUrl } from "@/lib/api";
+import { useToday } from "@/lib/use-today";
 
 interface ShoppingItem {
   id: number;
@@ -17,10 +18,13 @@ interface ShoppingItem {
   total_needed: number;
   in_pantry: number;
   to_buy: number;
+  /** Une date dépassée de type inconnu au garde-manger : le stock n'est pas compté */
+  to_check?: boolean;
 }
 
 export default function ListeCoursesPage() {
   const router = useRouter();
+  const today = useToday();
   const [currentWeek, setCurrentWeek] = useState(startOfWeek(new Date(), { weekStartsOn: 1 }));
   // Liste rattachée à la semaine qu'elle concerne : « chargement » tant que la semaine affichée n'est pas reçue
   const [list, setList] = useState<{ week: string; items: ShoppingItem[] } | null>(null);
@@ -33,12 +37,12 @@ export default function ListeCoursesPage() {
   useEffect(() => {
     let active = true;
     const end = format(addDays(new Date(`${week}T00:00:00`), 6), "yyyy-MM-dd");
-    fetch(apiUrl(`/api/shopping-list?startDate=${week}&endDate=${end}`))
+    fetch(apiUrl(`/api/shopping-list?startDate=${week}&endDate=${end}&today=${today}`))
       .then((res) => res.json())
       .then((data) => { if (active) setList({ week, items: Array.isArray(data) ? data : [] }); })
       .catch(() => { if (active) setList({ week, items: [] }); });
     return () => { active = false; };
-  }, [week]);
+  }, [week, today]);
 
   const toggleItem = (id: number) => {
     setCheckedItems((prev) => {
@@ -172,6 +176,9 @@ export default function ListeCoursesPage() {
                               <span className="text-primary-600 dark:text-primary-400">
                                 {" "}(déjà {Math.round(item.in_pantry)} {item.unit} en stock)
                               </span>
+                            )}
+                            {item.to_check && (
+                              <span className="font-semibold text-accent-700 dark:text-accent-200"> · date dépassée au garde-manger, à vérifier</span>
                             )}
                           </p>
                         </div>

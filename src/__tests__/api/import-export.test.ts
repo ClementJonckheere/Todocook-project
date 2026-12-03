@@ -35,6 +35,38 @@ describeDb("export et import de recettes", () => {
     expect(await recipeIngredients(user.id, file.recipes[0].name)).toEqual([known.name, missing].sort());
   });
 
+  it("la recette complétée voit ses valeurs nutritionnelles recalculées depuis le catalogue", async () => {
+    const user = await createUser("completion-kcal");
+    const carotte = await createIngredient({ calories: 40, protein: 1, carbs: 9, fat: 0 }), cumin = `Cumin ${randomUUID().slice(0, 6)}`;
+    const name = `Carottes ${randomUUID().slice(0, 6)}`;
+    const file = { recipes: [{ name, calories: 41, ingredients: [{ name: carotte.name, quantity: 100 }, { name: cumin, quantity: 10 }] }] };
+    await call(importRoute.POST, "/x", { method: "POST", token: user.token, body: file });
+    await createIngredient({ name: cumin, calories: 375, protein: 18, carbs: 44, fat: 22 });
+    await call(importRoute.POST, "/x", { method: "POST", token: user.token, body: file });
+    const { rows } = await query("SELECT calories FROM recipes WHERE created_by = $1 AND name = $2", [user.id, name]);
+    expect(Number(rows[0].calories)).toBe(78); // 40 + 37,5 arrondi
+  });
+
+  it("une recette personnelle homonyme n'est jamais complétée ; l'utilisateur peut importer une copie", async () => {
+    const user = await createUser("homonyme");
+    const carotte = await createIngredient(), cumin = await createIngredient();
+    const name = `Carottes rôties ${randomUUID().slice(0, 6)}`;
+    const { rows } = await query("INSERT INTO recipes (name, servings, calories, protein, carbs, fat, is_public, created_by) VALUES ($1, 1, 41, 1, 9, 0, false, $2) RETURNING id", [name, user.id]);
+    await query("INSERT INTO recipe_ingredients (recipe_id, ingredient_id, quantity, unit) VALUES ($1, $2, 100, 'g')", [rows[0].id, carotte.id]);
+    const file = { recipes: [{ name, ingredients: [{ name: carotte.name, quantity: 100 }, { name: cumin.name, quantity: 5 }] }] };
+
+    const first = await call(importRoute.POST, "/x", { method: "POST", token: user.token, body: file });
+    expect(first.body).toMatchObject({ imported: 0, completed: 0, homonyms: [name] });
+    expect(await recipeIngredients(user.id, name)).toEqual([carotte.name]); // pas de cumin ajouté
+
+    const copy = await call(importRoute.POST, "/x", { method: "POST", token: user.token, body: { ...file, homonyms: "copy" } });
+    expect(copy.body).toMatchObject({ imported: 1, homonyms: [] });
+    expect(await recipeIngredients(user.id, `${name} (importée)`)).toEqual([carotte.name, cumin.name].sort());
+    expect(await recipeIngredients(user.id, name)).toEqual([carotte.name]);
+    // Réimporter la copie ne la duplique pas
+    expect((await call(importRoute.POST, "/x", { method: "POST", token: user.token, body: { ...file, homonyms: "copy" } })).body).toMatchObject({ imported: 0, skipped: 1 });
+  });
+
   it("tout ou rien : une recette invalide n'importe rien ; JSON illisible et fichier trop gros refusés", async () => {
     const user = await createUser("invalide");
     const name = `Valide ${randomUUID().slice(0, 6)}`;

@@ -32,6 +32,7 @@ interface SuggestedRecipe {
   total_ingredients: number;
   missing_ingredient_names: string[];
   expiring_ingredient_names?: string[];
+  unverified_ingredient_names?: string[];
   /** Portions conseillées pour approcher un tiers des cibles journalières */
   suggested_portions: number;
   /** Ingrédients déjà multipliés par les portions conseillées */
@@ -58,7 +59,10 @@ const toInput = (value: number) => String(value).replace(".", ",");
 
 export default function SuggestionsRecettesScreen() {
   const router = useRouter();
-  const params = useLocalSearchParams<{ maxMissing: string }>();
+  const params = useLocalSearchParams<{ maxMissing?: string; aliment?: string }>();
+  // « Une recette avec… » depuis la fiche d'un aliment du garde-manger
+  const aliment = params.aliment && /^\d+$/.test(params.aliment) ? params.aliment : null;
+  const [ingredient, setIngredient] = useState<{ id: number; name: string } | null>(null);
   const initialFilter = params.maxMissing === undefined ? -1 : parseInt(params.maxMissing) || 0;
 
   const [recipes, setRecipes] = useState<SuggestedRecipe[]>([]);
@@ -90,6 +94,7 @@ export default function SuggestionsRecettesScreen() {
           today: format(new Date(), "yyyy-MM-dd"),
         });
         if (minutes) query.set("maxMinutes", String(minutes));
+        if (aliment) query.set("ingredient", aliment);
         const res = await apiRequest(apiUrl(`/api/suggestions?${query}`));
         if (!res.ok) throw new Error();
         const data = await res.json();
@@ -102,6 +107,7 @@ export default function SuggestionsRecettesScreen() {
           return next;
         });
         setTarget(data.dinner_target ?? null);
+        setIngredient(data.ingredient ?? null);
         setHasMore(Boolean(data.hasMore));
         setTotal(data.total || 0);
       } catch {
@@ -111,7 +117,7 @@ export default function SuggestionsRecettesScreen() {
       }
     })();
     return () => { cancelled = true; };
-  }, [filter, minutes, offset, retry]);
+  }, [filter, minutes, offset, retry, aliment]);
 
   const changeFilter = (next: () => void) => {
     next();
@@ -156,6 +162,17 @@ export default function SuggestionsRecettesScreen() {
             </Text>
           </View>
         </View>
+
+        {aliment && (
+          <View style={s.ingredientRow}>
+            <View style={s.ingredientChip}>
+              <Text style={s.ingredientChipText}>Avec {ingredient ? ingredient.name.toLowerCase() : "cet aliment"}</Text>
+            </View>
+            <TouchableOpacity onPress={() => { setOffset(0); router.setParams({ aliment: undefined }); }} accessibilityRole="button" style={s.ingredientClear}>
+              <Text style={s.ingredientClearText}>Toutes les recettes</Text>
+            </TouchableOpacity>
+          </View>
+        )}
 
         {/* Cible utilisée pour conseiller les portions */}
         <View style={s.targetCard}>
@@ -302,6 +319,14 @@ export default function SuggestionsRecettesScreen() {
                     </View>
                   )}
 
+                  {(recipe.unverified_ingredient_names?.length ?? 0) > 0 && (
+                    <View style={s.missingBox}>
+                      <Text style={s.missingList}>
+                        Date dépassée, type inconnu : {recipe.unverified_ingredient_names!.join(", ")}. Vérifiez la date dans le garde-manger pour le compter.
+                      </Text>
+                    </View>
+                  )}
+
                   {recipe.missing_count > 0 && recipe.missing_ingredient_names?.length > 0 && (
                     <View style={s.missingBox}>
                       <View style={{ flexDirection: "row", alignItems: "center", gap: 4, marginBottom: 4 }}>
@@ -361,6 +386,11 @@ const s = StyleSheet.create({
   header: { flexDirection: "row", alignItems: "center", gap: 12, paddingHorizontal: 20, paddingTop: 12, paddingBottom: 8 },
   backBtn: { width: 40, height: 40, borderRadius: 20, backgroundColor: colors.gray[100], justifyContent: "center", alignItems: "center" },
   title: { fontSize: 20, fontWeight: "bold", color: colors.gray[900] },
+  ingredientRow: { flexDirection: "row", alignItems: "center", gap: 8, marginHorizontal: 20, marginTop: 4 },
+  ingredientChip: { borderRadius: 999, backgroundColor: colors.primary[100], paddingHorizontal: 12, paddingVertical: 7 },
+  ingredientChipText: { fontSize: 14, fontWeight: "600", color: colors.primary[700] },
+  ingredientClear: { height: 36, paddingHorizontal: 10, justifyContent: "center" },
+  ingredientClearText: { fontSize: 14, fontWeight: "600", color: colors.gray[600] },
   subtitle: { fontSize: 12, color: colors.gray[500], marginTop: 2 },
   filterCard: { marginHorizontal: 20, marginTop: 8, backgroundColor: colors.white, borderRadius: 14, padding: 14, shadowColor: "#000", shadowOpacity: 0.03, shadowRadius: 4, elevation: 1 },
   filterLabel: { fontSize: 11, color: colors.gray[500], marginBottom: 8 },

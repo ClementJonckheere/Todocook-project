@@ -237,7 +237,7 @@ function PantryItemForm({ item, today, onClose, onChanged }: {
             </div>
           </div>
         )}
-        <Link href="/suggestions-recettes" className="flex min-h-[60px] items-center gap-3.5 border-t border-warm-100 px-4 dark:border-gray-700">
+        <Link href={`/suggestions-recettes?aliment=${item.ingredient_id}`} className="flex min-h-[60px] items-center gap-3.5 border-t border-warm-100 px-4 dark:border-gray-700">
           <ChefHat size={20} aria-hidden="true" />
           <span className="flex-1 text-[15px] font-semibold">Une recette avec {item.name.toLowerCase()}</span>
           <ChevronRight size={18} aria-hidden="true" />

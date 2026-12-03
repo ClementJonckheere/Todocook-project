@@ -22,6 +22,7 @@ interface ShoppingItem {
   category: string | null;
   unit: string;
   to_buy: number;
+  to_check?: boolean;
 }
 
 type Tab = "stock" | "courses";
@@ -85,13 +86,13 @@ export default function GardeMangerScreen() {
       .then((res) => (res.ok ? res.json() : []))
       .then((data) => { if (active) setItems(Array.isArray(data) ? data : []); })
       .catch(() => { if (active) setItems((current) => current ?? []); });
-    const list = apiRequest(apiUrl(`/api/shopping-list?startDate=${weekStart}&endDate=${weekEnd}`))
+    const list = apiRequest(apiUrl(`/api/shopping-list?startDate=${weekStart}&endDate=${weekEnd}&today=${today}`))
       .then((res) => (res.ok ? res.json() : []))
       .then((data) => { if (active) setShopping(Array.isArray(data) ? data : []); })
       .catch(() => { if (active) setShopping((current) => current ?? []); });
     Promise.all([pantry, list]).finally(() => { if (active) setRefreshing(false); });
     return () => { active = false; };
-  }, [revision, weekStart, weekEnd]);
+  }, [revision, weekStart, weekEnd, today]);
 
   // Recharge en revenant sur l'onglet (repas mangé, produit scanné…)
   useFocusEffect(reload);
@@ -178,7 +179,7 @@ export default function GardeMangerScreen() {
                         </Text>
                       </View>
                       <Pressable
-                        onPress={() => (action.recipe ? router.push("/suggestions-recettes") : setSelected(item))}
+                        onPress={() => (action.recipe ? router.push({ pathname: "/suggestions-recettes", params: { aliment: String(item.ingredient_id) } }) : setSelected(item))}
                         accessibilityRole={action.recipe ? "link" : "button"}
                         style={s.priorityAction}
                       >
@@ -239,7 +240,10 @@ export default function GardeMangerScreen() {
                   <View style={s.list}>
                     {lines.map((line, index) => (
                       <View key={`${line.id}-${line.unit}`} style={[s.row, index > 0 && s.rowBorder]}>
-                        <Text style={[s.rowName, { flex: 1 }]}>{line.name}</Text>
+                        <View style={{ flex: 1, gap: 2 }}>
+                          <Text style={s.rowName}>{line.name}</Text>
+                          {line.to_check ? <Text style={[s.rowMeta, s.rowMetaStrong, { color: colors.accent[700] }]}>Date dépassée au garde-manger · à vérifier</Text> : null}
+                        </View>
                         <Text style={s.rowAmount}>{amount(line.to_buy, line.unit)}</Text>
                       </View>
                     ))}

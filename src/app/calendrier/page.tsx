@@ -62,12 +62,12 @@ export default function PlanningPage() {
         setOptimistic({});
       })
       .catch(() => { if (active) setData({ week: weekStart, meals: [] }); });
-    fetch(apiUrl(`/api/shopping-list?startDate=${weekStart}&endDate=${weekEnd}`))
+    fetch(apiUrl(`/api/shopping-list?startDate=${weekStart}&endDate=${weekEnd}&today=${today}`))
       .then((res) => (res.ok ? res.json() : []))
       .then((items) => { if (active) setToBuy({ week: weekStart, count: Array.isArray(items) ? items.length : 0 }); })
       .catch(() => undefined);
     return () => { active = false; };
-  }, [weekStart, weekEnd, revision]);
+  }, [weekStart, weekEnd, revision, today]);
 
   const loading = data?.week !== weekStart;
   const meals = (loading ? [] : data!.meals).map((meal) => ({ ...meal, consumed_portions: optimistic[meal.id] ?? meal.consumed_portions }));

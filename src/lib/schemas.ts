@@ -263,6 +263,8 @@ export const importSchema = z.object({
       { error: IMPORT_FORMAT_ERROR }
     )
     .max(IMPORT_MAX_RECIPES, `${IMPORT_MAX_RECIPES} recettes maximum par import`),
+  // Recette du fichier portant le nom d'une recette personnelle : l'ignorer (défaut) ou en importer une copie
+  homonyms: z.enum(["skip", "copy"]).optional(),
 }, { error: IMPORT_FORMAT_ERROR });
 
 /* ---------- Planning et journal ---------- */

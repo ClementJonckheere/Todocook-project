@@ -63,7 +63,8 @@ describeDb("dates de péremption du garde-manger", () => {
     const { body } = await call(suggestions.GET, "/x", { token: user.token, query: { today: "2026-03-10", maxMissing: "0" } });
     const mine = body.recipes.filter((r: { id: number }) => [urgente.id, tranquille.id, perimee.id].includes(r.id));
     expect(mine[0]).toMatchObject({ id: urgente.id, expiring_count: 1, expiring_ingredient_names: [creme.name] });
-    expect(mine.find((r: { id: number }) => r.id === perimee.id).expiring_count).toBe(0);
+    // Date dépassée (type inconnu) : le stock ne compte plus, la recette n'est pas proposée « sans manquant »
+    expect(mine.find((r: { id: number }) => r.id === perimee.id)).toBeUndefined();
     expect((await call(suggestions.GET, "/x", { token: user.token, query: { today: "demain" } })).status).toBe(400);
   });
 });

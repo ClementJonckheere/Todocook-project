@@ -26,6 +26,7 @@ interface SuggestedRecipe {
   suggested_portions: number;
   missing_ingredient_names: string[];
   expiring_ingredient_names?: string[];
+  unverified_ingredient_names?: string[];
 }
 
 export default function SuggestionsPage() {
@@ -40,6 +41,9 @@ function SuggestionsContent() {
   const router = useRouter();
   const searchParams = useSearchParams();
   const maxMissing = parseInt(searchParams.get("maxMissing") || "-1");
+  // « Une recette avec… » depuis la fiche d'un aliment du garde-manger
+  const aliment = searchParams.get("aliment");
+  const [ingredient, setIngredient] = useState<{ id: number; name: string } | null>(null);
 
   const [recipes, setRecipes] = useState<SuggestedRecipe[]>([]);
   const [loading, setLoading] = useState(true);
@@ -63,12 +67,14 @@ function SuggestionsContent() {
       try {
         const params = new URLSearchParams({ personalize: "dinner", maxMissing: filter < 0 ? "all" : String(filter), offset: String(offset), today: format(new Date(), "yyyy-MM-dd") });
         if (minutes) params.set("maxMinutes", minutes);
+        if (aliment) params.set("ingredient", aliment);
         const response = await fetch(apiUrl(`/api/suggestions?${params}`), { signal: controller.signal });
         if (!response.ok) throw new Error();
         const data = await response.json();
         if (controller.signal.aborted) return;
         setRecipes(previous => offset ? [...previous, ...data.recipes] : data.recipes);
         setTarget(data.dinner_target);
+        setIngredient(data.ingredient ?? null);
         setHasMore(data.hasMore);
         setTotal(data.total);
       } catch {
@@ -79,7 +85,7 @@ function SuggestionsContent() {
     }
     loadRecipes();
     return () => controller.abort();
-  }, [filter, minutes, offset, retry]);
+  }, [filter, minutes, offset, retry, aliment]);
 
   const planDinner = async (recipe: SuggestedRecipe) => {
     setSaving(true);
@@ -112,6 +118,16 @@ function SuggestionsContent() {
           </div>
         </div>
 
+        {aliment && (
+          <div className="mb-3 flex items-center gap-2">
+            <span className="rounded-full bg-primary-100 px-3 py-1.5 text-sm font-semibold text-primary-700">
+              Avec {ingredient ? ingredient.name.toLowerCase() : "cet aliment"}
+            </span>
+            <button type="button" onClick={() => { setOffset(0); router.replace("/suggestions-recettes"); }} className="h-9 rounded-full px-3 text-sm font-semibold text-gray-600">
+              Toutes les recettes
+            </button>
+          </div>
+        )}
         {target && <p className="mb-3 text-sm text-gray-600">{GOAL_LABELS[target.goal]} · Pour classer les dîners, TodoCook utilise un tiers de vos cibles journalières, soit environ {target.calories} kcal et {target.protein} g de protéines.</p>}
         <label className="mt-4 block text-xs font-medium text-gray-600">Temps total disponible
           <select value={minutes} onChange={event => { setMinutes(event.target.value); setOffset(0); }}
@@ -216,6 +232,11 @@ function SuggestionsContent() {
                   {(recipe.expiring_ingredient_names?.length ?? 0) > 0 && (
                     <p className="mt-3 rounded-lg bg-primary-50 p-2 text-xs text-primary-700">
                       Utilise des aliments à consommer bientôt : {recipe.expiring_ingredient_names!.join(", ")}
+                    </p>
+                  )}
+                  {(recipe.unverified_ingredient_names?.length ?? 0) > 0 && (
+                    <p className="mt-3 rounded-lg bg-accent-100 p-2 text-xs text-accent-800">
+                      Date dépassée, type inconnu : {recipe.unverified_ingredient_names!.join(", ")}. Vérifiez la date dans le garde-manger pour le compter.
                     </p>
                   )}
                   {/* Missing ingredients */}

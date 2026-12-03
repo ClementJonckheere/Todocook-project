@@ -84,3 +84,16 @@ export function freshness(expiresAt: string | null | undefined, today: string, d
   }
   return { label: "Date dépassée · à vérifier", tone: "warning", message: `Date dépassée ${ago}. Indiquez son type pour savoir quoi faire.`, canFreeze: false, expired: true };
 }
+
+/**
+ * Le stock peut-il servir pour une recette ou être déduit des courses ?
+ * - usable : pas de date, date non dépassée, ou DDM dépassée (encore consommable) ;
+ * - expired : DLC dépassée, à ne plus consommer : compté comme absent ;
+ * - unverified : date dépassée de type inconnu : compté comme absent tant que l'utilisateur n'a pas vérifié.
+ */
+export type StockUsability = "usable" | "expired" | "unverified";
+
+export function stockUsability(expiresAt: string | null | undefined, today: string, dateType: DateType = null): StockUsability {
+  if (!expiresAt || expiresAt.slice(0, 10) >= today || dateType === "ddm") return "usable";
+  return dateType === "dlc" ? "expired" : "unverified";
+}
