@@ -14,6 +14,17 @@ describe("caloriesPer100g", () => {
     expect(caloriesPer100g({ "energy-kcal_100g": 5000 })).toBeNull();
     expect(caloriesPer100g({ "energy-kcal_100g": 0 })).toBe(0); // eau, sel… : 0 réel
   });
+
+  it("une chaîne vide ou faite d'espaces est inconnue, pas 0 : les kJ prennent le relais", () => {
+    expect(caloriesPer100g({ "energy-kcal_100g": "", "energy-kj_100g": 418.4 })).toBe(100);
+    expect(caloriesPer100g({ "energy-kcal_100g": " ", energy_100g: "" })).toBeNull();
+    const product = parseOffProduct({
+      product_name: "Yaourt",
+      nutriments: { "energy-kcal_100g": "", "energy-kj_100g": 418.4, proteins_100g: " ", carbohydrates_100g: "12", fat_100g: "3" },
+    });
+    expect(product).toMatchObject({ calories: 100, protein: null, carbs: 12, fat: 3 });
+    expect(hasNutrition(product)).toBe(false);
+  });
 });
 
 describe("parseOffProduct", () => {

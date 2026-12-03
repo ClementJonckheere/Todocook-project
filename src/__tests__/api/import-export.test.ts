@@ -47,6 +47,21 @@ describeDb("export et import de recettes", () => {
     expect(Number(rows[0].calories)).toBe(78); // 40 + 37,5 arrondi
   });
 
+  it("premier import sans totaux : calculés depuis les ingrédients connus ; sinon totaux du fichier gardés", async () => {
+    const user = await createUser("import-kcal");
+    const carotte = await createIngredient({ calories: 41, protein: 0.9, carbs: 9.6, fat: 0.2 });
+    const computed = `Râpées ${randomUUID().slice(0, 6)}`, partial = `Partielle ${randomUUID().slice(0, 6)}`;
+    await call(importRoute.POST, "/x", { method: "POST", token: user.token, body: { recipes: [
+      { name: computed, ingredients: [{ name: carotte.name, quantity: 100 }] },
+      { name: partial, calories: 250, ingredients: [{ name: carotte.name, quantity: 100 }, { name: `Inconnu ${randomUUID().slice(0, 6)}`, quantity: 50 }] },
+    ] } });
+    const kcalOf = async (name: string) =>
+      (await query("SELECT calories, protein, carbs, fat FROM recipes WHERE created_by = $1 AND name = $2", [user.id, name])).rows[0];
+    expect(await kcalOf(computed)).toMatchObject({ calories: 41 });
+    expect(Number((await kcalOf(computed)).carbs)).toBe(9.6);
+    expect(Number((await kcalOf(partial)).calories)).toBe(250);
+  });
+
   it("une recette personnelle homonyme n'est jamais complétée ; l'utilisateur peut importer une copie", async () => {
     const user = await createUser("homonyme");
     const carotte = await createIngredient(), cumin = await createIngredient();

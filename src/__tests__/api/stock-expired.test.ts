@@ -53,6 +53,29 @@ describeDb("stock périmé : suggestions et courses", () => {
     expect(items.find((item) => item.id === creme.id)).toMatchObject({ to_buy: 50, to_check: true });
   });
 
+  it("courses : le stock est vérifié à la date du repas, lots les plus proches de l'expiration d'abord", async () => {
+    const carottes = await createIngredient({ name: "Carottes repas futur" });
+    const recipe = await createRecipe(user, { servings: 1, ingredients: [{ id: carottes.id, quantity: 100 }] });
+    await stock(carottes.id, 100, "2026-12-04", "dlc");
+    const plan = (date: string) => call(mealPlans.POST, "/x", { method: "POST", token: user.token, body: { recipe_id: recipe.id, date, planned_portions: 1 } });
+    const listBetween = async (endDate: string) =>
+      ((await call(shoppingList.GET, "/x", { token: user.token, query: { startDate: TODAY, endDate, today: TODAY } })).body as { id: number; to_buy: number; in_pantry: number }[])
+        .find((item) => item.id === carottes.id);
+
+    // Repas le 6 : la DLC du 4 sera dépassée, il faut racheter
+    await plan("2026-12-06");
+    expect(await listBetween("2026-12-07")).toMatchObject({ to_buy: 100, in_pantry: 0 });
+
+    // Un repas le 4 utilise le lot frais avant sa date ; le lot du congélateur (DLC du 10) couvre le 6
+    await plan("2026-12-04");
+    await stock(carottes.id, 100, "2026-12-10", "dlc", "congelateur");
+    expect(await listBetween("2026-12-07")).toBeUndefined();
+
+    // Repas le 12 en plus : plus rien d'utilisable ce jour-là
+    await plan("2026-12-12");
+    expect(await listBetween("2026-12-14")).toMatchObject({ to_buy: 100, in_pantry: 200 });
+  });
+
   it("« Une recette avec… » : seulement les recettes qui utilisent l'aliment choisi", async () => {
     const carotte = await createIngredient({ name: "Carotte filtre" }), autre = await createIngredient();
     const avec = await createRecipe(user, { ingredients: [{ id: carotte.id }, { id: autre.id }] });

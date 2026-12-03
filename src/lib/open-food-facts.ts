@@ -34,7 +34,9 @@ export type OffLookup =
 
 /** Nombre plausible pour 100 g (Open Food Facts renvoie parfois du texte ou des valeurs aberrantes). */
 function per100g(value: unknown, max = 1000): number | null {
-  const n = typeof value === "string" ? Number(value.replace(",", ".")) : value;
+  // Une chaîne vide ou faite d'espaces est une valeur INCONNUE (Number("") vaudrait 0)
+  if (typeof value === "string" && !value.trim()) return null;
+  const n = typeof value === "string" ? Number(value.trim().replace(",", ".")) : value;
   return typeof n === "number" && Number.isFinite(n) && n >= 0 && n <= max ? n : null;
 }
 

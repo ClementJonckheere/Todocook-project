@@ -25,11 +25,20 @@ interface DayData {
   day: string;
   entries: JournalEntry[];
   meals: ConsumedMeal[];
-  totals: { calories: number; protein: number; carbs: number; fat: number };
+  /** null : totaux non chargés (erreur serveur ou réseau). */
+  totals: { calories: number; protein: number; carbs: number; fat: number } | null;
+  /** Les repas du jour n'ont pas pu être chargés : ne jamais afficher « Rien de noté » à la place. */
+  failed: boolean;
 }
 
 const MEAL_ORDER: MealType[] = ["petit-dejeuner", "dejeuner", "collation", "diner"];
 const json = (res: Response) => (res.ok ? res.json() : null);
+/** Liste attendue : une réponse en erreur ou mal formée est un échec, pas une liste vide. */
+const list = async (res: Response) => {
+  const data = res.ok ? await res.json() : null;
+  if (!Array.isArray(data)) throw new Error("Chargement impossible");
+  return data;
+};
 const kcal = (value: number) => Math.round(value).toLocaleString("fr-FR");
 const iso = (date: Date) => format(date, "yyyy-MM-dd");
 
@@ -42,6 +51,7 @@ export function FoodJournal({ initialFood, initialDate }: { initialFood: Journal
   const [goal, setGoal] = useState<number | null>(null);
   const [recent, setRecent] = useState<JournalFood[]>([]);
   const [revision, setRevision] = useState(0);
+  const [retrying, setRetrying] = useState(false);
   const [search, setSearch] = useState("");
   const [results, setResults] = useState<{ term: string; items: JournalFood[] }>({ term: "", items: [] });
   const [adding, setAdding] = useState<JournalFood | null>(initialFood);
@@ -51,27 +61,27 @@ export function FoodJournal({ initialFood, initialDate }: { initialFood: Journal
 
   useEffect(() => {
     let active = true;
-    Promise.all([
-      fetch(apiUrl(`/api/food-journal?date=${day}`)).then(json),
-      fetch(apiUrl(`/api/meal-plans?startDate=${day}&endDate=${day}`)).then(json),
-      fetch(apiUrl(`/api/daily-logs?date=${day}`)).then(json),
-    ])
-      .then(([entries, meals, logs]) => {
-        if (!active) return;
-        const totals = Array.isArray(logs) && logs[0] ? logs[0] : null;
-        setData({
-          day,
-          entries: Array.isArray(entries) ? entries : [],
-          meals: (Array.isArray(meals) ? meals : []).filter((meal: ConsumedMeal) => meal.consumed_portions > 0),
-          totals: {
-            calories: Number(totals?.calories ?? 0),
-            protein: Number(totals?.protein ?? 0),
-            carbs: Number(totals?.carbs ?? 0),
-            fat: Number(totals?.fat ?? 0),
-          },
-        });
-      })
-      .catch(() => { if (active) setData({ day, entries: [], meals: [], totals: { calories: 0, protein: 0, carbs: 0, fat: 0 } }); });
+    Promise.allSettled([
+      fetch(apiUrl(`/api/food-journal?date=${day}`)).then(list),
+      fetch(apiUrl(`/api/meal-plans?startDate=${day}&endDate=${day}`)).then(list),
+      fetch(apiUrl(`/api/daily-logs?date=${day}`)).then(list),
+    ]).then(([entries, meals, logs]) => {
+      if (!active) return;
+      const log = logs.status === "fulfilled" ? logs.value[0] : undefined;
+      setData({
+        day,
+        entries: entries.status === "fulfilled" ? entries.value : [],
+        meals: meals.status === "fulfilled" ? meals.value.filter((meal: ConsumedMeal) => meal.consumed_portions > 0) : [],
+        totals: logs.status === "fulfilled" ? {
+          calories: Number(log?.calories ?? 0),
+          protein: Number(log?.protein ?? 0),
+          carbs: Number(log?.carbs ?? 0),
+          fat: Number(log?.fat ?? 0),
+        } : null,
+        failed: entries.status === "rejected" || meals.status === "rejected",
+      });
+      setRetrying(false);
+    });
     return () => { active = false; };
   }, [day, revision]);
 
@@ -108,7 +118,8 @@ export function FoodJournal({ initialFood, initialDate }: { initialFood: Journal
   const choose = (food: JournalFood) => { setAdding(food); setSearch(""); };
 
   const current = data?.day === day ? data : null;
-  const consumed = current?.totals.calories ?? 0;
+  const totals = current?.totals ?? null;
+  const consumed = totals?.calories ?? 0;
   const remaining = goal ? goal - consumed : null;
   const dayTitle = day === today ? "Aujourd’hui" : day === iso(addDays(parseISO(today), -1)) ? "Hier" : capitalize(format(parseISO(day), "EEEE d MMMM", { locale: fr }));
   const sections = MEAL_ORDER.map((meal) => {
@@ -142,8 +153,8 @@ export function FoodJournal({ initialFood, initialDate }: { initialFood: Journal
 
       <section aria-label="Total du jour" aria-busy={!current} className="mt-5 flex flex-col gap-2.5 rounded-card bg-white px-[18px] py-4 dark:bg-gray-900">
         <div className="flex items-baseline justify-between gap-3">
-          <span className="font-numeric text-[26px] font-semibold">{current ? kcal(consumed) : "…"} <span className="text-sm font-medium text-muted">kcal</span></span>
-          {remaining !== null && current && (
+          <span className="font-numeric text-[26px] font-semibold">{totals ? kcal(consumed) : current ? "—" : "…"} <span className="text-sm font-medium text-muted">kcal</span></span>
+          {remaining !== null && totals && (
             <span className="text-[13px] text-muted dark:text-gray-400">{remaining >= 0 ? `Reste ${kcal(remaining)} kcal` : `${kcal(-remaining)} kcal au-dessus de l’objectif`}</span>
           )}
         </div>
@@ -151,9 +162,9 @@ export function FoodJournal({ initialFood, initialDate }: { initialFood: Journal
           <div className={`h-2 rounded-full transition-[width] duration-700 ${remaining !== null && remaining < 0 ? "bg-accent-500" : "bg-primary-500"}`}
             style={{ width: `${goal ? Math.min((consumed / goal) * 100, 100) : 0}%` }} />
         </div>
-        {current && (
+        {totals && (
           <span className="font-numeric text-xs text-muted dark:text-gray-400">
-            Protéines {kcal(current.totals.protein)} g · Glucides {kcal(current.totals.carbs)} g · Lipides {kcal(current.totals.fat)} g
+            Protéines {kcal(totals.protein)} g · Glucides {kcal(totals.carbs)} g · Lipides {kcal(totals.fat)} g
           </span>
         )}
       </section>
@@ -207,6 +218,19 @@ export function FoodJournal({ initialFood, initialDate }: { initialFood: Journal
       <div className="mt-5 flex flex-col gap-5">
         {!current ? (
           [0, 1].map((i) => <div key={i} aria-hidden="true" className="h-24 animate-shimmer rounded-[20px] bg-white dark:bg-gray-900" />)
+        ) : current.failed ? (
+          <div role="alert" className="rounded-card bg-white p-6 text-center dark:bg-gray-900">
+            <p className="text-[15px] font-semibold">Impossible de charger les repas.</p>
+            <p className="mt-1 text-sm text-muted dark:text-gray-400">Vos saisies ne sont pas perdues : vérifiez la connexion puis réessayez.</p>
+            <button
+              type="button"
+              disabled={retrying}
+              onClick={() => { setRetrying(true); setRevision((n) => n + 1); }}
+              className="mt-4 h-11 rounded-full bg-primary-500 px-6 text-[15px] font-semibold text-white disabled:opacity-60"
+            >
+              {retrying ? "Chargement…" : "Réessayer"}
+            </button>
+          </div>
         ) : sections.length === 0 ? (
           <div className="rounded-card bg-white p-6 text-center dark:bg-gray-900">
             <p className="text-[15px] font-semibold">Rien de noté pour ce jour.</p>

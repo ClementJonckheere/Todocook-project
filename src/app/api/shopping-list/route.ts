@@ -27,12 +27,13 @@ export async function GET(request: NextRequest) {
     if (rawToday !== null && !journalDate(rawToday)) return NextResponse.json({ error: "Date invalide." }, { status: 400 });
     const today = rawToday ?? todayInAppTimezone();
 
-    // Besoins : seulement les portions encore à manger (un repas déjà mangé n'est plus à acheter)
+    // Besoins par jour : seulement les portions encore à manger (un repas déjà mangé n'est plus à acheter)
     const { rows } = await query<{
       id: number; name: string; category: string; unit: string; barcode: string | null;
-      recipe_unit: string; needed: number;
+      recipe_unit: string; date: string; needed: number;
     }>(
       `SELECT i.id, i.name, i.category, i.unit, i.barcode, COALESCE(ri.unit, 'g') AS recipe_unit,
+              to_char(mp.date, 'YYYY-MM-DD') AS date,
               SUM(ri.quantity * GREATEST(mp.planned_portions - mp.consumed_portions, 0) / GREATEST(r.servings, 1)) AS needed
        FROM meal_plans mp
        JOIN recipes r ON mp.recipe_id = r.id
@@ -40,31 +41,30 @@ export async function GET(request: NextRequest) {
        JOIN ingredients i ON ri.ingredient_id = i.id
        WHERE mp.user_id = $1 AND mp.date BETWEEN $2 AND $3
          AND mp.planned_portions > mp.consumed_portions
-       GROUP BY i.id, COALESCE(ri.unit, 'g')
-       ORDER BY i.category, i.name`,
+       GROUP BY i.id, COALESCE(ri.unit, 'g'), mp.date
+       ORDER BY i.category, i.name, mp.date`,
       [userId, startDate, endDate]
     );
     const { rows: pantryRows } = await query<{ ingredient_id: number; quantity: number; unit: string; expires_at: string | null; date_type: DateType }>(
-      "SELECT ingredient_id, quantity, unit, expires_at, date_type FROM pantry_items WHERE user_id = $1 AND ingredient_id = ANY($2)",
+      `SELECT ingredient_id, quantity, unit, to_char(expires_at, 'YYYY-MM-DD') AS expires_at, date_type
+       FROM pantry_items WHERE user_id = $1 AND ingredient_id = ANY($2) AND quantity > 0
+       ORDER BY expires_at ASC NULLS LAST, id`,
       [userId, [...new Set(rows.map((row) => row.id))]]
     );
-    // Stock restant par ingrédient (frais et congelé), chaque ligne dans son unité : consommé une seule
-    // fois, même si l'ingrédient apparaît dans plusieurs unités (ex. g et pièce)
-    // Une DLC dépassée ne couvre plus le besoin ; une date dépassée de type inconnu non plus, mais
-    // l'article est marqué « date à vérifier » (la DDM dépassée, elle, reste comptée)
-    const stock = new Map<number, { left: number; unit: string }[]>();
+    // Lots par ingrédient (frais et congelé), chaque lot dans son unité et consommé une seule fois,
+    // même si l'ingrédient apparaît dans plusieurs unités (ex. g et pièce). Tri : le lot qui expire
+    // le plus tôt d'abord.
+    const lots = new Map<number, { left: number; unit: string; expiresAt: string | null; dateType: DateType }[]>();
     const toCheck = new Set<number>();
     for (const row of pantryRows) {
-      const usability = stockUsability(row.expires_at, today, row.date_type);
-      if (usability === "unverified" && Number(row.quantity) > 0) toCheck.add(row.ingredient_id);
-      if (usability !== "usable") continue;
-      const lines = stock.get(row.ingredient_id) ?? [];
-      lines.push({ left: Number(row.quantity) || 0, unit: row.unit || "g" });
-      stock.set(row.ingredient_id, lines);
+      const lines = lots.get(row.ingredient_id) ?? [];
+      lines.push({ left: Number(row.quantity) || 0, unit: row.unit || "g", expiresAt: row.expires_at, dateType: row.date_type });
+      lots.set(row.ingredient_id, lines);
     }
 
     const items = new Map<string, { id: number; name: string; category: string; unit: string;
       total_needed: number; in_pantry: number }>();
+    const needs: { item: { unit: string; total_needed: number; in_pantry: number }; row: typeof rows[number]; needed: number }[] = [];
     for (const row of rows) {
       const ingredient = { name: row.name, unit: row.unit, barcode: row.barcode };
       // Unité d'affichage : celle du catalogue si la conversion est possible, sinon celle de la recette
@@ -75,18 +75,29 @@ export async function GET(request: NextRequest) {
       const item = items.get(key) ?? { id: row.id, name: row.name, category: row.category, unit, total_needed: 0, in_pantry: 0 };
       item.total_needed += needed;
       items.set(key, item);
+      needs.push({ item, row, needed });
     }
-    for (const item of items.values()) {
-      const ingredient = rows.find((row) => row.id === item.id)!;
-      const measure = { name: ingredient.name, unit: ingredient.unit, barcode: ingredient.barcode };
-      for (const available of stock.get(item.id) ?? []) {
-        const missing = item.total_needed - item.in_pantry;
-        if (missing <= 0 || available.left <= 0) continue;
-        const inItemUnit = convertQuantity(measure, available.left, available.unit, item.unit);
+    // Affectation du stock aux repas dans l'ordre des dates : un lot ne couvre un repas que s'il est
+    // encore utilisable ce jour-là (DLC non dépassée ; DDM dépassée acceptée ; date dépassée de type
+    // inconnu non comptée et signalée « date à vérifier »)
+    needs.sort((a, b) => a.row.date.localeCompare(b.row.date));
+    for (const need of needs) {
+      const { item, row } = need;
+      const measure = { name: row.name, unit: row.unit, barcode: row.barcode };
+      const day = row.date > today ? row.date : today;
+      let missing = need.needed;
+      for (const lot of lots.get(row.id) ?? []) {
+        if (missing <= 0) break;
+        if (lot.left <= 0) continue;
+        const usability = stockUsability(lot.expiresAt, day, lot.dateType);
+        if (usability === "unverified") toCheck.add(row.id);
+        if (usability !== "usable") continue;
+        const inItemUnit = convertQuantity(measure, lot.left, lot.unit, item.unit);
         if (inItemUnit === null) continue;
         const used = Math.min(inItemUnit, missing);
         item.in_pantry += used;
-        available.left -= convertQuantity(measure, used, item.unit, available.unit) ?? 0;
+        missing -= used;
+        lot.left -= convertQuantity(measure, used, item.unit, lot.unit) ?? 0;
       }
     }
     const round = (value: number) => Math.round(value * 100) / 100;
