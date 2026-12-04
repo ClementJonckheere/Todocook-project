@@ -38,6 +38,34 @@ describeDb("recommandations IA : ingrédients manquants calculés comme les Sugg
     expect((await recommended(0)).find((r) => r.id === recette.id)).toMatchObject({ missingCount: 0 });
   });
 
+  it("achats suggérés : 20 g de riz pour 200 g, le riz est à acheter ; plus après l'appoint", async () => {
+    const riz = await createIngredient(), creme = await createIngredient();
+    await add(riz.id, 20, null, null);
+    await add(creme.id, 100, "2026-12-10", "dlc");
+    // Plusieurs recettes : le riz débloque le plus de recettes et reste dans les 10 premiers achats suggérés
+    const recettes: { id: number }[] = [];
+    for (let i = 0; i < 12; i++) {
+      recettes.push(await createRecipe(user, { servings: 1, ingredients: [{ id: riz.id, quantity: 200 }, { id: creme.id, quantity: 100 }] }));
+    }
+    const buy = async () => {
+      const body = (await call(recommendations.GET, "/x", { token: user.token, query: { maxMissing: "1", limit: "50", today: TODAY, includeSuggestions: "true" } })).body;
+      return body as { recipes: { id: number; missingCount: number; missingIngredients: { id: number }[] }[]; ingredientSuggestions: { id: number; enablesRecipes: number }[] };
+    };
+
+    const before = await buy();
+    // La fiche signale le riz manquant…
+    expect(before.recipes.find((r) => r.id === recettes[0].id)).toMatchObject({ missingCount: 1, missingIngredients: [{ id: riz.id }] });
+    // …et les achats suggérés aussi (avant : bloc vide, le riz comptait comme disponible)
+    expect(before.ingredientSuggestions.find((s) => s.id === riz.id)).toMatchObject({ enablesRecipes: 12 });
+    // La crème, valide et en quantité suffisante, n'est pas à acheter
+    expect(before.ingredientSuggestions.find((s) => s.id === creme.id)).toBeUndefined();
+
+    await add(riz.id, 180, null, null);
+    const after = await buy();
+    expect(after.recipes.find((r) => r.id === recettes[0].id)).toMatchObject({ missingCount: 0 });
+    expect(after.ingredientSuggestions.find((s) => s.id === riz.id)).toBeUndefined();
+  });
+
   it("date du jour invalide : refusée", async () => {
     expect((await call(recommendations.GET, "/x", { token: user.token, query: { today: "demain" } })).status).toBe(400);
   });
