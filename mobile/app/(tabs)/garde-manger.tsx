@@ -86,16 +86,17 @@ export default function GardeMangerScreen() {
   const weekStart = format(startOfWeek(parseISO(today), { weekStartsOn: 1 }), "yyyy-MM-dd");
   const weekEnd = format(addDays(parseISO(weekStart), 6), "yyyy-MM-dd");
 
+  // Erreur ou coupure : on garde le dernier stock affiché (jamais un faux garde-manger vide) et on le signale
+  const [stockError, setStockError] = useState(false);
+  const [shoppingError, setShoppingError] = useState(false);
   useEffect(() => {
     let active = true;
-    const pantry = apiRequest(apiUrl("/api/pantry"))
-      .then((res) => (res.ok ? res.json() : []))
-      .then((data) => { if (active) setItems(Array.isArray(data) ? data : []); })
-      .catch(() => { if (active) setItems((current) => current ?? []); });
-    const list = apiRequest(apiUrl(`/api/shopping-list?startDate=${weekStart}&endDate=${weekEnd}&today=${today}`))
-      .then((res) => (res.ok ? res.json() : []))
-      .then((data) => { if (active) setShopping(Array.isArray(data) ? data : []); })
-      .catch(() => { if (active) setShopping((current) => current ?? []); });
+    const pantry = fetchList<PantryLine>(apiUrl("/api/pantry"))
+      .then((data) => { if (active) { setItems(data); setStockError(false); } })
+      .catch(() => { if (active) setStockError(true); });
+    const list = fetchList<ShoppingItem>(apiUrl(`/api/shopping-list?startDate=${weekStart}&endDate=${weekEnd}&today=${today}`))
+      .then((data) => { if (active) { setShopping(data); setShoppingError(false); } })
+      .catch(() => { if (active) setShoppingError(true); });
     Promise.all([pantry, list]).finally(() => { if (active) setRefreshing(false); });
     return () => { active = false; };
   }, [revision, weekStart, weekEnd, today]);
@@ -143,7 +144,7 @@ export default function GardeMangerScreen() {
         <View style={s.header}>
           <View style={{ flex: 1, gap: 2 }}>
             <Text style={s.title} accessibilityRole="header">Garde-manger</Text>
-            <Text style={s.subtitle}>{items === null ? "…" : `${inStock.length} aliment${inStock.length > 1 ? "s" : ""} en stock`}</Text>
+            <Text style={s.subtitle}>{items === null ? (stockError ? "Stock indisponible" : "…") : `${inStock.length} aliment${inStock.length > 1 ? "s" : ""} en stock`}</Text>
           </View>
           <Pressable onPress={() => setAdding(true)} accessibilityLabel="Ajouter un aliment" accessibilityRole="button" style={({ pressed }) => [s.add, pressed && { transform: [{ scale: 0.95 }] }]}>
             <Ionicons name="add" size={22} color={colors.white} />
@@ -154,6 +155,9 @@ export default function GardeMangerScreen() {
           {segment("stock", "En stock", false)}
           {segment("courses", `À acheter cette semaine${shopping ? ` · ${shopping.length}` : ""}`, true)}
         </View>
+
+        {tab === "stock" && stockError && items !== null && <RefreshError label="Stock impossible à actualiser" onRetry={reload} />}
+        {tab === "courses" && shoppingError && shopping !== null && <RefreshError label="Liste de courses impossible à actualiser" onRetry={reload} />}
 
         {tab === "stock" ? (
           <>
@@ -197,7 +201,9 @@ export default function GardeMangerScreen() {
               </View>
             )}
 
-            {items === null ? (
+            {items === null && stockError ? (
+              <LoadError title="Garde-manger impossible à charger" onRetry={reload} />
+            ) : items === null ? (
               <View style={{ gap: 8 }} accessibilityLabel="Chargement">
                 {[0, 1, 2].map((i) => <View key={i} style={s.skeleton} />)}
               </View>
@@ -235,7 +241,9 @@ export default function GardeMangerScreen() {
             <Text style={[s.subtitle, { paddingHorizontal: 4 }]}>
               Pour les repas encore à manger cette semaine, une fois le garde-manger (frais et congelé) déduit.
             </Text>
-            {shopping === null ? (
+            {shopping === null && shoppingError ? (
+              <LoadError title="Liste de courses impossible à charger" onRetry={reload} />
+            ) : shopping === null ? (
               <View style={[s.skeleton, { height: 128 }]} accessibilityLabel="Chargement" />
             ) : shopping.length === 0 ? (
               <View style={s.empty}><Text style={s.emptyTitle}>Rien à acheter pour les repas prévus.</Text></View>
@@ -298,7 +306,45 @@ function PantryRow({ item, today, first, onOpen }: { item: PantryLine; today: st
   );
 }
 
+/** Liste renvoyée par l'API ; une erreur serveur ou une réponse inattendue est une erreur, pas une liste vide. */
+async function fetchList<T>(url: string): Promise<T[]> {
+  const res = await apiRequest(url);
+  if (!res.ok) throw new Error(`HTTP ${res.status}`);
+  const data = await res.json();
+  if (!Array.isArray(data)) throw new Error("Réponse inattendue");
+  return data as T[];
+}
+
+/** Dernier état affiché gardé, actualisation impossible. */
+function RefreshError({ label, onRetry }: { label: string; onRetry: () => void }) {
+  return (
+    <View style={s.refreshError} accessibilityRole="alert">
+      <Text style={s.refreshErrorText}>{label}</Text>
+      <Pressable onPress={onRetry} accessibilityRole="button" style={s.refreshErrorButton}>
+        <Text style={s.priorityActionText}>Réessayer</Text>
+      </Pressable>
+    </View>
+  );
+}
+
+/** Rien encore affiché et chargement impossible. */
+function LoadError({ title, onRetry }: { title: string; onRetry: () => void }) {
+  return (
+    <View style={[s.empty, { gap: 12 }]} accessibilityRole="alert">
+      <Text style={s.emptyTitle}>{title}</Text>
+      <Pressable onPress={onRetry} accessibilityRole="button" style={s.retry}>
+        <Text style={s.retryText}>Réessayer</Text>
+      </Pressable>
+    </View>
+  );
+}
+
 const s = StyleSheet.create({
+  refreshError: { flexDirection: "row", alignItems: "center", justifyContent: "space-between", gap: 12, borderRadius: 16, backgroundColor: colors.accent[100], paddingLeft: 16, paddingRight: 8, paddingVertical: 8 },
+  refreshErrorText: { flex: 1, fontFamily: fonts.medium, fontSize: 13, color: colors.accent[800] },
+  refreshErrorButton: { height: 36, borderRadius: 999, backgroundColor: colors.white, paddingHorizontal: 14, justifyContent: "center" },
+  retry: { height: 40, borderRadius: 999, backgroundColor: colors.primary[500], paddingHorizontal: 20, justifyContent: "center" },
+  retryText: { fontFamily: fonts.semibold, fontSize: 14, color: colors.white },
   container: { flex: 1, backgroundColor: colors.warm[50] },
   content: { paddingHorizontal: 20, paddingTop: 12, paddingBottom: TAB_BAR_SPACE, gap: 18 },
   header: { flexDirection: "row", alignItems: "flex-end", gap: 12 },

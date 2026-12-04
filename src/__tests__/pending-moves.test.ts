@@ -33,6 +33,12 @@ describe("déplacements en attente (fiche fermée puis rouverte)", () => {
     expect(await web.pendingMoveFor(9)).toBeNull();
   });
 
+  it("garde la durée choisie et les dates ou types modifiés, pour relancer la même demande", async () => {
+    const edit = { lots: [{ lot_id: 31, date_type: "ddm" as const }, { lot_id: 32, expires_at: "2026-12-20" }] };
+    await web.savePendingMove({ ...move(7, "a"), months: 12, edit });
+    expect(await web.pendingMoveFor(7)).toMatchObject({ quantity: 40, months: 12, edit });
+  });
+
   it("stockage illisible ou absent : aucun déplacement en attente, sans erreur", async () => {
     memory.set("todocook_pending_moves", "{pas du json");
     expect(await web.pendingMoveFor(7)).toBeNull();

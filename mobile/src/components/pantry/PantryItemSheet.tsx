@@ -10,7 +10,7 @@ import { freshness, FREEZER_MONTHS, THAWED_DAYS, type DateType } from "../../lib
 import { toDisplayDate, toIsoDate } from "../../lib/date-input";
 import { unitLabel } from "../../lib/units";
 import { moveKeyFor, pantryMoveEdit, pantrySaveBody, type MoveKey } from "../../lib/pantry-edit";
-import { clearPendingMove, pendingMoveFor, savePendingMove, type PendingMove } from "../../lib/pending-moves";
+import { clearPendingMove, pendingMoveFor, savePendingMove, type MoveEdit, type PendingMove } from "../../lib/pending-moves";
 import { BottomSheet } from "../ui/BottomSheet";
 import { colors } from "../../theme/colors";
 import { fonts, numeric } from "../../theme/typography";
@@ -207,7 +207,26 @@ function PantryItemForm({ item, today, onClose, onChanged }: {
         if (!active) return;
         setHeldNotice(`Impossible de vérifier la ${verb} de ${move.label} : relancez-la quand la connexion revient, elle ne sera pas faite deux fois.`);
       }
+      // La demande telle qu'elle avait été faite : quantité, durée et dates ou types modifiés dans la fiche
       setMoveText(shown(move.quantity));
+      if (move.months) setMoveMonths(move.months);
+      const edit = move.edit;
+      if (edit?.lots) {
+        setLotEdits((current) => {
+          const next = { ...current };
+          for (const change of edit.lots ?? []) {
+            const lot = next[change.lot_id];
+            if (!lot) continue;
+            next[change.lot_id] = {
+              text: change.expires_at !== undefined ? toDisplayDate(change.expires_at) : lot.text,
+              date_type: change.date_type !== undefined ? change.date_type : lot.date_type,
+            };
+          }
+          return next;
+        });
+      }
+      if (edit && edit.expires_at !== undefined) setDateText(toDisplayDate(edit.expires_at));
+      if (edit && edit.date_type !== undefined) setDateType(edit.date_type);
       setMoveOpen(true);
     });
     return () => { active = false; };
@@ -225,7 +244,10 @@ function PantryItemForm({ item, today, onClose, onChanged }: {
     const key = held ? { key: held.key, request: JSON.stringify(request) } : moveKeyFor(moveKey.current, request, () => Crypto.randomUUID());
     moveKey.current = key;
     const label = `${shown(moveAmount)} ${unit(moveAmount)} de ${item.name}`;
-    await savePendingMove({ itemId: item.id, key: key.key, request: key.request, quantity: moveAmount, to, label });
+    await savePendingMove({
+      itemId: item.id, key: key.key, request: key.request, quantity: moveAmount, to, label,
+      ...(frozen ? {} : { months: moveMonths }), edit: request.edit as MoveEdit | undefined,
+    });
     return run("/api/pantry/move", {
       method: "POST",
       body: JSON.stringify({ ...request, today, move_key: key.key }),

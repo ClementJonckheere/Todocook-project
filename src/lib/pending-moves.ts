@@ -10,6 +10,15 @@ const store = {
   remove: async (key: string) => globalThis.localStorage?.removeItem(key),
 };
 
+type DateType = "dlc" | "ddm" | null;
+
+/** Champ `edit` d'un déplacement (voir pantryMoveEdit). */
+export interface MoveEdit {
+  expires_at?: string | null;
+  date_type?: DateType;
+  lots?: { lot_id: number; expires_at?: string | null; date_type?: DateType }[];
+}
+
 export interface PendingMove {
   itemId: number;
   key: string;
@@ -19,6 +28,10 @@ export interface PendingMove {
   to: "frais" | "congelateur";
   /** « 40 g de Poulet », pour les messages */
   label: string;
+  /** Durée de conservation choisie au congélateur (mois ; 12 = 1 an) */
+  months?: number;
+  /** Dates et types modifiés dans la fiche, envoyés avec le déplacement */
+  edit?: MoveEdit;
   at: number;
 }
 
