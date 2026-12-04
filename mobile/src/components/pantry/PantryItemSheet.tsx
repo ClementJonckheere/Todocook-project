@@ -8,7 +8,7 @@ import { apiRequest, apiUrl } from "../../lib/api";
 import { freshness, FREEZER_MONTHS, THAWED_DAYS, type DateType } from "../../lib/expiry";
 import { toDisplayDate, toIsoDate } from "../../lib/date-input";
 import { unitLabel } from "../../lib/units";
-import { pantrySaveRequests } from "../../lib/pantry-edit";
+import { pantrySaveBody } from "../../lib/pantry-edit";
 import { BottomSheet } from "../ui/BottomSheet";
 import { colors } from "../../theme/colors";
 import { fonts, numeric } from "../../theme/typography";
@@ -118,11 +118,11 @@ function PantryItemForm({ item, today, onClose, onChanged }: {
     : freshness(expiresAt, today, dateType);
   const moveAmount = parseAmount(moveText);
   const moveValid = Number.isFinite(moveAmount) && moveAmount > 0 && moveAmount <= stock;
-  // Seulement ce qui a changé : une correction de stock n'envoie que la quantité
-  const requestsFor = (nextQuantity: number) => pantrySaveRequests(item, multiLots
+  // Une seule requête, avec seulement ce qui a changé : enregistrée entièrement ou pas du tout
+  const bodyFor = (nextQuantity: number) => pantrySaveBody(item, multiLots
     ? { quantity: nextQuantity, lots: Object.fromEntries(lots.map((lot) => [lot.id, { expires_at: lotDate(lot), date_type: lotEdit(lot).date_type }])) }
     : { quantity: nextQuantity, expires_at: expiresAt, date_type: dateType });
-  const changed = quantityValid && dateValid && requestsFor(quantity).length > 0;
+  const changed = quantityValid && dateValid && bodyFor(quantity) !== null;
   const freezeDate = format(moveMonths === 12 ? addYears(parseISO(today), 1) : addMonths(parseISO(today), moveMonths), "yyyy-MM-dd");
   const canMove = (frozen || state.canFreeze) && stock > 0 && dateValid;
 
@@ -145,7 +145,10 @@ function PantryItemForm({ item, today, onClose, onChanged }: {
   };
 
   const patch = async (body: Record<string, unknown>) => {
-    const res = await apiRequest(apiUrl("/api/pantry"), { method: "PATCH", body: JSON.stringify(body) });
+    // Requête unique et valeurs absolues : après une coupure, un nouvel essai donne le même résultat
+    const res = await apiRequest(apiUrl("/api/pantry"), { method: "PATCH", body: JSON.stringify(body) }).catch(() => {
+      throw new Error("Connexion interrompue : vérifiez le réseau puis réessayez.");
+    });
     const data = await res.json().catch(() => ({}));
     if (!res.ok) throw new Error(data.error || data.errors?.[0]?.message || "L’opération n’a pas abouti.");
     return data as PantryLine;
@@ -155,9 +158,9 @@ function PantryItemForm({ item, today, onClose, onChanged }: {
     setBusy(true);
     setError("");
     try {
-      // Réponse du serveur à la dernière requête : quantité totale, date du premier lot et lots à jour
-      let saved: PantryLine | null = null;
-      for (const body of requestsFor(quantity)) saved = await patch(body);
+      // Réponse du serveur : quantité totale, date du premier lot et lots à jour
+      const body = bodyFor(quantity);
+      const saved = body ? await patch(body) : null;
       Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success).catch(() => undefined);
       onChanged(`${item.name} mis à jour.`, saved ? { id: item.id, next: saved } : undefined);
       onClose();
@@ -170,7 +173,8 @@ function PantryItemForm({ item, today, onClose, onChanged }: {
 
   // Dates et types choisis dans la fiche enregistrés avant de congeler (le serveur s'appuie sur eux), sans la quantité
   const saveDate = async () => {
-    for (const body of requestsFor(stock)) await patch(body);
+    const body = bodyFor(stock);
+    if (body) await patch(body);
   };
 
   const moveTo = () => run("/api/pantry/move", {

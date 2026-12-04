@@ -160,7 +160,21 @@ export const pantryUpdateSchema = z.object({
   quantity: z.number({ error: "Quantité invalide" }).min(0, "La quantité ne peut pas être négative").max(100000).optional(),
   expires_at: expiryDate.optional(),
   date_type: dateTypeSchema.optional(),
-}).refine((value) => value.quantity !== undefined || value.expires_at !== undefined || value.date_type !== undefined, "Rien à modifier");
+  /**
+   * Date et/ou type de plusieurs lots, enregistrés avec la quantité dans la même transaction : la fiche
+   * envoie tout en une requête, appliquée entièrement ou pas du tout.
+   */
+  lots: z.array(z.object({
+    lot_id: id,
+    expires_at: expiryDate.optional(),
+    date_type: dateTypeSchema.optional(),
+  }).refine((lot) => lot.expires_at !== undefined || lot.date_type !== undefined, "Rien à modifier sur ce lot"))
+    .min(1).max(100).optional(),
+})
+  .refine((value) => value.quantity !== undefined || value.expires_at !== undefined || value.date_type !== undefined || value.lots !== undefined, "Rien à modifier")
+  .refine((value) => value.lots === undefined || (value.lot_id === undefined && value.expires_at === undefined && value.date_type === undefined),
+    "Indiquez les lots dans « lots » seulement, avec la quantité totale")
+  .refine((value) => value.lots === undefined || new Set(value.lots.map((lot) => lot.lot_id)).size === value.lots.length, "Un lot apparaît deux fois");
 
 /** Congeler une partie d'un aliment (vers « congelateur ») ou la décongeler (vers « frais »). */
 export const pantryMoveSchema = z.object({

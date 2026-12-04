@@ -1,8 +1,9 @@
 /**
- * Requêtes PATCH /api/pantry envoyées par la fiche d'un aliment : seulement ce qui a changé.
- * Avec plusieurs lots, une date ou un type de date se modifie lot par lot (lot_id) ; une correction
- * de stock n'envoie que la quantité, pour ne jamais réécrire le type d'un lot avec celui d'un autre
- * (400 g en DLC passés en DDM parce que le premier lot était en DDM).
+ * Requête PATCH /api/pantry envoyée par la fiche d'un aliment : une seule, avec seulement ce qui a changé.
+ * Avec plusieurs lots, les dates et types modifiés partent dans `lots` (par lot_id) avec la quantité totale :
+ * le serveur enregistre le tout dans une transaction, donc une coupure ne laisse jamais une modification
+ * à moitié faite. Une correction de stock n'envoie que la quantité, pour ne jamais réécrire le type d'un
+ * lot avec celui d'un autre (400 g en DLC passés en DDM parce que le premier lot était en DDM).
  * Module sans dépendance (même fichier côté mobile : mobile/src/lib/pantry-edit.ts).
  */
 export type DateType = "dlc" | "ddm" | null;
@@ -31,26 +32,25 @@ export interface PantryEdit {
   lots?: Record<number, { expires_at: string | null; date_type: DateType }>;
 }
 
-export function pantrySaveRequests(item: EditableItem, edit: PantryEdit): Record<string, unknown>[] {
-  const requests: Record<string, unknown>[] = [];
+export function pantrySaveBody(item: EditableItem, edit: PantryEdit): Record<string, unknown> | null {
+  const body: Record<string, unknown> = { id: item.id };
   const lots = item.lots ?? [];
   if (lots.length > 1) {
-    // Dates d'abord : une baisse de quantité peut ensuite vider un lot
+    const changes: Record<string, unknown>[] = [];
     for (const lot of lots) {
       const next = edit.lots?.[lot.id];
       if (!next) continue;
-      const body: Record<string, unknown> = {};
-      if (next.expires_at !== lot.expires_at) body.expires_at = next.expires_at;
-      if (next.date_type !== lot.date_type) body.date_type = next.date_type;
-      if (Object.keys(body).length) requests.push({ id: item.id, lot_id: lot.id, ...body });
+      const change: Record<string, unknown> = {};
+      if (next.expires_at !== lot.expires_at) change.expires_at = next.expires_at;
+      if (next.date_type !== lot.date_type) change.date_type = next.date_type;
+      if (Object.keys(change).length) changes.push({ lot_id: lot.id, ...change });
     }
-    if (edit.quantity !== Number(item.quantity)) requests.push({ id: item.id, quantity: edit.quantity });
-    return requests;
+    if (changes.length) body.lots = changes;
+    if (edit.quantity !== Number(item.quantity)) body.quantity = edit.quantity;
+  } else {
+    if (edit.quantity !== Number(item.quantity)) body.quantity = edit.quantity;
+    if (edit.expires_at !== undefined && edit.expires_at !== item.expires_at) body.expires_at = edit.expires_at;
+    if (edit.date_type !== undefined && edit.date_type !== item.date_type) body.date_type = edit.date_type;
   }
-  const body: Record<string, unknown> = {};
-  if (edit.quantity !== Number(item.quantity)) body.quantity = edit.quantity;
-  if (edit.expires_at !== undefined && edit.expires_at !== item.expires_at) body.expires_at = edit.expires_at;
-  if (edit.date_type !== undefined && edit.date_type !== item.date_type) body.date_type = edit.date_type;
-  if (Object.keys(body).length) requests.push({ id: item.id, ...body });
-  return requests;
+  return Object.keys(body).length > 1 ? body : null;
 }

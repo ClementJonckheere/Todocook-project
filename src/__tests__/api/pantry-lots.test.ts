@@ -6,7 +6,8 @@ import * as foodJournal from "@/app/api/food-journal/route";
 import * as shoppingList from "@/app/api/shopping-list/route";
 import * as suggestions from "@/app/api/suggestions/route";
 import * as exportRoute from "@/app/api/export/route";
-import { pantrySaveRequests } from "@/lib/pantry-edit";
+import { pantrySaveBody } from "@/lib/pantry-edit";
+import * as pantryLots from "@/lib/pantry-lots";
 
 describeDb("lots du garde-manger, repas figés, boissons en ml", () => {
   let user: TestUser;
@@ -100,12 +101,12 @@ describeDb("lots du garde-manger, repas figés, boissons en ml", () => {
 
     // Ce que la fiche envoie quand seul le total passe de 500 à 490 g
     const item = await line(yaourt.id);
-    const requests = pantrySaveRequests(item, {
+    const body = pantrySaveBody(item, {
       quantity: 490,
       lots: Object.fromEntries(item.lots.map((lot) => [lot.id, { expires_at: lot.expires_at, date_type: lot.date_type }])),
     });
-    expect(requests).toEqual([{ id: item.id, quantity: 490 }]);
-    for (const body of requests) expect((await call(pantry.PATCH, "/x", { method: "PATCH", token: user.token, body })).status).toBe(200);
+    expect(body).toEqual({ id: item.id, quantity: 490 });
+    expect((await call(pantry.PATCH, "/x", { method: "PATCH", token: user.token, body })).status).toBe(200);
 
     expect((await line(yaourt.id)).lots.map((lot) => [lot.quantity, lot.date_type])).toEqual([[90, "ddm"], [400, "dlc"]]);
     expect(await toBuy()).toBe(160);
@@ -122,6 +123,43 @@ describeDb("lots du garde-manger, repas figés, boissons en ml", () => {
     expect((await call(pantry.PATCH, "/x", { method: "PATCH", token: user.token, body: { id: item.id, lot_id: ddmLot.id, date_type: "dlc" } })).status).toBe(200);
     expect((await line(yaourt.id)).lots.map((lot) => [lot.quantity, lot.date_type])).toEqual([[80, "dlc"], [400, "dlc"]]);
     expect(await toBuy()).toBe(250);
+  });
+
+  it("type d'un lot et quantité enregistrés d'un bloc : une panne en cours de route ne laisse rien à moitié fait", async () => {
+    const creme = await createIngredient();
+    await add(creme.id, 100, "2026-12-01", "ddm");
+    await add(creme.id, 400, "2026-12-02", "dlc");
+    const item = await line(creme.id);
+    const [ddmLot, dlcLot] = item.lots;
+    const types = async () => (await line(creme.id)).lots.map((lot) => [lot.quantity, lot.date_type]);
+
+    // Ce que la fiche envoie quand le lot de 400 g passe en DDM et le total de 500 à 450 g : une seule requête
+    const body = pantrySaveBody(item, { quantity: 450, lots: {
+      [ddmLot.id]: { expires_at: ddmLot.expires_at, date_type: "ddm" },
+      [dlcLot.id]: { expires_at: dlcLot.expires_at, date_type: "ddm" },
+    } });
+    expect(body).toEqual({ id: item.id, quantity: 450, lots: [{ lot_id: dlcLot.id, date_type: "ddm" }] });
+
+    // Panne simulée sur la baisse de quantité, après le changement de type : tout est annulé
+    const failure = jest.spyOn(pantryLots, "takeFromLots").mockRejectedValueOnce(new Error("connexion coupée"));
+    const spy = jest.spyOn(console, "error").mockImplementation(() => undefined);
+    expect((await call(pantry.PATCH, "/x", { method: "PATCH", token: user.token, body })).status).toBe(500);
+    expect(failure).toHaveBeenCalledTimes(1);
+    failure.mockRestore(); spy.mockRestore();
+    expect(await types()).toEqual([[100, "ddm"], [400, "dlc"]]);
+
+    // Le nouvel essai applique les deux changements
+    const saved = await call(pantry.PATCH, "/x", { method: "PATCH", token: user.token, body });
+    expect(saved.status).toBe(200);
+    expect(saved.body).toMatchObject({ quantity: 450, date_type: "ddm" });
+    expect(await types()).toEqual([[50, "ddm"], [400, "ddm"]]);
+
+    // Un lot inconnu refuse toute la requête, sans rien enregistrer
+    const unknown = await call(pantry.PATCH, "/x", { method: "PATCH", token: user.token, body: {
+      id: item.id, quantity: 300, lots: [{ lot_id: ddmLot.id, date_type: "dlc" }, { lot_id: 999999, date_type: "dlc" }],
+    } });
+    expect(unknown.status).toBe(404);
+    expect(await types()).toEqual([[50, "ddm"], [400, "ddm"]]);
   });
 
   it("suggestions : un lot périmé n'efface pas un lot encore bon", async () => {
