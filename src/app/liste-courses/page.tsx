@@ -26,30 +26,42 @@ export default function ListeCoursesPage() {
   const router = useRouter();
   const today = useToday();
   const [currentWeek, setCurrentWeek] = useState(startOfWeek(new Date(), { weekStartsOn: 1 }));
-  // Liste rattachée à la semaine qu'elle concerne : « chargement » tant que la semaine affichée n'est pas reçue
-  const [list, setList] = useState<{ week: string; items: ShoppingItem[] } | null>(null);
-  const [checkedItems, setCheckedItems] = useState<Set<number>>(new Set());
+  // Liste rattachée à la semaine qu'elle concerne : « chargement » tant que la semaine affichée n'est pas reçue.
+  // Une erreur n'est jamais une liste vide : « Rien à acheter » est réservé à une réponse réussie.
+  const [list, setList] = useState<{ week: string; items: ShoppingItem[] | null } | null>(null);
+  const [attempt, setAttempt] = useState(0);
+  // Coches mémorisées par semaine : revenir sur une semaine retrouve ses coches, une autre semaine part de zéro
+  const [checkedByWeek, setCheckedByWeek] = useState<Record<string, number[]>>({});
 
   const week = format(currentWeek, "yyyy-MM-dd");
   const loading = list?.week !== week;
-  const items = loading ? [] : list!.items;
+  const failed = !loading && list!.items === null;
+  const items = loading || failed ? [] : list!.items!;
+  const checkedItems = new Set(checkedByWeek[week] ?? []);
 
   useEffect(() => {
     let active = true;
     const end = format(addDays(new Date(`${week}T00:00:00`), 6), "yyyy-MM-dd");
     fetch(apiUrl(`/api/shopping-list?startDate=${week}&endDate=${end}&today=${today}`))
-      .then((res) => res.json())
-      .then((data) => { if (active) setList({ week, items: Array.isArray(data) ? data : [] }); })
-      .catch(() => { if (active) setList({ week, items: [] }); });
+      .then(async (res) => {
+        const data = await res.json().catch(() => null);
+        if (!res.ok || !Array.isArray(data)) throw new Error("Liste indisponible");
+        return data as ShoppingItem[];
+      })
+      .then((data) => { if (active) setList({ week, items: data }); })
+      .catch(() => { if (active) setList({ week, items: null }); });
     return () => { active = false; };
-  }, [week, today]);
+  }, [week, today, attempt]);
+
+  const retry = () => {
+    setList(null);
+    setAttempt((n) => n + 1);
+  };
 
   const toggleItem = (id: number) => {
-    setCheckedItems((prev) => {
-      const next = new Set(prev);
-      if (next.has(id)) next.delete(id);
-      else next.add(id);
-      return next;
+    setCheckedByWeek((prev) => {
+      const current = prev[week] ?? [];
+      return { ...prev, [week]: current.includes(id) ? current.filter((other) => other !== id) : [...current, id] };
     });
   };
 
@@ -64,8 +76,9 @@ export default function ListeCoursesPage() {
     {} as Record<string, ShoppingItem[]>
   );
 
+  // Compteur calculé sur les articles de la semaine affichée
   const totalItems = items.length;
-  const checkedCount = checkedItems.size;
+  const checkedCount = items.filter((item) => checkedItems.has(item.id)).length;
 
   return (
     <div className="min-h-screen bg-gray-50 dark:bg-gray-900 pb-24">
@@ -78,7 +91,7 @@ export default function ListeCoursesPage() {
           <div>
             <h1 className="text-xl font-bold text-gray-900 dark:text-white">Liste de courses</h1>
             <p className="text-sm text-gray-500 dark:text-gray-400">
-              {checkedCount}/{totalItems} articles
+              {loading ? "…" : failed ? "Liste indisponible" : `${checkedCount}/${totalItems} article${totalItems > 1 ? "s" : ""}`}
             </p>
           </div>
         </div>
@@ -112,6 +125,15 @@ export default function ListeCoursesPage() {
           <div className="bg-white dark:bg-gray-800 rounded-xl p-8 text-center">
             <div className="animate-spin w-8 h-8 border-4 border-primary-500 border-t-transparent rounded-full mx-auto" />
             <p className="text-sm text-gray-500 dark:text-gray-400 mt-3">Calcul de la liste...</p>
+          </div>
+        ) : failed ? (
+          <div role="alert" className="bg-white dark:bg-gray-800 rounded-xl p-8 text-center">
+            <ShoppingCart size={40} className="mx-auto text-gray-300 dark:text-gray-600" />
+            <p className="font-medium text-gray-600 dark:text-gray-300 mt-3">Liste impossible à charger</p>
+            <p className="text-sm text-gray-400 dark:text-gray-500 mt-1">Vérifiez la connexion, puis réessayez.</p>
+            <button type="button" onClick={retry} className="mt-4 h-10 rounded-full bg-primary-500 px-5 text-sm font-semibold text-white">
+              Réessayer
+            </button>
           </div>
         ) : items.length === 0 ? (
           <div className="bg-white dark:bg-gray-800 rounded-xl p-8 text-center">

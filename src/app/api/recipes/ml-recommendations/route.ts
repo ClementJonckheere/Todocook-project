@@ -5,6 +5,9 @@ import { parseJsonBody } from "@/lib/api-validation";
 import { similarRecipesSchema } from "@/lib/schemas";
 import { buildRecommenderForUser } from "@/lib/ml-recommender";
 import { canAccessRecipe, RECIPE_NOT_FOUND } from "@/lib/recipe-access";
+import { isMissing, stockByRecipe } from "@/lib/recipe-stock";
+import { journalDate } from "@/lib/food-journal";
+import { todayInAppTimezone } from "@/lib/timezone";
 
 export const dynamic = "force-dynamic";
 
@@ -70,14 +73,24 @@ export async function GET(request: NextRequest) {
     // Modèle construit pour cet utilisateur uniquement (recettes publiques + les siennes)
     const recommender = await buildRecommenderForUser(await getPool(), userId);
 
-    // Get user's pantry items
-    const { rows: pantryItems } = await query(
-      "SELECT ingredient_id FROM pantry_items WHERE user_id = $1",
-      [userId]
-    );
-    const availableIngredients = pantryItems.map(
-      (p: { ingredient_id: number }) => p.ingredient_id
-    );
+    // Date locale du client (son fuseau) : un lot dont la DLC est dépassée ne compte plus
+    const rawToday = searchParams.get("today");
+    if (rawToday !== null && !journalDate(rawToday)) {
+      return NextResponse.json({ error: "Date invalide." }, { status: 400 });
+    }
+    const today = rawToday ?? todayInAppTimezone();
+
+    // Même calcul que les Suggestions : quantités, unités et lots utilisables du frais.
+    // Un ingrédient en quantité insuffisante ou dont le seul lot est périmé est manquant.
+    const stock = await stockByRecipe(userId, today);
+    const missingByRecipe = new Map<number, number[]>();
+    for (const [recipeId, lines] of stock) {
+      missingByRecipe.set(recipeId, Array.from(new Set(lines.filter((food) => isMissing(food)).map((food) => food.id))));
+    }
+    // Disponibles pour le rapprochement des recettes : en stock et utilisables aujourd'hui
+    const availableIngredients = Array.from(new Set(
+      Array.from(stock.values()).flat().filter((food) => Number(food.available) > 0).map((food) => food.id)
+    ));
 
     // Get user's nutritional goals
     const { rows: userRows } = await query(
@@ -127,6 +140,7 @@ export async function GET(request: NextRequest) {
         limit,
         mealType: mealType || undefined,
         highProtein,
+        missingByRecipe,
       }
     );
 

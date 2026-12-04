@@ -61,6 +61,7 @@ export default function ProfilePage() {
   const [showDetails, setShowDetails] = useState(false);
   const [form, setForm] = useState<Partial<UserData>>({});
   const [exporting, setExporting] = useState(false);
+  const [exportError, setExportError] = useState("");
   const [importing, setImporting] = useState(false);
   const [recalculating, setRecalculating] = useState(false);
 
@@ -127,9 +128,14 @@ export default function ProfilePage() {
 
   const handleExport = async () => {
     setExporting(true);
+    setExportError("");
     try {
       const res = await fetch(apiUrl("/api/export?type=all"));
-      const data = await res.json();
+      const data = await res.json().catch(() => null);
+      // Fichier créé seulement pour un export réussi et complet : jamais un fichier qui ne contient qu'une erreur
+      if (!res.ok || !data || typeof data !== "object" || !("exported_at" in data)) {
+        throw new Error((data && typeof data === "object" && "error" in data && String(data.error)) || "L’export n’a pas abouti.");
+      }
       const blob = new Blob([JSON.stringify(data, null, 2)], { type: "application/json" });
       const url = URL.createObjectURL(blob);
       const a = document.createElement("a");
@@ -137,7 +143,10 @@ export default function ProfilePage() {
       a.download = `todocook-export-${new Date().toISOString().split("T")[0]}.json`;
       a.click();
       URL.revokeObjectURL(url);
-    } catch {}
+    } catch (error) {
+      const network = error instanceof TypeError;
+      setExportError(`${network ? "Connexion interrompue" : error instanceof Error ? error.message : "L’export n’a pas abouti."} : aucun fichier n’a été créé.`);
+    }
     setExporting(false);
   };
 
@@ -504,6 +513,14 @@ export default function ProfilePage() {
             <input type="file" accept=".json" onChange={handleImport} className="hidden" />
           </label>
         </div>
+        {exportError && (
+          <div role="alert" className="flex items-center justify-between gap-3 rounded-xl border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-700 dark:border-red-800 dark:bg-red-900/20 dark:text-red-300">
+            <span>{exportError}</span>
+            <button type="button" onClick={handleExport} disabled={exporting} className="shrink-0 rounded-full bg-white px-3.5 py-1.5 font-semibold text-red-700 disabled:opacity-60 dark:bg-gray-900 dark:text-red-300">
+              Réessayer
+            </button>
+          </div>
+        )}
 
         {user && <AccountSettings email={user.email} onEmailChanged={(email) => setUser({ ...user, email })} />}
 

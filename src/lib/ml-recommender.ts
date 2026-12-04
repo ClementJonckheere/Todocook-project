@@ -316,6 +316,11 @@ export class MLRecipeRecommender {
       limit?: number;
       mealType?: 'light' | 'balanced' | 'hearty';
       highProtein?: boolean;
+      /**
+       * Ingrédients manquants de chaque recette, calculés sur les quantités, les unités et les lots
+       * utilisables (voir recipe-stock) ; sans cette information, un ingrédient présent compte comme disponible
+       */
+      missingByRecipe?: Map<number, number[]>;
     } = {}
   ): RecommendationScore[] {
     const {
@@ -347,7 +352,8 @@ export class MLRecipeRecommender {
     const scores: RecommendationScore[] = [];
 
     for (const recipe of this.recipes) {
-      const missingIngredients = recipe.ingredient_ids.filter(id => !availableSet.has(id));
+      const missingIngredients = options.missingByRecipe?.get(recipe.id)
+        ?? recipe.ingredient_ids.filter(id => !availableSet.has(id));
 
       // Skip if too many missing ingredients
       if (missingIngredients.length > maxMissing) continue;

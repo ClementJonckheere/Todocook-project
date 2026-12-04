@@ -1,26 +1,12 @@
 import { NextRequest, NextResponse } from "next/server";
 import { addDays, format, parseISO } from "date-fns";
-import { gramsPerUnit } from "@/lib/recipe-portions";
+import { isMissing, stockSql, type StockCheck } from "@/lib/recipe-stock";
 import { dinnerSuggestion } from "@/lib/dinner-suggestion";
 import { query } from "@/lib/db";
 import { getAuthUser, UNAUTHENTICATED_RESPONSE } from "@/lib/auth";
 import { journalDate } from "@/lib/food-journal";
 import { EXPIRY_SOON_DAYS } from "@/lib/expiry";
 import { todayInAppTimezone } from "@/lib/timezone";
-
-interface StockCheck {
-  id: number;
-  name: string;
-  unit: string;
-  barcode: string | null;
-  recipeUnit: string;
-  stockUnit: string;
-  required: number;
-  available: number | null;
-  expiresAt: string | null;
-  /** Quantité des lots à date dépassée de type inconnu */
-  unverified: number | null;
-}
 
 export const dynamic = "force-dynamic";
 
@@ -55,24 +41,12 @@ export async function GET(request: NextRequest) {
       ? (await query("SELECT age, nutrition_goal, daily_calorie_goal, daily_protein_goal FROM users WHERE id = $1", [userId])).rows[0]
       : null;
     const personalized = profile?.age >= 18 && profile.daily_calorie_goal > 0 && profile.daily_protein_goal > 0;
+    // Lots du frais encore utilisables aujourd'hui : même calcul que les recommandations IA
+    const stock = stockSql("$1", "$5");
     const { rows } = await query(
-      `SELECT r.*, jsonb_agg(jsonb_build_object(
-          'id', i.id, 'name', i.name, 'unit', i.unit, 'barcode', i.barcode,
-          'required', ri.quantity / GREATEST(r.servings, 1), 'recipeUnit', ri.unit,
-          'available', lots.usable, 'stockUnit', pi.unit, 'expiresAt', lots.first_usable, 'unverified', lots.unverified) ORDER BY i.name) AS ingredients
+      `SELECT r.*, ${stock.column} AS ingredients
        FROM recipes r
-       JOIN recipe_ingredients ri ON ri.recipe_id = r.id
-       JOIN ingredients i ON i.id = ri.ingredient_id
-       -- Suggestions « avec ce que vous avez » : le frais seulement (le congelé demande d'être décongelé)
-       LEFT JOIN pantry_items pi ON pi.ingredient_id = i.id AND pi.user_id = $1 AND pi.storage = 'frais'
-       -- Lots encore utilisables aujourd'hui (pas de date, date non dépassée, ou DDM : encore consommable) ;
-       -- une DLC dépassée ne compte plus ; une date dépassée de type inconnu est signalée « à vérifier »
-       LEFT JOIN LATERAL (
-         SELECT sum(l.quantity) FILTER (WHERE l.expires_at IS NULL OR l.expires_at >= $5::date OR l.date_type = 'ddm') AS usable,
-                min(l.expires_at) FILTER (WHERE l.expires_at >= $5::date) AS first_usable,
-                sum(l.quantity) FILTER (WHERE l.expires_at < $5::date AND l.date_type IS NULL) AS unverified
-         FROM pantry_lots l WHERE l.pantry_item_id = pi.id
-       ) lots ON true
+       ${stock.joins}
        WHERE (r.is_public OR r.created_by = $1)
          AND ($2::integer IS NULL OR (r.prep_time >= 0 AND r.cook_time >= 0 AND r.prep_time + r.cook_time <= $2))
          AND (NOT $3::boolean OR NOT EXISTS (
@@ -94,14 +68,7 @@ export async function GET(request: NextRequest) {
       const suggestion = personalized
         ? dinnerSuggestion(recipe.calories / servings, recipe.protein / servings, profile.daily_calorie_goal, profile.daily_protein_goal)
         : { portions: 1, distance: 0 };
-      const missing = ingredients.filter((food: StockCheck) => {
-        const needed = food.required * suggestion.portions;
-        if (food.available === null) return true;
-        if (food.recipeUnit === food.stockUnit) return food.available < needed;
-        const stockFactor = gramsPerUnit(food, food.stockUnit);
-        const requiredFactor = gramsPerUnit(food, food.recipeUnit);
-        return !stockFactor || !requiredFactor || food.available * stockFactor < needed * requiredFactor;
-      }) as StockCheck[];
+      const missing = ingredients.filter((food) => isMissing(food, suggestion.portions));
       // Aliments en stock à consommer bientôt (pas ceux déjà périmés : on ne pousse pas à les cuisiner)
       const expiring = (ingredients as StockCheck[]).filter((food) =>
         food.available !== null && food.available > 0 && food.expiresAt !== null && food.expiresAt >= today && food.expiresAt <= soonLimit);
