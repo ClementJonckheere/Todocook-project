@@ -33,14 +33,17 @@ interface Line {
  * par défaut ; pris dans le lot choisi, sinon dans ceux qui expirent le plus tôt) ou décongèle une partie du congelé (retour au frais, à consommer sous 2 jours).
  * Par sécurité, on ne congèle pas un produit dont la date limite (DLC) est dépassée, ni un produit
  * périmé dont le type de date est inconnu. Avec `edit`, les dates et types modifiés dans la fiche sont
- * enregistrés dans la même transaction que le déplacement : tout ou rien.
+ * enregistrés dans la même transaction que le déplacement : tout ou rien. Avec `move_key`, un nouvel
+ * essai du même déplacement (réponse perdue) renvoie le premier résultat sans déplacer le stock à nouveau.
  */
 export async function POST(request: Request) {
   const authUser = await getAuthUser(request);
   if (!authUser) return NextResponse.json(UNAUTHENTICATED_RESPONSE, { status: 401 });
   const parsed = await parseJsonBody(request, pantryMoveSchema);
   if (parsed.response) return parsed.response;
-  const { id, lot_id, quantity, to, expires_at, today: clientToday, edit } = parsed.data;
+  const { id, lot_id, quantity, to, expires_at, today: clientToday, edit, move_key: moveKey } = parsed.data;
+  // Ce qui définit le déplacement (sans la date du jour) : une clé déjà utilisée doit désigner le même
+  const moveRequest = JSON.stringify({ id, lot_id: lot_id ?? null, quantity, to, expires_at: expires_at ?? null, edit: edit ?? null });
   const today = clientToday ?? todayInAppTimezone();
 
   let client: PoolClient | undefined;
@@ -51,6 +54,30 @@ export async function POST(request: Request) {
       await client!.query("ROLLBACK");
       return NextResponse.json({ error }, { status });
     };
+
+    if (moveKey) {
+      // Clé réservée dans cette transaction : un nouvel essai simultané attend son issue. Si le
+      // déplacement est refusé ou échoue, la clé est annulée avec lui et le prochain essai repart de zéro.
+      const reserved = await client.query(
+        `INSERT INTO pantry_moves (user_id, move_key, request) VALUES ($1, $2, $3::jsonb)
+         ON CONFLICT (user_id, move_key) DO NOTHING RETURNING move_key`,
+        [authUser.id, moveKey, moveRequest]
+      );
+      if (!reserved.rowCount) {
+        await client.query("ROLLBACK");
+        // Déplacement déjà enregistré (réponse perdue) : on renvoie son résultat, sans rien déplacer de plus
+        const { rows: previous } = await client.query<{ response: unknown; same: boolean }>(
+          "SELECT response, request = $3::jsonb AS same FROM pantry_moves WHERE user_id = $1 AND move_key = $2",
+          [authUser.id, moveKey, moveRequest]
+        );
+        if (!previous[0]?.same) {
+          return NextResponse.json({ error: "Ce déplacement a déjà été enregistré avec d’autres valeurs." }, { status: 409 });
+        }
+        return NextResponse.json(previous[0].response);
+      }
+      // Les clés ne servent qu'aux nouveaux essais rapprochés : on oublie les anciennes
+      await client.query("DELETE FROM pantry_moves WHERE user_id = $1 AND created_at < NOW() - INTERVAL '30 days'", [authUser.id]);
+    }
 
     const { rows } = await client.query<Line>(
       `SELECT pi.id, pi.ingredient_id, pi.quantity, pi.unit, to_char(pi.expires_at, 'YYYY-MM-DD') AS expires_at,
@@ -144,8 +171,12 @@ export async function POST(request: Request) {
     const select = "SELECT id, quantity, unit, to_char(expires_at, 'YYYY-MM-DD') AS expires_at, date_type, storage FROM pantry_items WHERE id = $1";
     const remaining = (await client.query(select, [source.id])).rows[0];
     const moved = (await client.query(select, [targetId])).rows[0];
+    const response = { from: remaining, to: moved };
+    if (moveKey) {
+      await client.query("UPDATE pantry_moves SET response = $3::jsonb WHERE user_id = $1 AND move_key = $2", [authUser.id, moveKey, JSON.stringify(response)]);
+    }
     await client.query("COMMIT");
-    return NextResponse.json({ from: remaining, to: moved });
+    return NextResponse.json(response);
   } catch (error) {
     await client?.query("ROLLBACK").catch(() => undefined);
     console.error("POST /api/pantry/move error:", error);

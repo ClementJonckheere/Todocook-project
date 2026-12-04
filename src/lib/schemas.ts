@@ -206,6 +206,8 @@ export const pantryMoveSchema = z.object({
   today: isoDate.optional(),
   /** Dates et types modifiés dans la fiche, enregistrés avec le déplacement */
   edit: pantryMoveEditSchema.optional(),
+  /** Identifiant du déplacement, gardé lors d'un nouvel essai : le stock n'est jamais déplacé deux fois */
+  move_key: z.uuid("Clé de déplacement invalide").optional(),
 });
 
 export const idQuerySchema = z.object({ id });

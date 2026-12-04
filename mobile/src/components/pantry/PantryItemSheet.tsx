@@ -1,14 +1,15 @@
-import { useState } from "react";
+import { useRef, useState } from "react";
 import { View, Text, TextInput, Pressable, StyleSheet } from "react-native";
 import { useRouter } from "expo-router";
 import { Ionicons } from "@expo/vector-icons";
 import * as Haptics from "expo-haptics";
+import * as Crypto from "expo-crypto";
 import { addMonths, addYears, format, parseISO } from "date-fns";
 import { apiRequest, apiUrl } from "../../lib/api";
 import { freshness, FREEZER_MONTHS, THAWED_DAYS, type DateType } from "../../lib/expiry";
 import { toDisplayDate, toIsoDate } from "../../lib/date-input";
 import { unitLabel } from "../../lib/units";
-import { pantryMoveEdit, pantrySaveBody } from "../../lib/pantry-edit";
+import { moveKeyFor, pantryMoveEdit, pantrySaveBody, type MoveKey } from "../../lib/pantry-edit";
 import { BottomSheet } from "../ui/BottomSheet";
 import { colors } from "../../theme/colors";
 import { fonts, numeric } from "../../theme/typography";
@@ -173,16 +174,23 @@ function PantryItemForm({ item, today, onClose, onChanged }: {
     }
   };
 
-  const moveTo = () => run("/api/pantry/move", {
-    method: "POST",
-    body: JSON.stringify({
-      id: item.id, quantity: moveAmount, to: frozen ? "frais" : "congelateur", today, ...(frozen ? {} : { expires_at: freezeDate }),
+  const moveKey = useRef<MoveKey | null>(null);
+  const moveTo = () => {
+    const request = {
+      id: item.id, quantity: moveAmount, to: frozen ? "frais" : "congelateur", ...(frozen ? {} : { expires_at: freezeDate }),
       // Dates et types modifiés dans la fiche : enregistrés avec le déplacement, tout ou rien
       edit: pantryMoveEdit(item, fieldEdits),
-    }),
-  }, frozen
-    ? `${shown(moveAmount)} ${unit(moveAmount)} de ${item.name} décongelés : à consommer sous ${THAWED_DAYS} jours.`
-    : `${shown(moveAmount)} ${unit(moveAmount)} de ${item.name} au congélateur.`);
+    };
+    // Même demande après une erreur : même identifiant, le serveur ne déplace pas le stock deux fois
+    const key = moveKeyFor(moveKey.current, request, () => Crypto.randomUUID());
+    moveKey.current = key;
+    return run("/api/pantry/move", {
+      method: "POST",
+      body: JSON.stringify({ ...request, today, move_key: key.key }),
+    }, frozen
+      ? `${shown(moveAmount)} ${unit(moveAmount)} de ${item.name} décongelés : à consommer sous ${THAWED_DAYS} jours.`
+      : `${shown(moveAmount)} ${unit(moveAmount)} de ${item.name} au congélateur.`);
+  };
 
   const remove = () => run(`/api/pantry?id=${item.id}`, { method: "DELETE" }, `${item.name} retiré du garde-manger.`, { id: item.id, next: null });
 
