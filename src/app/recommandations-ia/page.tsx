@@ -72,11 +72,14 @@ interface Stats {
   };
 }
 
+interface Recommendations {
+  recipes: RecommendedRecipe[];
+  ingredientSuggestions: IngredientSuggestion[];
+  stats: Stats | null;
+}
+
 export default function RecommandationsIAPage() {
   const router = useRouter();
-  const [recipes, setRecipes] = useState<RecommendedRecipe[]>([]);
-  const [suggestions, setSuggestions] = useState<IngredientSuggestion[]>([]);
-  const [stats, setStats] = useState<Stats | null>(null);
 
   const [showFilters, setShowFilters] = useState(false);
 
@@ -91,23 +94,45 @@ export default function RecommandationsIAPage() {
   if (mealType) params.append("mealType", mealType);
   if (highProtein) params.append("highProtein", "true");
   const query = params.toString();
-  const [loadedQuery, setLoadedQuery] = useState<string | null>(null);
-  const loading = loadedQuery !== query;
+  // Chaque essai a sa clé : « Réessayer » relance la même requête
+  const [attempt, setAttempt] = useState(0);
+  const requestKey = `${query}#${attempt}`;
+  // data = null : le serveur n'a pas répondu correctement pour cette requête
+  const [loaded, setLoaded] = useState<{ key: string; data: Recommendations | null } | null>(null);
+  const loading = loaded?.key !== requestKey;
+  const failed = !loading && loaded?.data === null;
+  const recipes = loaded?.data?.recipes ?? [];
+  const suggestions = loaded?.data?.ingredientSuggestions ?? [];
+  const stats = loaded?.data?.stats ?? null;
 
   useEffect(() => {
     let active = true;
+    const key = `${query}#${attempt}`;
     fetch(apiUrl(`/api/recipes/ml-recommendations?${query}`))
-      .then((res) => res.json())
+      .then(async (res) => {
+        const data = await res.json().catch(() => null);
+        if (!res.ok || !data || !Array.isArray(data.recipes)) {
+          throw new Error(data?.error || `Erreur ${res.status}`);
+        }
+        return data;
+      })
       .then((data) => {
         if (!active) return;
-        setRecipes(data.recipes || []);
-        setSuggestions(data.ingredientSuggestions || []);
-        setStats(data.stats || null);
+        setLoaded({
+          key,
+          data: {
+            recipes: data.recipes,
+            ingredientSuggestions: Array.isArray(data.ingredientSuggestions) ? data.ingredientSuggestions : [],
+            stats: data.stats || null,
+          },
+        });
       })
-      .catch((error) => console.error("Error loading recommendations:", error))
-      .finally(() => { if (active) setLoadedQuery(query); });
+      .catch((error) => {
+        console.error("Error loading recommendations:", error);
+        if (active) setLoaded({ key, data: null });
+      });
     return () => { active = false; };
-  }, [query]);
+  }, [query, attempt]);
 
   const getScoreColor = (score: number) => {
     if (score >= 70) return "text-green-600";
@@ -297,6 +322,18 @@ export default function RecommandationsIAPage() {
         {loading ? (
           <div className="flex items-center justify-center py-12">
             <div className="animate-spin rounded-full h-8 w-8 border-2 border-purple-500 border-t-transparent" />
+          </div>
+        ) : failed ? (
+          <div role="alert" className="bg-white rounded-xl p-6 text-center border border-red-100">
+            <ChefHat size={40} className="mx-auto text-red-300" />
+            <p className="text-gray-800 text-sm font-medium mt-2">Recommandations impossibles à charger</p>
+            <p className="text-gray-500 text-xs mt-1">Vérifiez la connexion, puis réessayez.</p>
+            <button
+              onClick={() => setAttempt((n) => n + 1)}
+              className="mt-3 px-4 py-2 rounded-lg bg-purple-500 text-white text-sm font-medium"
+            >
+              Réessayer
+            </button>
           </div>
         ) : recipes.length === 0 ? (
           <div className="bg-white rounded-xl p-6 text-center">
