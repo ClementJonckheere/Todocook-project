@@ -44,11 +44,17 @@ export default function GardeMangerPage() {
   const [items, setItems] = useState<PantryLine[] | null>(null);
   const [shopping, setShopping] = useState<ShoppingItem[] | null>(null);
   const [revision, setRevision] = useState(0);
-  const [selected, setSelected] = useState<PantryLine | null>(null);
+  // Aliment ouvert : la fiche suit la ligne rechargée (stock à jour), pas une copie prise à l'ouverture
+  const [selectedId, setSelectedId] = useState<number | null>(null);
+  const selected = (selectedId !== null && items?.find((line) => line.id === selectedId)) || null;
+  const open = (item: PantryLine) => {
+    setSelectedId(item.id);
+    setRevision((n) => n + 1);
+  };
   const [adding, setAdding] = useState(false);
   const [toast, setToast] = useState<string | null>(null);
   const dismissToast = useCallback(() => setToast(null), []);
-  const changed = (message: string, update?: PantryUpdate) => {
+  const changed = useCallback((message: string, update?: PantryUpdate) => {
     setToast(message);
     // Reflété aussitôt dans la liste, puis confirmé par le rechargement
     if (update) {
@@ -57,7 +63,7 @@ export default function GardeMangerPage() {
         : current.map((line) => (line.id === update.id ? { ...line, ...update.next } : line))));
     }
     setRevision((n) => n + 1);
-  };
+  }, []);
 
   const weekStart = format(startOfWeek(parseISO(today), { weekStartsOn: 1 }), "yyyy-MM-dd");
   const weekEnd = format(addDays(parseISO(weekStart), 6), "yyyy-MM-dd");
@@ -141,7 +147,7 @@ export default function GardeMangerPage() {
                         {action.label}
                       </Link>
                     ) : (
-                      <button type="button" onClick={() => setSelected(item)} className="inline-flex h-9 items-center self-start rounded-full bg-white px-3.5 text-[13px] font-semibold text-accent-800 dark:bg-gray-900 dark:text-accent-100">
+                      <button type="button" onClick={() => open(item)} className="inline-flex h-9 items-center self-start rounded-full bg-white px-3.5 text-[13px] font-semibold text-accent-800 dark:bg-gray-900 dark:text-accent-100">
                         {action.label}
                       </button>
                     )}
@@ -166,7 +172,7 @@ export default function GardeMangerPage() {
                 <section key={category} aria-labelledby={`rayon-${category}`} className="flex flex-col gap-2">
                   <h2 id={`rayon-${category}`} className="px-1 text-[13px] font-semibold text-muted dark:text-gray-400">{category}</h2>
                   <ul className="divide-y divide-warm-100 overflow-hidden rounded-[20px] bg-white dark:divide-gray-800 dark:bg-gray-900">
-                    {lines.map((item) => <PantryRow key={item.id} item={item} today={today} onOpen={() => setSelected(item)} />)}
+                    {lines.map((item) => <PantryRow key={item.id} item={item} today={today} onOpen={() => open(item)} />)}
                   </ul>
                 </section>
               ))}
@@ -176,7 +182,7 @@ export default function GardeMangerPage() {
                     <Snowflake size={14} aria-hidden="true" /> Congélateur
                   </h2>
                   <ul className="divide-y divide-warm-100 overflow-hidden rounded-[20px] bg-white dark:divide-gray-800 dark:bg-gray-900">
-                    {frozen.map((item) => <PantryRow key={item.id} item={item} today={today} onOpen={() => setSelected(item)} />)}
+                    {frozen.map((item) => <PantryRow key={item.id} item={item} today={today} onOpen={() => open(item)} />)}
                   </ul>
                 </section>
               )}
@@ -216,7 +222,7 @@ export default function GardeMangerPage() {
         </div>
       )}
 
-      <PantryItemSheet item={selected} today={today} onClose={() => setSelected(null)} onChanged={changed} />
+      <PantryItemSheet item={selected} today={today} onClose={() => setSelectedId(null)} onChanged={changed} />
       <AddPantrySheet open={adding} today={today} onClose={() => setAdding(false)} onAdded={changed} />
       <Toast message={toast} onDismiss={dismissToast} />
     </div>

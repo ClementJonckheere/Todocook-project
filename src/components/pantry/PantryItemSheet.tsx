@@ -1,6 +1,6 @@
 "use client";
 
-import { useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import { ChevronRight, ChefHat, Snowflake, Sun } from "lucide-react";
 import { addMonths, addYears, format, parseISO } from "date-fns";
@@ -8,6 +8,7 @@ import { apiUrl } from "@/lib/api";
 import { freshness, FREEZER_MONTHS, THAWED_DAYS, type DateType } from "@/lib/expiry";
 import { unitLabel } from "@/lib/units";
 import { moveKeyFor, pantryMoveEdit, pantrySaveBody, type MoveKey } from "@/lib/pantry-edit";
+import { clearPendingMove, pendingMoveFor, savePendingMove, type PendingMove } from "@/lib/pending-moves";
 import { BottomSheet } from "@/components/ui/BottomSheet";
 
 export interface PantryLine {
@@ -157,22 +158,68 @@ function PantryItemForm({ item, today, onClose, onChanged }: {
   };
 
   const moveKey = useRef<MoveKey | null>(null);
-  const moveTo = () => {
+  // Déplacement envoyé sans réponse reçue, fiche fermée entre-temps : on demande au serveur s'il a été fait
+  const [held, setHeld] = useState<PendingMove | null>(null);
+  const [heldNotice, setHeldNotice] = useState("");
+  useEffect(() => {
+    let active = true;
+    pendingMoveFor(item.id).then(async (move) => {
+      if (!active || !move) return;
+      const verb = move.to === "congelateur" ? "congélation" : "décongélation";
+      setHeld(move);
+      setHeldNotice(`Vérification de la ${verb} de ${move.label}, envoyée sans réponse…`);
+      try {
+        const res = await fetch(apiUrl(`/api/pantry/move?move_key=${move.key}`));
+        if (!res.ok) throw new Error("vérification impossible");
+        const data = await res.json();
+        if (!active) return;
+        if (data.status === "done") {
+          await clearPendingMove(move.key);
+          setHeld(null);
+          setHeldNotice("");
+          // Rechargement : la fiche affiche le stock après le déplacement
+          onChanged(`La ${verb} de ${move.label} avait bien été faite.`);
+          return;
+        }
+        // Jamais arrivé au serveur : rien n'a été déplacé, on propose de relancer (avec la même clé)
+        await clearPendingMove(move.key);
+        setHeldNotice(`La ${verb} de ${move.label} n’a pas abouti : rien n’a été déplacé. Vous pouvez la relancer.`);
+      } catch {
+        if (!active) return;
+        setHeldNotice(`Impossible de vérifier la ${verb} de ${move.label} : relancez-la quand la connexion revient, elle ne sera pas faite deux fois.`);
+      }
+      setMoveText(shown(move.quantity));
+      setMoveOpen(true);
+    });
+    return () => { active = false; };
+  }, [item.id, onChanged]);
+
+  const moveTo = async () => {
+    const to = frozen ? "frais" : "congelateur";
     const request = {
-      id: item.id, quantity: moveAmount, to: frozen ? "frais" : "congelateur", ...(frozen ? {} : { expires_at: freezeDate }),
+      id: item.id, quantity: moveAmount, to, ...(frozen ? {} : { expires_at: freezeDate }),
       // Dates et types modifiés dans la fiche : enregistrés avec le déplacement, tout ou rien
       edit: pantryMoveEdit(item, fieldEdits),
     };
-    // Même demande après une erreur : même identifiant, le serveur ne déplace pas le stock deux fois
-    const key = moveKeyFor(moveKey.current, request, () => crypto.randomUUID());
+    // Même demande après une erreur : même identifiant, le serveur ne déplace pas le stock deux fois.
+    // Déplacement précédent non confirmé : sa clé, quelle que soit la demande (le serveur confirme ou refuse).
+    const key = held ? { key: held.key, request: JSON.stringify(request) } : moveKeyFor(moveKey.current, request, () => crypto.randomUUID());
     moveKey.current = key;
+    const label = `${shown(moveAmount)} ${unit(moveAmount)} de ${item.name}`;
+    await savePendingMove({ itemId: item.id, key: key.key, request: key.request, quantity: moveAmount, to, label });
     return run(() => fetch(apiUrl("/api/pantry/move"), {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ ...request, today, move_key: key.key }),
+    }).then(async (res) => {
+      // Le serveur a répondu : déplacement fait, ou refusé et entièrement annulé
+      await clearPendingMove(key.key);
+      setHeld(null);
+      setHeldNotice("");
+      return res;
     }), frozen
-      ? `${shown(moveAmount)} ${unit(moveAmount)} de ${item.name} décongelés : à consommer sous ${THAWED_DAYS} jours.`
-      : `${shown(moveAmount)} ${unit(moveAmount)} de ${item.name} au congélateur.`);
+      ? `${label} décongelés : à consommer sous ${THAWED_DAYS} jours.`
+      : `${label} au congélateur.`);
   };
 
   const remove = () => run(() => fetch(apiUrl(`/api/pantry?id=${item.id}`), { method: "DELETE" }), `${item.name} retiré du garde-manger.`, { id: item.id, next: null });
@@ -271,6 +318,7 @@ function PantryItemForm({ item, today, onClose, onChanged }: {
         {state.message && <p role="status" className={`rounded-2xl px-3.5 py-2.5 text-[13px] font-medium leading-relaxed ${TONE_STYLES[state.tone]}`}>{state.message}</p>}
       </div>
 
+      {heldNotice && <p role="status" className={`rounded-2xl px-3.5 py-2.5 text-[13px] font-medium leading-relaxed ${TONE_STYLES.warning}`}>{heldNotice}</p>}
       <div className="overflow-hidden rounded-[20px] bg-warm-50 dark:bg-gray-800">
         {!moveOpen ? (
           <button

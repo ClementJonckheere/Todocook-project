@@ -1,4 +1,4 @@
-import { useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { View, Text, TextInput, Pressable, StyleSheet } from "react-native";
 import { useRouter } from "expo-router";
 import { Ionicons } from "@expo/vector-icons";
@@ -10,6 +10,7 @@ import { freshness, FREEZER_MONTHS, THAWED_DAYS, type DateType } from "../../lib
 import { toDisplayDate, toIsoDate } from "../../lib/date-input";
 import { unitLabel } from "../../lib/units";
 import { moveKeyFor, pantryMoveEdit, pantrySaveBody, type MoveKey } from "../../lib/pantry-edit";
+import { clearPendingMove, pendingMoveFor, savePendingMove, type PendingMove } from "../../lib/pending-moves";
 import { BottomSheet } from "../ui/BottomSheet";
 import { colors } from "../../theme/colors";
 import { fonts, numeric } from "../../theme/typography";
@@ -128,13 +129,14 @@ function PantryItemForm({ item, today, onClose, onChanged }: {
   const freezeDate = format(moveMonths === 12 ? addYears(parseISO(today), 1) : addMonths(parseISO(today), moveMonths), "yyyy-MM-dd");
   const canMove = (frozen || state.canFreeze) && stock > 0 && dateValid;
 
-  const run = async (path: string, init: RequestInit, success: string, update?: PantryUpdate) => {
+  const run = async (path: string, init: RequestInit, success: string, update?: PantryUpdate, answered?: () => Promise<void>) => {
     setBusy(true);
     setError("");
     try {
       const res = await apiRequest(apiUrl(path), init).catch(() => {
         throw new Error("Connexion interrompue : vérifiez le réseau puis réessayez.");
       });
+      await answered?.();
       const data = await res.json().catch(() => ({}));
       if (!res.ok) throw new Error(data.error || data.errors?.[0]?.message || "L’opération n’a pas abouti.");
       Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success).catch(() => undefined);
@@ -175,21 +177,66 @@ function PantryItemForm({ item, today, onClose, onChanged }: {
   };
 
   const moveKey = useRef<MoveKey | null>(null);
-  const moveTo = () => {
+  // Déplacement envoyé sans réponse reçue, fiche fermée entre-temps : on demande au serveur s'il a été fait
+  const [held, setHeld] = useState<PendingMove | null>(null);
+  const [heldNotice, setHeldNotice] = useState("");
+  useEffect(() => {
+    let active = true;
+    pendingMoveFor(item.id).then(async (move) => {
+      if (!active || !move) return;
+      const verb = move.to === "congelateur" ? "congélation" : "décongélation";
+      setHeld(move);
+      setHeldNotice(`Vérification de la ${verb} de ${move.label}, envoyée sans réponse…`);
+      try {
+        const res = await apiRequest(apiUrl(`/api/pantry/move?move_key=${move.key}`));
+        if (!res.ok) throw new Error("vérification impossible");
+        const data = await res.json();
+        if (!active) return;
+        if (data.status === "done") {
+          await clearPendingMove(move.key);
+          setHeld(null);
+          setHeldNotice("");
+          // Rechargement : la fiche affiche le stock après le déplacement
+          onChanged(`La ${verb} de ${move.label} avait bien été faite.`);
+          return;
+        }
+        // Jamais arrivé au serveur : rien n'a été déplacé, on propose de relancer (avec la même clé)
+        await clearPendingMove(move.key);
+        setHeldNotice(`La ${verb} de ${move.label} n’a pas abouti : rien n’a été déplacé. Vous pouvez la relancer.`);
+      } catch {
+        if (!active) return;
+        setHeldNotice(`Impossible de vérifier la ${verb} de ${move.label} : relancez-la quand la connexion revient, elle ne sera pas faite deux fois.`);
+      }
+      setMoveText(shown(move.quantity));
+      setMoveOpen(true);
+    });
+    return () => { active = false; };
+  }, [item.id, onChanged]);
+
+  const moveTo = async () => {
+    const to = frozen ? "frais" : "congelateur";
     const request = {
-      id: item.id, quantity: moveAmount, to: frozen ? "frais" : "congelateur", ...(frozen ? {} : { expires_at: freezeDate }),
+      id: item.id, quantity: moveAmount, to, ...(frozen ? {} : { expires_at: freezeDate }),
       // Dates et types modifiés dans la fiche : enregistrés avec le déplacement, tout ou rien
       edit: pantryMoveEdit(item, fieldEdits),
     };
-    // Même demande après une erreur : même identifiant, le serveur ne déplace pas le stock deux fois
-    const key = moveKeyFor(moveKey.current, request, () => Crypto.randomUUID());
+    // Même demande après une erreur : même identifiant, le serveur ne déplace pas le stock deux fois.
+    // Déplacement précédent non confirmé : sa clé, quelle que soit la demande (le serveur confirme ou refuse).
+    const key = held ? { key: held.key, request: JSON.stringify(request) } : moveKeyFor(moveKey.current, request, () => Crypto.randomUUID());
     moveKey.current = key;
+    const label = `${shown(moveAmount)} ${unit(moveAmount)} de ${item.name}`;
+    await savePendingMove({ itemId: item.id, key: key.key, request: key.request, quantity: moveAmount, to, label });
     return run("/api/pantry/move", {
       method: "POST",
       body: JSON.stringify({ ...request, today, move_key: key.key }),
     }, frozen
-      ? `${shown(moveAmount)} ${unit(moveAmount)} de ${item.name} décongelés : à consommer sous ${THAWED_DAYS} jours.`
-      : `${shown(moveAmount)} ${unit(moveAmount)} de ${item.name} au congélateur.`);
+      ? `${label} décongelés : à consommer sous ${THAWED_DAYS} jours.`
+      : `${label} au congélateur.`, undefined, async () => {
+      // Le serveur a répondu : déplacement fait, ou refusé et entièrement annulé
+      await clearPendingMove(key.key);
+      setHeld(null);
+      setHeldNotice("");
+    });
   };
 
   const remove = () => run(`/api/pantry?id=${item.id}`, { method: "DELETE" }, `${item.name} retiré du garde-manger.`, { id: item.id, next: null });
@@ -304,6 +351,9 @@ function PantryItemForm({ item, today, onClose, onChanged }: {
         ) : null}
       </View>
 
+      {heldNotice ? (
+        <Text accessibilityRole="text" accessibilityLiveRegion="polite" style={[s.notice, TONES.warning]}>{heldNotice}</Text>
+      ) : null}
       <View style={s.panel}>
         {!moveOpen ? (
           <Pressable

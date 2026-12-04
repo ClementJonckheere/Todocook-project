@@ -61,12 +61,18 @@ export default function GardeMangerScreen() {
   const [revision, setRevision] = useState(0);
   const reload = useCallback(() => setRevision((n) => n + 1), []);
   const [refreshing, setRefreshing] = useState(false);
-  const [selected, setSelected] = useState<PantryLine | null>(null);
+  // Aliment ouvert : la fiche suit la ligne rechargée (stock à jour), pas une copie prise à l'ouverture
+  const [selectedId, setSelectedId] = useState<number | null>(null);
+  const selected = (selectedId !== null && items?.find((line) => line.id === selectedId)) || null;
+  const open = (item: PantryLine) => {
+    setSelectedId(item.id);
+    reload();
+  };
   const [adding, setAdding] = useState(false);
   const [toast, setToast] = useState<string | null>(null);
   const dismissToast = useCallback(() => setToast(null), []);
 
-  const changed = (message: string, update?: PantryUpdate) => {
+  const changed = useCallback((message: string, update?: PantryUpdate) => {
     setToast(message);
     // Reflété aussitôt dans la liste, puis confirmé par le rechargement
     if (update) {
@@ -75,7 +81,7 @@ export default function GardeMangerScreen() {
         : current.map((line) => (line.id === update.id ? { ...line, ...update.next } : line))));
     }
     reload();
-  };
+  }, [reload]);
 
   const weekStart = format(startOfWeek(parseISO(today), { weekStartsOn: 1 }), "yyyy-MM-dd");
   const weekEnd = format(addDays(parseISO(weekStart), 6), "yyyy-MM-dd");
@@ -179,7 +185,7 @@ export default function GardeMangerScreen() {
                         </Text>
                       </View>
                       <Pressable
-                        onPress={() => (action.recipe ? router.push({ pathname: "/suggestions-recettes", params: { aliment: String(item.ingredient_id) } }) : setSelected(item))}
+                        onPress={() => (action.recipe ? router.push({ pathname: "/suggestions-recettes", params: { aliment: String(item.ingredient_id) } }) : open(item))}
                         accessibilityRole={action.recipe ? "link" : "button"}
                         style={s.priorityAction}
                       >
@@ -206,7 +212,7 @@ export default function GardeMangerScreen() {
                   <View key={category} style={s.group}>
                     <Text style={s.groupTitle} accessibilityRole="header">{category}</Text>
                     <View style={s.list}>
-                      {lines.map((item, index) => <PantryRow key={item.id} item={item} today={today} first={index === 0} onOpen={() => setSelected(item)} />)}
+                      {lines.map((item, index) => <PantryRow key={item.id} item={item} today={today} first={index === 0} onOpen={() => open(item)} />)}
                     </View>
                   </View>
                 ))}
@@ -217,7 +223,7 @@ export default function GardeMangerScreen() {
                       <Text style={[s.groupTitle, { paddingHorizontal: 0 }]} accessibilityRole="header">Congélateur</Text>
                     </View>
                     <View style={s.list}>
-                      {frozen.map((item, index) => <PantryRow key={item.id} item={item} today={today} first={index === 0} onOpen={() => setSelected(item)} />)}
+                      {frozen.map((item, index) => <PantryRow key={item.id} item={item} today={today} first={index === 0} onOpen={() => open(item)} />)}
                     </View>
                   </View>
                 )}
@@ -259,7 +265,7 @@ export default function GardeMangerScreen() {
         )}
       </ScrollView>
 
-      <PantryItemSheet item={selected} today={today} onClose={() => setSelected(null)} onChanged={changed} />
+      <PantryItemSheet item={selected} today={today} onClose={() => setSelectedId(null)} onChanged={changed} />
       <AddPantrySheet open={adding} today={today} onClose={() => setAdding(false)} onAdded={changed} />
       <Toast message={toast} onDismiss={dismissToast} />
     </SafeAreaView>
