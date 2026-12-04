@@ -54,3 +54,14 @@ export function pantrySaveBody(item: EditableItem, edit: PantryEdit): Record<str
   }
   return Object.keys(body).length > 1 ? body : null;
 }
+
+/**
+ * Dates et types modifiés dans la fiche, à joindre à une congélation ou décongélation (champ `edit` de
+ * POST /api/pantry/move) : enregistrés avec le déplacement, dans la même transaction. Sans la quantité,
+ * que le déplacement calcule lui-même. Renvoie undefined si rien n'a changé.
+ */
+export function pantryMoveEdit(item: EditableItem, edit: Omit<PantryEdit, "quantity">): Record<string, unknown> | undefined {
+  const body = pantrySaveBody(item, { ...edit, quantity: Number(item.quantity) });
+  if (!body) return undefined;
+  return Object.fromEntries(Object.entries(body).filter(([key]) => key !== "id"));
+}

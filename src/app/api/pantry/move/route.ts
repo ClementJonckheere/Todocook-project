@@ -9,6 +9,7 @@ import { convertQuantity } from "@/lib/pantry-sync";
 import { todayInAppTimezone } from "@/lib/timezone";
 import { FREEZER_MONTHS, THAWED_DAYS, stockUsability } from "@/lib/expiry";
 import { addToLots, lockLots, takeFromLotById } from "@/lib/pantry-lots";
+import { applyPantryUpdate } from "@/lib/pantry-update";
 
 export const dynamic = "force-dynamic";
 
@@ -31,14 +32,15 @@ interface Line {
  * Congèle une partie d'un aliment du frais (lot au congélateur avec sa propre date, +6 mois
  * par défaut ; pris dans le lot choisi, sinon dans ceux qui expirent le plus tôt) ou décongèle une partie du congelé (retour au frais, à consommer sous 2 jours).
  * Par sécurité, on ne congèle pas un produit dont la date limite (DLC) est dépassée, ni un produit
- * périmé dont le type de date est inconnu.
+ * périmé dont le type de date est inconnu. Avec `edit`, les dates et types modifiés dans la fiche sont
+ * enregistrés dans la même transaction que le déplacement : tout ou rien.
  */
 export async function POST(request: Request) {
   const authUser = await getAuthUser(request);
   if (!authUser) return NextResponse.json(UNAUTHENTICATED_RESPONSE, { status: 401 });
   const parsed = await parseJsonBody(request, pantryMoveSchema);
   if (parsed.response) return parsed.response;
-  const { id, lot_id, quantity, to, expires_at, today: clientToday } = parsed.data;
+  const { id, lot_id, quantity, to, expires_at, today: clientToday, edit } = parsed.data;
   const today = clientToday ?? todayInAppTimezone();
 
   let client: PoolClient | undefined;
@@ -62,6 +64,12 @@ export async function POST(request: Request) {
     if (!source) return fail(404, "Article non trouvé");
     if (source.storage === to) {
       return fail(400, to === "congelateur" ? "Cet aliment est déjà au congélateur." : "Cet aliment est déjà au frais.");
+    }
+    // Dates et types modifiés dans la fiche : enregistrés dans cette transaction, avant les vérifications
+    // qui s'appuient sur eux ; si le déplacement échoue ensuite, ils sont annulés avec lui
+    if (edit) {
+      const failure = await applyPantryUpdate(client, authUser.id, { id: source.id, ...edit });
+      if (failure) return fail(failure.status, failure.error);
     }
     const allLots = await lockLots(client, source.id);
     // Lot choisi dans la fiche, sinon d'abord les lots encore utilisables, le plus proche de l'expiration en premier

@@ -1,5 +1,5 @@
-import { pantrySaveBody as web, type EditableItem } from "@/lib/pantry-edit";
-import { pantrySaveBody as mobile } from "../../mobile/src/lib/pantry-edit";
+import { pantryMoveEdit as webMove, pantrySaveBody as web, type EditableItem } from "@/lib/pantry-edit";
+import { pantryMoveEdit as mobileMove, pantrySaveBody as mobile } from "../../mobile/src/lib/pantry-edit";
 
 // Scénario signalé : 100 g en DDM et 400 g en DLC, dates passées ; la ligne affiche le premier lot (DDM)
 const yaourt: EditableItem = {
@@ -34,5 +34,18 @@ describe.each([["web", web], ["mobile", mobile]])("fiche de l'aliment (%s) : req
     const lait: EditableItem = { id: 8, quantity: 1000, expires_at: "2026-12-10", date_type: "dlc", lots: [{ id: 80, quantity: 1000, expires_at: "2026-12-10", date_type: "dlc" }] };
     expect(pantrySaveBody(lait, { quantity: 900, expires_at: "2026-12-10", date_type: "dlc" })).toEqual({ id: 8, quantity: 900 });
     expect(pantrySaveBody(lait, { quantity: 1000, expires_at: "2026-12-10", date_type: "ddm" })).toEqual({ id: 8, date_type: "ddm" });
+  });
+});
+
+describe.each([["web", webMove], ["mobile", mobileMove]])("fiche de l'aliment (%s) : modifications jointes à la congélation", (_side, pantryMoveEdit) => {
+  it("seulement les dates et types modifiés, sans quantité ni identifiant", () => {
+    expect(pantryMoveEdit(yaourt, { lots: { ...unchangedLots, 71: { expires_at: "2026-12-02", date_type: "ddm" } } }))
+      .toEqual({ lots: [{ lot_id: 71, date_type: "ddm" }] });
+    expect(pantryMoveEdit(yaourt, { lots: unchangedLots })).toBeUndefined();
+  });
+
+  it("un seul lot : la date ou le type de la ligne", () => {
+    const lait: EditableItem = { id: 8, quantity: 1000, expires_at: "2026-12-10", date_type: null };
+    expect(pantryMoveEdit(lait, { expires_at: "2026-12-10", date_type: "ddm" })).toEqual({ date_type: "ddm" });
   });
 });

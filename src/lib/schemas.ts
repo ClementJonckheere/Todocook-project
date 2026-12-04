@@ -153,6 +153,14 @@ export const pantryAddSchema = z.object({
   date_type: dateTypeSchema.optional(),
 });
 
+/** Date et/ou type de plusieurs lots d'un aliment, désignés par leur identifiant. */
+const lotChangesSchema = z.array(z.object({
+  lot_id: id,
+  expires_at: expiryDate.optional(),
+  date_type: dateTypeSchema.optional(),
+}).refine((lot) => lot.expires_at !== undefined || lot.date_type !== undefined, "Rien à modifier sur ce lot"))
+  .min(1).max(100);
+
 export const pantryUpdateSchema = z.object({
   id,
   /** Lot précis à modifier (fiche de l'aliment) ; sans lot, la modification porte sur l'aliment entier */
@@ -164,16 +172,25 @@ export const pantryUpdateSchema = z.object({
    * Date et/ou type de plusieurs lots, enregistrés avec la quantité dans la même transaction : la fiche
    * envoie tout en une requête, appliquée entièrement ou pas du tout.
    */
-  lots: z.array(z.object({
-    lot_id: id,
-    expires_at: expiryDate.optional(),
-    date_type: dateTypeSchema.optional(),
-  }).refine((lot) => lot.expires_at !== undefined || lot.date_type !== undefined, "Rien à modifier sur ce lot"))
-    .min(1).max(100).optional(),
+  lots: lotChangesSchema.optional(),
 })
   .refine((value) => value.quantity !== undefined || value.expires_at !== undefined || value.date_type !== undefined || value.lots !== undefined, "Rien à modifier")
   .refine((value) => value.lots === undefined || (value.lot_id === undefined && value.expires_at === undefined && value.date_type === undefined),
     "Indiquez les lots dans « lots » seulement, avec la quantité totale")
+  .refine((value) => value.lots === undefined || new Set(value.lots.map((lot) => lot.lot_id)).size === value.lots.length, "Un lot apparaît deux fois");
+
+/**
+ * Dates et types modifiés dans la fiche avant de congeler ou décongeler : enregistrés dans la même
+ * transaction que le déplacement (la vérification de la DLC s'appuie sur eux), tout ou rien.
+ */
+const pantryMoveEditSchema = z.object({
+  expires_at: expiryDate.optional(),
+  date_type: dateTypeSchema.optional(),
+  lots: lotChangesSchema.optional(),
+})
+  .refine((value) => value.expires_at !== undefined || value.date_type !== undefined || value.lots !== undefined, "Rien à modifier")
+  .refine((value) => value.lots === undefined || (value.expires_at === undefined && value.date_type === undefined),
+    "Indiquez les lots dans « lots » seulement")
   .refine((value) => value.lots === undefined || new Set(value.lots.map((lot) => lot.lot_id)).size === value.lots.length, "Un lot apparaît deux fois");
 
 /** Congeler une partie d'un aliment (vers « congelateur ») ou la décongeler (vers « frais »). */
@@ -187,6 +204,8 @@ export const pantryMoveSchema = z.object({
   expires_at: isoDate.optional(),
   /** Date du jour de l'utilisateur (son fuseau) */
   today: isoDate.optional(),
+  /** Dates et types modifiés dans la fiche, enregistrés avec le déplacement */
+  edit: pantryMoveEditSchema.optional(),
 });
 
 export const idQuerySchema = z.object({ id });

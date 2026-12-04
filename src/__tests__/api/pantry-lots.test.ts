@@ -6,7 +6,7 @@ import * as foodJournal from "@/app/api/food-journal/route";
 import * as shoppingList from "@/app/api/shopping-list/route";
 import * as suggestions from "@/app/api/suggestions/route";
 import * as exportRoute from "@/app/api/export/route";
-import { pantrySaveBody } from "@/lib/pantry-edit";
+import { pantryMoveEdit, pantrySaveBody } from "@/lib/pantry-edit";
 import * as pantryLots from "@/lib/pantry-lots";
 
 describeDb("lots du garde-manger, repas figés, boissons en ml", () => {
@@ -160,6 +160,44 @@ describeDb("lots du garde-manger, repas figés, boissons en ml", () => {
     } });
     expect(unknown.status).toBe(404);
     expect(await types()).toEqual([[50, "ddm"], [400, "ddm"]]);
+  });
+
+  it("congeler après avoir changé un type dans la fiche : type et congélation enregistrés d'un bloc", async () => {
+    const jambon = await createIngredient();
+    await add(jambon.id, 100, "2026-12-01", null);
+    await add(jambon.id, 200, "2026-12-02", null);
+    const item = await line(jambon.id);
+    const [early, late] = item.lots;
+    const state = async () => ({
+      frais: (await line(jambon.id)).lots.map((lot) => [lot.quantity, lot.date_type]),
+      congelateur: await lotsOf(jambon.id, "congelateur"),
+    });
+    const freeze = (body: Record<string, unknown>) =>
+      call(pantryMove.POST, "/x", { method: "POST", token: user.token, body: { id: item.id, quantity: 150, to: "congelateur", today: TODAY, expires_at: "2027-06-03", ...body } });
+    const asDdm = (dateType: "ddm" | "dlc") => pantryMoveEdit(item, { lots: {
+      [early.id]: { expires_at: early.expires_at, date_type: dateType },
+      [late.id]: { expires_at: late.expires_at, date_type: dateType },
+    } });
+    expect(asDdm("ddm")).toEqual({ lots: [{ lot_id: early.id, date_type: "ddm" }, { lot_id: late.id, date_type: "ddm" }] });
+
+    // Dates passées, type inconnu : congélation refusée tant que le type n'est pas précisé
+    expect((await freeze({})).status).toBe(422);
+
+    // Panne simulée pendant le déplacement : le type choisi dans la fiche n'est pas enregistré non plus
+    const failure = jest.spyOn(pantryLots, "addToLots").mockRejectedValueOnce(new Error("connexion coupée"));
+    const spy = jest.spyOn(console, "error").mockImplementation(() => undefined);
+    expect((await freeze({ edit: asDdm("ddm") })).status).toBe(500);
+    expect(failure).toHaveBeenCalledTimes(1);
+    failure.mockRestore(); spy.mockRestore();
+    expect(await state()).toEqual({ frais: [[100, null], [200, null]], congelateur: [] });
+
+    // DLC dépassée : congélation refusée, et le type choisi n'est pas gardé
+    expect((await freeze({ edit: asDdm("dlc") })).status).toBe(422);
+    expect(await state()).toEqual({ frais: [[100, null], [200, null]], congelateur: [] });
+
+    // Nouvel essai en DDM : type et congélation enregistrés ensemble
+    expect((await freeze({ edit: asDdm("ddm") })).status).toBe(200);
+    expect(await state()).toEqual({ frais: [[150, "ddm"]], congelateur: [[150, "2027-06-03"]] });
   });
 
   it("suggestions : un lot périmé n'efface pas un lot encore bon", async () => {
