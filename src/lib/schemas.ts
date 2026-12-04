@@ -212,6 +212,9 @@ export const pantryMoveSchema = z.object({
 
 export const idQuerySchema = z.object({ id });
 
+/** État d'un déplacement dont la fiche n'a pas reçu la réponse (GET /api/pantry/move). */
+export const moveKeyQuerySchema = z.object({ move_key: z.uuid("Clé de déplacement invalide") });
+
 /** EAN-8, UPC-A (12), EAN-13 ou GTIN-14 : uniquement des chiffres. */
 export const barcodeQuerySchema = z.object({
   barcode: z

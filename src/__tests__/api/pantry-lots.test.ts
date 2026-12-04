@@ -252,6 +252,38 @@ describeDb("lots du garde-manger, repas figés, boissons en ml", () => {
     expect((await lotsOf(saumon.id, "congelateur")).map(([quantity]) => quantity)).toEqual([50]);
   });
 
+  it("congeler : après une réponse perdue, la fiche rouverte demande au serveur si le déplacement a été fait", async () => {
+    const dinde = await createIngredient();
+    await add(dinde.id, 300, "2026-12-10", "dlc");
+    const item = await line(dinde.id);
+    const status = async (moveKey: string, token = user.token) =>
+      (await call(pantryMove.GET, "/x", { token, query: { move_key: moveKey } })).body;
+
+    // Jamais arrivé au serveur : rien n'a été déplacé
+    const lost = randomUUID();
+    expect(await status(lost)).toEqual({ status: "unknown" });
+
+    // Fait, réponse perdue : la fiche rouverte apprend que les 40 g sont déjà au congélateur
+    const done = await call(pantryMove.POST, "/x", { method: "POST", token: user.token, body: {
+      id: item.id, quantity: 40, to: "congelateur", today: TODAY, expires_at: "2027-06-03", move_key: lost,
+    } });
+    expect(done.status).toBe(200);
+    expect(await status(lost)).toEqual({ status: "done", response: done.body });
+    expect((await line(dinde.id)).quantity).toBe(260);
+
+    // Refusé : la clé n'est pas gardée
+    const refused = randomUUID();
+    expect((await call(pantryMove.POST, "/x", { method: "POST", token: user.token, body: {
+      id: item.id, quantity: 999, to: "congelateur", today: TODAY, move_key: refused,
+    } })).status).toBe(400);
+    expect(await status(refused)).toEqual({ status: "unknown" });
+
+    // La clé d'un autre utilisateur ne renseigne rien
+    const other = await createUser("lots-autre");
+    expect(await status(lost, other.token)).toEqual({ status: "unknown" });
+    expect((await call(pantryMove.GET, "/x", { token: user.token, query: { move_key: "pas-une-cle" } })).status).toBe(400);
+  });
+
   it("suggestions : un lot périmé n'efface pas un lot encore bon", async () => {
     const tomate = await createIngredient();
     await add(tomate.id, 500, "2026-12-01");

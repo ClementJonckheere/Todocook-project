@@ -1,10 +1,10 @@
 import { NextResponse } from "next/server";
 import type { PoolClient } from "pg";
 import { addDays, addMonths, format, parseISO } from "date-fns";
-import { getPool } from "@/lib/db";
+import { getPool, query } from "@/lib/db";
 import { getAuthUser, UNAUTHENTICATED_RESPONSE } from "@/lib/auth";
-import { parseJsonBody } from "@/lib/api-validation";
-import { pantryMoveSchema } from "@/lib/schemas";
+import { parseJsonBody, parseQuery } from "@/lib/api-validation";
+import { moveKeyQuerySchema, pantryMoveSchema } from "@/lib/schemas";
 import { convertQuantity } from "@/lib/pantry-sync";
 import { todayInAppTimezone } from "@/lib/timezone";
 import { FREEZER_MONTHS, THAWED_DAYS, stockUsability } from "@/lib/expiry";
@@ -183,5 +183,27 @@ export async function POST(request: Request) {
     return NextResponse.json({ error: "Erreur lors du déplacement" }, { status: 500 });
   } finally {
     client?.release();
+  }
+}
+
+/**
+ * État d'un déplacement lancé avec `move_key` dont la fiche n'a pas reçu la réponse (coupure réseau) :
+ * « done » avec la réponse s'il a été enregistré, « unknown » s'il n'a jamais abouti (rien n'a été
+ * déplacé ; le relancer avec la même clé reste sans risque).
+ */
+export async function GET(request: Request) {
+  const authUser = await getAuthUser(request);
+  if (!authUser) return NextResponse.json(UNAUTHENTICATED_RESPONSE, { status: 401 });
+  const parsed = parseQuery(request, moveKeyQuerySchema);
+  if (parsed.response) return parsed.response;
+  try {
+    const { rows } = await query<{ response: unknown }>(
+      "SELECT response FROM pantry_moves WHERE user_id = $1 AND move_key = $2 AND response IS NOT NULL",
+      [authUser.id, parsed.data.move_key]
+    );
+    return NextResponse.json(rows[0] ? { status: "done", response: rows[0].response } : { status: "unknown" });
+  } catch (error) {
+    console.error("GET /api/pantry/move error:", error);
+    return NextResponse.json({ error: "Erreur lors de la vérification" }, { status: 500 });
   }
 }
