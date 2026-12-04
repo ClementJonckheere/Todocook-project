@@ -200,6 +200,58 @@ describeDb("lots du garde-manger, repas figés, boissons en ml", () => {
     expect(await state()).toEqual({ frais: [[150, "ddm"]], congelateur: [[150, "2027-06-03"]] });
   });
 
+  it("congeler : la réponse perdue puis un nouvel essai avec le même identifiant ne déplacent le stock qu'une fois", async () => {
+    const poulet = await createIngredient();
+    await add(poulet.id, 300, "2026-12-10", "dlc");
+    const item = await line(poulet.id);
+    const freeze = (quantity: number, moveKey: string, extra: Record<string, unknown> = {}) =>
+      call(pantryMove.POST, "/x", { method: "POST", token: user.token, body: { id: item.id, quantity, to: "congelateur", today: TODAY, expires_at: "2027-06-03", move_key: moveKey, ...extra } });
+    const state = async () => ({ frais: await lotsOf(poulet.id), congelateur: await lotsOf(poulet.id, "congelateur") });
+
+    // Premier envoi : le serveur déplace 40 g (la fiche n'a jamais reçu sa réponse)
+    const key = randomUUID();
+    const first = await freeze(40, key);
+    expect(first.status).toBe(200);
+    expect(await state()).toEqual({ frais: [[260, "2026-12-10"]], congelateur: [[40, "2027-06-03"]] });
+
+    // Nouvel essai avec le même identifiant : même réponse, rien de déplacé en plus
+    const retry = await freeze(40, key);
+    expect(retry.status).toBe(200);
+    expect(retry.body).toEqual(first.body);
+    expect(await state()).toEqual({ frais: [[260, "2026-12-10"]], congelateur: [[40, "2027-06-03"]] });
+
+    // Le même identifiant pour une autre demande est refusé
+    expect((await freeze(50, key)).status).toBe(409);
+    expect(await state()).toEqual({ frais: [[260, "2026-12-10"]], congelateur: [[40, "2027-06-03"]] });
+
+    // Une nouvelle demande, avec un nouvel identifiant, est bien enregistrée
+    expect((await freeze(10, randomUUID())).status).toBe(200);
+    expect(await state()).toEqual({ frais: [[250, "2026-12-10"]], congelateur: [[50, "2027-06-03"]] });
+
+    // Deux envois simultanés de la même demande : un seul déplacement
+    const twin = randomUUID();
+    const [a, b] = await Promise.all([freeze(20, twin), freeze(20, twin)]);
+    expect([a.status, b.status]).toEqual([200, 200]);
+    expect(a.body).toEqual(b.body);
+    expect(await state()).toEqual({ frais: [[230, "2026-12-10"]], congelateur: [[70, "2027-06-03"]] });
+  });
+
+  it("congeler : un déplacement refusé ne garde pas son identifiant, le nouvel essai corrigé passe", async () => {
+    const saumon = await createIngredient();
+    await add(saumon.id, 200, "2026-12-01", null);
+    const item = await line(saumon.id);
+    const key = randomUUID();
+    const freeze = (extra: Record<string, unknown>) =>
+      call(pantryMove.POST, "/x", { method: "POST", token: user.token, body: { id: item.id, quantity: 50, to: "congelateur", today: TODAY, move_key: key, ...extra } });
+
+    // Date passée sans type : refusé, la clé n'est pas gardée
+    expect((await freeze({})).status).toBe(422);
+    // Même identifiant, type précisé dans la fiche : la demande a changé et passe
+    expect((await freeze({ edit: { date_type: "ddm" } })).status).toBe(200);
+    expect(await lotsOf(saumon.id)).toEqual([[150, "2026-12-01"]]);
+    expect((await lotsOf(saumon.id, "congelateur")).map(([quantity]) => quantity)).toEqual([50]);
+  });
+
   it("suggestions : un lot périmé n'efface pas un lot encore bon", async () => {
     const tomate = await createIngredient();
     await add(tomate.id, 500, "2026-12-01");

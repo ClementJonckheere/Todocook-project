@@ -1,5 +1,5 @@
-import { pantryMoveEdit as webMove, pantrySaveBody as web, type EditableItem } from "@/lib/pantry-edit";
-import { pantryMoveEdit as mobileMove, pantrySaveBody as mobile } from "../../mobile/src/lib/pantry-edit";
+import { moveKeyFor as webKey, pantryMoveEdit as webMove, pantrySaveBody as web, type EditableItem } from "@/lib/pantry-edit";
+import { moveKeyFor as mobileKey, pantryMoveEdit as mobileMove, pantrySaveBody as mobile } from "../../mobile/src/lib/pantry-edit";
 
 // Scénario signalé : 100 g en DDM et 400 g en DLC, dates passées ; la ligne affiche le premier lot (DDM)
 const yaourt: EditableItem = {
@@ -47,5 +47,16 @@ describe.each([["web", webMove], ["mobile", mobileMove]])("fiche de l'aliment (%
   it("un seul lot : la date ou le type de la ligne", () => {
     const lait: EditableItem = { id: 8, quantity: 1000, expires_at: "2026-12-10", date_type: null };
     expect(pantryMoveEdit(lait, { expires_at: "2026-12-10", date_type: "ddm" })).toEqual({ date_type: "ddm" });
+  });
+});
+
+describe.each([["web", webKey], ["mobile", mobileKey]])("fiche de l'aliment (%s) : identifiant de congélation", (_side, moveKeyFor) => {
+  it("gardé pour un nouvel essai de la même demande, renouvelé quand elle change", () => {
+    let n = 0;
+    const next = () => `cle-${++n}`;
+    const first = moveKeyFor(null, { id: 7, quantity: 40, to: "congelateur" }, next);
+    expect(first.key).toBe("cle-1");
+    expect(moveKeyFor(first, { id: 7, quantity: 40, to: "congelateur" }, next)).toBe(first);
+    expect(moveKeyFor(first, { id: 7, quantity: 50, to: "congelateur" }, next).key).toBe("cle-2");
   });
 });

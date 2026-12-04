@@ -65,3 +65,19 @@ export function pantryMoveEdit(item: EditableItem, edit: Omit<PantryEdit, "quant
   if (!body) return undefined;
   return Object.fromEntries(Object.entries(body).filter(([key]) => key !== "id"));
 }
+
+/** Identifiant d'un déplacement et la demande qu'il désigne. */
+export interface MoveKey {
+  key: string;
+  request: string;
+}
+
+/**
+ * Identifiant à joindre à une congélation ou décongélation (`move_key`) : le même lors d'un nouvel essai
+ * de la même demande, pour que le serveur confirme le premier déplacement sans débiter le stock une
+ * seconde fois ; un nouveau dès que la demande change (quantité, destination, dates modifiées).
+ */
+export function moveKeyFor(previous: MoveKey | null, request: Record<string, unknown>, newKey: () => string): MoveKey {
+  const signature = JSON.stringify(request);
+  return previous && previous.request === signature ? previous : { key: newKey(), request: signature };
+}

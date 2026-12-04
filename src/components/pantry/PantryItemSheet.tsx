@@ -1,13 +1,13 @@
 "use client";
 
-import { useState } from "react";
+import { useRef, useState } from "react";
 import Link from "next/link";
 import { ChevronRight, ChefHat, Snowflake, Sun } from "lucide-react";
 import { addMonths, addYears, format, parseISO } from "date-fns";
 import { apiUrl } from "@/lib/api";
 import { freshness, FREEZER_MONTHS, THAWED_DAYS, type DateType } from "@/lib/expiry";
 import { unitLabel } from "@/lib/units";
-import { pantryMoveEdit, pantrySaveBody } from "@/lib/pantry-edit";
+import { moveKeyFor, pantryMoveEdit, pantrySaveBody, type MoveKey } from "@/lib/pantry-edit";
 import { BottomSheet } from "@/components/ui/BottomSheet";
 
 export interface PantryLine {
@@ -156,17 +156,24 @@ function PantryItemForm({ item, today, onClose, onChanged }: {
     }
   };
 
-  const moveTo = () => run(() => fetch(apiUrl("/api/pantry/move"), {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({
-      id: item.id, quantity: moveAmount, to: frozen ? "frais" : "congelateur", today, ...(frozen ? {} : { expires_at: freezeDate }),
+  const moveKey = useRef<MoveKey | null>(null);
+  const moveTo = () => {
+    const request = {
+      id: item.id, quantity: moveAmount, to: frozen ? "frais" : "congelateur", ...(frozen ? {} : { expires_at: freezeDate }),
       // Dates et types modifiés dans la fiche : enregistrés avec le déplacement, tout ou rien
       edit: pantryMoveEdit(item, fieldEdits),
-    }),
-  }), frozen
-    ? `${shown(moveAmount)} ${unit(moveAmount)} de ${item.name} décongelés : à consommer sous ${THAWED_DAYS} jours.`
-    : `${shown(moveAmount)} ${unit(moveAmount)} de ${item.name} au congélateur.`);
+    };
+    // Même demande après une erreur : même identifiant, le serveur ne déplace pas le stock deux fois
+    const key = moveKeyFor(moveKey.current, request, () => crypto.randomUUID());
+    moveKey.current = key;
+    return run(() => fetch(apiUrl("/api/pantry/move"), {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ ...request, today, move_key: key.key }),
+    }), frozen
+      ? `${shown(moveAmount)} ${unit(moveAmount)} de ${item.name} décongelés : à consommer sous ${THAWED_DAYS} jours.`
+      : `${shown(moveAmount)} ${unit(moveAmount)} de ${item.name} au congélateur.`);
+  };
 
   const remove = () => run(() => fetch(apiUrl(`/api/pantry?id=${item.id}`), { method: "DELETE" }), `${item.name} retiré du garde-manger.`, { id: item.id, next: null });
 
