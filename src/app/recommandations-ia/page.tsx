@@ -15,6 +15,7 @@ import {
   Zap,
 } from "lucide-react";
 import { apiUrl } from "@/lib/api";
+import { useToday } from "@/lib/use-today";
 
 interface MissingIngredient {
   id: number;
@@ -81,11 +82,12 @@ export default function RecommandationsIAPage() {
 
   // Filters
   const [maxMissing, setMaxMissing] = useState(3);
+  const today = useToday();
   const [mealType, setMealType] = useState<string>("");
   const [highProtein, setHighProtein] = useState(false);
 
   // Paramètres de la requête : « chargement » tant que la réponse pour ces filtres n'est pas reçue
-  const params = new URLSearchParams({ maxMissing: maxMissing.toString(), limit: "20", includeSuggestions: "true" });
+  const params = new URLSearchParams({ maxMissing: maxMissing.toString(), limit: "20", includeSuggestions: "true", today });
   if (mealType) params.append("mealType", mealType);
   if (highProtein) params.append("highProtein", "true");
   const query = params.toString();
