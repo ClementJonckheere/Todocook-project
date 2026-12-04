@@ -7,7 +7,7 @@ import { addMonths, addYears, format, parseISO } from "date-fns";
 import { apiUrl } from "@/lib/api";
 import { freshness, FREEZER_MONTHS, THAWED_DAYS, type DateType } from "@/lib/expiry";
 import { unitLabel } from "@/lib/units";
-import { pantrySaveBody } from "@/lib/pantry-edit";
+import { pantryMoveEdit, pantrySaveBody } from "@/lib/pantry-edit";
 import { BottomSheet } from "@/components/ui/BottomSheet";
 
 export interface PantryLine {
@@ -105,18 +105,20 @@ function PantryItemForm({ item, today, onClose, onChanged }: {
   const moveAmount = parseAmount(moveText);
   const moveValid = Number.isFinite(moveAmount) && moveAmount > 0 && moveAmount <= Number(item.quantity);
   // Une seule requête, avec seulement ce qui a changé : enregistrée entièrement ou pas du tout
-  const bodyFor = (nextQuantity: number) => pantrySaveBody(item, multiLots
-    ? { quantity: nextQuantity, lots: Object.fromEntries(lots.map((lot) => [lot.id, { expires_at: lotEdit(lot).expires_at || null, date_type: lotEdit(lot).date_type }])) }
-    : { quantity: nextQuantity, expires_at: expiresAt || null, date_type: dateType });
+  const fieldEdits = multiLots
+    ? { lots: Object.fromEntries(lots.map((lot) => [lot.id, { expires_at: lotEdit(lot).expires_at || null, date_type: lotEdit(lot).date_type }])) }
+    : { expires_at: expiresAt || null, date_type: dateType };
+  const bodyFor = (nextQuantity: number) => pantrySaveBody(item, { ...fieldEdits, quantity: nextQuantity });
   const changed = quantityValid && bodyFor(quantity) !== null;
   const freezeDate = format(moveMonths === 12 ? addYears(parseISO(today), 1) : addMonths(parseISO(today), moveMonths), "yyyy-MM-dd");
 
-  const run = async (work: () => Promise<Response>, success: string, update?: PantryUpdate, before?: () => Promise<void>) => {
+  const run = async (work: () => Promise<Response>, success: string, update?: PantryUpdate) => {
     setBusy(true);
     setError("");
     try {
-      await before?.();
-      const res = await work();
+      const res = await work().catch(() => {
+        throw new Error("Connexion interrompue : vérifiez le réseau puis réessayez.");
+      });
       const data = await res.json().catch(() => ({}));
       if (!res.ok) throw new Error(data.error || data.errors?.[0]?.message || "L’opération n’a pas abouti.");
       onChanged(success, update);
@@ -154,19 +156,17 @@ function PantryItemForm({ item, today, onClose, onChanged }: {
     }
   };
 
-  // Dates et types choisis dans la fiche enregistrés avant de congeler (le serveur s'appuie sur eux), sans la quantité
-  const saveDate = async () => {
-    const body = bodyFor(Number(item.quantity));
-    if (body) await patch(body);
-  };
-
   const moveTo = () => run(() => fetch(apiUrl("/api/pantry/move"), {
     method: "POST",
     headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ id: item.id, quantity: moveAmount, to: frozen ? "frais" : "congelateur", today, ...(frozen ? {} : { expires_at: freezeDate }) }),
+    body: JSON.stringify({
+      id: item.id, quantity: moveAmount, to: frozen ? "frais" : "congelateur", today, ...(frozen ? {} : { expires_at: freezeDate }),
+      // Dates et types modifiés dans la fiche : enregistrés avec le déplacement, tout ou rien
+      edit: pantryMoveEdit(item, fieldEdits),
+    }),
   }), frozen
     ? `${shown(moveAmount)} ${unit(moveAmount)} de ${item.name} décongelés : à consommer sous ${THAWED_DAYS} jours.`
-    : `${shown(moveAmount)} ${unit(moveAmount)} de ${item.name} au congélateur.`, undefined, saveDate);
+    : `${shown(moveAmount)} ${unit(moveAmount)} de ${item.name} au congélateur.`);
 
   const remove = () => run(() => fetch(apiUrl(`/api/pantry?id=${item.id}`), { method: "DELETE" }), `${item.name} retiré du garde-manger.`, { id: item.id, next: null });
 
