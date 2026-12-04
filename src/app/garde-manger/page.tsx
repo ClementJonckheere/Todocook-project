@@ -68,16 +68,18 @@ export default function GardeMangerPage() {
   const weekStart = format(startOfWeek(parseISO(today), { weekStartsOn: 1 }), "yyyy-MM-dd");
   const weekEnd = format(addDays(parseISO(weekStart), 6), "yyyy-MM-dd");
 
+  // Erreur ou coupure : on garde le dernier stock affiché (jamais un faux garde-manger vide) et on le signale
+  const [stockError, setStockError] = useState(false);
+  const [shoppingError, setShoppingError] = useState(false);
+  const retry = () => setRevision((n) => n + 1);
   useEffect(() => {
     let active = true;
-    fetch(apiUrl("/api/pantry"))
-      .then((res) => (res.ok ? res.json() : []))
-      .then((data) => { if (active) setItems(Array.isArray(data) ? data : []); })
-      .catch(() => { if (active) setItems([]); });
-    fetch(apiUrl(`/api/shopping-list?startDate=${weekStart}&endDate=${weekEnd}&today=${today}`))
-      .then((res) => (res.ok ? res.json() : []))
-      .then((data) => { if (active) setShopping(Array.isArray(data) ? data : []); })
-      .catch(() => { if (active) setShopping([]); });
+    fetchList<PantryLine>(apiUrl("/api/pantry"))
+      .then((data) => { if (active) { setItems(data); setStockError(false); } })
+      .catch(() => { if (active) setStockError(true); });
+    fetchList<ShoppingItem>(apiUrl(`/api/shopping-list?startDate=${weekStart}&endDate=${weekEnd}&today=${today}`))
+      .then((data) => { if (active) { setShopping(data); setShoppingError(false); } })
+      .catch(() => { if (active) setShoppingError(true); });
     return () => { active = false; };
   }, [revision, weekStart, weekEnd, today]);
 
@@ -101,7 +103,7 @@ export default function GardeMangerPage() {
         <div className="flex flex-col gap-0.5">
           <h1 className="font-display text-[30px] font-bold leading-tight tracking-tight">Garde-manger</h1>
           <span className="text-[13px] text-muted dark:text-gray-400">
-            {items === null ? "…" : `${inStock.length} aliment${inStock.length > 1 ? "s" : ""} en stock`}
+            {items === null ? (stockError ? "Stock indisponible" : "…") : `${inStock.length} aliment${inStock.length > 1 ? "s" : ""} en stock`}
           </span>
         </div>
         <button type="button" onClick={() => setAdding(true)} aria-label="Ajouter un aliment" className="flex h-11 w-11 items-center justify-center rounded-full bg-primary-500 text-white active:scale-95">
@@ -119,6 +121,9 @@ export default function GardeMangerPage() {
           À acheter cette semaine{shopping ? ` · ${shopping.length}` : ""}
         </button>
       </div>
+
+      {tab === "stock" && stockError && items !== null && <RefreshError label="Stock impossible à actualiser" onRetry={retry} />}
+      {tab === "courses" && shoppingError && shopping !== null && <RefreshError label="Liste de courses impossible à actualiser" onRetry={retry} />}
 
       {tab === "stock" ? (
         <div className="mt-4 flex flex-col gap-5">
@@ -157,7 +162,9 @@ export default function GardeMangerPage() {
             </section>
           )}
 
-          {items === null ? (
+          {items === null && stockError ? (
+            <LoadError title="Garde-manger impossible à charger" onRetry={retry} />
+          ) : items === null ? (
             <div aria-busy="true" className="flex flex-col gap-2">
               {[0, 1, 2].map((i) => <div key={i} className="h-16 animate-shimmer rounded-[20px] bg-white dark:bg-gray-900" />)}
             </div>
@@ -194,7 +201,9 @@ export default function GardeMangerPage() {
           <p className="px-1 text-[13px] text-muted dark:text-gray-400">
             Pour les repas encore à manger cette semaine, une fois le garde-manger (frais et congelé) déduit.
           </p>
-          {shopping === null ? (
+          {shopping === null && shoppingError ? (
+            <LoadError title="Liste de courses impossible à charger" onRetry={retry} />
+          ) : shopping === null ? (
             <div aria-busy="true" className="h-32 animate-shimmer rounded-[20px] bg-white dark:bg-gray-900" />
           ) : shopping.length === 0 ? (
             <div className="rounded-card bg-white p-6 text-center text-[15px] font-semibold dark:bg-gray-900">Rien à acheter pour les repas prévus.</div>
@@ -248,5 +257,34 @@ function PantryRow({ item, today, onOpen }: { item: PantryLine; today: string; o
         <span className="font-numeric shrink-0 text-[15px] font-semibold">{amount(item.quantity, item.unit)}</span>
       </button>
     </li>
+  );
+}
+
+/** Liste renvoyée par l'API ; une erreur serveur ou une réponse inattendue est une erreur, pas une liste vide. */
+async function fetchList<T>(url: string): Promise<T[]> {
+  const res = await fetch(url);
+  if (!res.ok) throw new Error(`HTTP ${res.status}`);
+  const data = await res.json();
+  if (!Array.isArray(data)) throw new Error("Réponse inattendue");
+  return data as T[];
+}
+
+/** Dernier état affiché gardé, actualisation impossible. */
+function RefreshError({ label, onRetry }: { label: string; onRetry: () => void }) {
+  return (
+    <div role="alert" className="mt-4 flex items-center justify-between gap-3 rounded-2xl bg-accent-100 px-4 py-2.5 text-[13px] font-medium text-accent-800 dark:bg-accent-900/40 dark:text-accent-100">
+      <span>{label}</span>
+      <button type="button" onClick={onRetry} className="h-9 shrink-0 rounded-full bg-white px-3.5 text-[13px] font-semibold text-accent-800 dark:bg-gray-900 dark:text-accent-100">Réessayer</button>
+    </div>
+  );
+}
+
+/** Rien encore affiché et chargement impossible. */
+function LoadError({ title, onRetry }: { title: string; onRetry: () => void }) {
+  return (
+    <div role="alert" className="flex flex-col items-center gap-3 rounded-card bg-white p-6 text-center dark:bg-gray-900">
+      <p className="text-[15px] font-semibold">{title}</p>
+      <button type="button" onClick={onRetry} className="h-10 rounded-full bg-primary-500 px-5 text-sm font-semibold text-white">Réessayer</button>
+    </div>
   );
 }
