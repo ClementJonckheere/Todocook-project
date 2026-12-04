@@ -1,3 +1,5 @@
+import { addMonths, format } from "date-fns";
+
 /**
  * Congélations et décongélations envoyées sans réponse reçue (coupure réseau), gardées sur l'appareil
  * jusqu'à confirmation. À la réouverture de la fiche, on demande au serveur si le déplacement a été fait
@@ -39,11 +41,37 @@ const STORAGE_KEY = "todocook_pending_moves";
 /** Au-delà, le serveur a oublié la clé (30 jours) : inutile de la garder */
 const MAX_AGE = 7 * 24 * 3600 * 1000;
 
+/** Durées proposées au congélateur, en mois (voir la fiche) */
+const FREEZER_CHOICES = [3, 6, 12];
+
+/**
+ * Déplacements gardés avant l'ajout de `months` et `edit` (premier format) : les choix de la fiche
+ * sont retrouvés dans la demande envoyée (`request`). La durée se déduit de la date de congélation,
+ * calculée à partir du jour de la demande ; à un jour près, pour un fuseau différent.
+ */
+function withChoices(move: PendingMove): PendingMove {
+  if (move.months !== undefined && move.edit !== undefined) return move;
+  let request: { to?: string; expires_at?: unknown; edit?: unknown };
+  try {
+    request = JSON.parse(move.request);
+  } catch {
+    return move;
+  }
+  const edit = move.edit ?? (request.edit && typeof request.edit === "object" ? (request.edit as MoveEdit) : undefined);
+  let months = move.months;
+  if (months === undefined && move.to === "congelateur" && typeof request.expires_at === "string") {
+    const day = new Date(move.at);
+    const days = [0, -1, 1].map((shift) => new Date(day.getFullYear(), day.getMonth(), day.getDate() + shift));
+    months = FREEZER_CHOICES.find((choice) => days.some((start) => format(addMonths(start, choice), "yyyy-MM-dd") === request.expires_at));
+  }
+  return { ...move, ...(months !== undefined ? { months } : {}), ...(edit ? { edit } : {}) };
+}
+
 async function readAll(): Promise<PendingMove[]> {
   try {
     const raw = await store.get(STORAGE_KEY);
     const list = raw ? (JSON.parse(raw) as PendingMove[]) : [];
-    return Array.isArray(list) ? list.filter((move) => Date.now() - move.at < MAX_AGE) : [];
+    return Array.isArray(list) ? list.filter((move) => Date.now() - move.at < MAX_AGE).map(withChoices) : [];
   } catch {
     return [];
   }

@@ -39,6 +39,30 @@ describe("déplacements en attente (fiche fermée puis rouverte)", () => {
     expect(await web.pendingMoveFor(7)).toMatchObject({ quantity: 40, months: 12, edit });
   });
 
+  it("premier format (sans durée ni modifications) : les choix sont retrouvés dans la demande envoyée", async () => {
+    // Demande gardée le 4 décembre 2026, fiche rouverte le lendemain
+    const at = new Date(2026, 11, 4, 10, 30).getTime();
+    const edit = { lots: [{ lot_id: 31, expires_at: "2026-12-20", date_type: "ddm" }] };
+    const read = async (expiresAt: string, to = "congelateur") => {
+      memory.set("todocook_pending_moves", JSON.stringify([{
+        itemId: 7, key: "a", quantity: 40, to, label: "40 g de Poulet", at,
+        request: JSON.stringify({ id: 7, quantity: 40, to, expires_at: expiresAt, edit }),
+      }]));
+      return web.pendingMoveFor(7);
+    };
+    jest.useFakeTimers({ now: new Date(2026, 11, 5, 9, 0) });
+    try {
+      expect(await read("2027-12-04")).toMatchObject({ quantity: 40, months: 12, edit });
+      expect(await read("2027-06-04")).toMatchObject({ months: 6, edit });
+      expect(await read("2027-03-04")).toMatchObject({ months: 3 });
+      // Date hors des durées proposées, ou décongélation : pas de durée inventée
+      expect((await read("2027-01-15"))?.months).toBeUndefined();
+      expect((await read("2026-12-06", "frais"))?.months).toBeUndefined();
+    } finally {
+      jest.useRealTimers();
+    }
+  });
+
   it("stockage illisible ou absent : aucun déplacement en attente, sans erreur", async () => {
     memory.set("todocook_pending_moves", "{pas du json");
     expect(await web.pendingMoveFor(7)).toBeNull();
