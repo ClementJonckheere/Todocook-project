@@ -110,7 +110,8 @@ export async function POST(request: Request) {
  * Avec `lot_id`, la modification porte sur ce lot. Sans lot : une baisse de quantité est retirée des lots
  * qui expirent le plus tôt, une hausse s'ajoute au lot qui expire le premier (la date la plus prudente),
  * le type de date s'applique à tous les lots s'ils ont le même (sinon : lot par lot), et la date n'est
- * modifiable que s'il n'y a qu'un lot.
+ * modifiable que s'il n'y a qu'un lot. Avec `lots`, les dates et types de plusieurs lots et la quantité
+ * sont enregistrés ensemble, dans la même transaction (tout ou rien).
  */
 export async function PATCH(request: Request) {
   try {
@@ -118,7 +119,7 @@ export async function PATCH(request: Request) {
     if (!authUser) return NextResponse.json(UNAUTHENTICATED_RESPONSE, { status: 401 });
     const parsed = await parseJsonBody(request, pantryUpdateSchema);
     if (parsed.response) return parsed.response;
-    const { id, lot_id, quantity, expires_at, date_type } = parsed.data;
+    const { id, lot_id, quantity, expires_at, date_type, lots: lotChanges } = parsed.data;
 
     const result = await withTransaction(async (client) => {
       const { rows: items } = await client.query<{ id: number; quantity: number; expires_at: string | null; date_type: DateType }>(
@@ -143,6 +144,10 @@ export async function PATCH(request: Request) {
           );
         }
       } else {
+        // Toutes les vérifications avant la première écriture : une erreur renvoyée valide la transaction
+        if (lotChanges?.some((change) => !lots.some((lot) => lot.id === change.lot_id))) {
+          return { status: 404, error: "Lot non trouvé" };
+        }
         if (expires_at !== undefined && lots.length > 1) {
           return { status: 409, error: "Cet aliment a plusieurs lots : modifiez la date de l’un d’eux." };
         }
@@ -155,12 +160,22 @@ export async function PATCH(request: Request) {
           }
           typeChange = undefined;
         }
+        // Dates et types des lots d'abord : une baisse de quantité se fait ensuite sur les lots à jour
+        for (const change of lotChanges ?? []) {
+          await client.query(
+            `UPDATE pantry_lots SET expires_at = CASE WHEN $2::boolean THEN $3::date ELSE expires_at END,
+               date_type = CASE WHEN $4::boolean THEN $5 ELSE date_type END
+             WHERE id = $1`,
+            [change.lot_id, change.expires_at !== undefined, change.expires_at ?? null, change.date_type !== undefined, change.date_type ?? null]
+          );
+        }
         if (quantity !== undefined) {
-          const current = lots.reduce((sum, lot) => sum + lot.quantity, 0);
+          const updated = lotChanges ? await lockLots(client, id) : lots;
+          const current = updated.reduce((sum, lot) => sum + lot.quantity, 0);
           if (quantity < current) {
             await takeFromLots(client, id, current - quantity);
           } else if (quantity > current) {
-            const first = lots[0];
+            const first = updated[0];
             await addToLots(client, id, quantity - current,
               first ? first.expires_at : expires_at !== undefined ? expires_at : items[0].expires_at,
               first ? first.date_type : date_type !== undefined ? date_type : items[0].date_type);
