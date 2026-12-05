@@ -14,6 +14,7 @@ import { AddPantrySheet } from "../../src/components/pantry/AddPantrySheet";
 import { AddShoppingExtraSheet } from "../../src/components/shopping/AddShoppingExtraSheet";
 import { EditShoppingExtraSheet } from "../../src/components/shopping/EditShoppingExtraSheet";
 import { extraQuantityLabel, type ShoppingExtra } from "../../src/lib/shopping-extras";
+import { isItemChecked, type ShoppingCheck } from "../../src/lib/shopping-checks";
 import { Toast } from "../../src/components/ui/Toast";
 import { colors } from "../../src/theme/colors";
 import { fonts, numeric } from "../../src/theme/typography";
@@ -66,6 +67,8 @@ export default function GardeMangerScreen() {
   const [addingExtra, setAddingExtra] = useState(false);
   const [editingExtra, setEditingExtra] = useState<ShoppingExtra | null>(null);
   const [extraError, setExtraError] = useState("");
+  // Coches enregistrées des ingrédients calculés de la semaine (partagées avec la liste de courses web)
+  const [checks, setChecks] = useState<ShoppingCheck[]>([]);
   const [revision, setRevision] = useState(0);
   const reload = useCallback(() => setRevision((n) => n + 1), []);
   const [refreshing, setRefreshing] = useState(false);
@@ -105,8 +108,9 @@ export default function GardeMangerScreen() {
     const list = Promise.all([
       fetchList<ShoppingItem>(apiUrl(`/api/shopping-list?startDate=${weekStart}&endDate=${weekEnd}&today=${today}`)),
       fetchList<ShoppingExtra>(apiUrl(`/api/shopping-list/extras?week=${weekStart}`)),
+      fetchList<ShoppingCheck>(apiUrl(`/api/shopping-list/checks?week=${weekStart}`)),
     ])
-      .then(([data, added]) => { if (active) { setShopping(data); setExtras(added); setShoppingError(false); } })
+      .then(([data, added, saved]) => { if (active) { setShopping(data); setExtras(added); setChecks(saved); setShoppingError(false); } })
       .catch(() => { if (active) setShoppingError(true); });
     Promise.all([pantry, list]).finally(() => { if (active) setRefreshing(false); });
     return () => { active = false; };
@@ -129,6 +133,27 @@ export default function GardeMangerScreen() {
   const groups = groupBy(fresh, (item) => item.category || "Autres");
   const shoppingGroups = groupBy(shopping ?? [], (item) => item.category || "Autres");
   const toBuyExtras = extras.filter((extra) => !extra.checked);
+  const toBuyCount = (shopping ?? []).filter((line) => !isItemChecked(line, checks)).length + toBuyExtras.length;
+
+  // Coche enregistrée tout de suite à l'écran, annulée si le serveur refuse
+  const toggleLine = async (line: ShoppingItem) => {
+    setExtraError("");
+    Haptics.selectionAsync().catch(() => undefined);
+    const wasChecked = isItemChecked(line, checks);
+    const others = (current: ShoppingCheck[]) => current.filter((check) => check.ingredient_id !== line.id || check.unit !== line.unit);
+    const previous = checks.find((check) => check.ingredient_id === line.id && check.unit === line.unit);
+    setChecks((current) => (wasChecked ? others(current) : [...others(current), { ingredient_id: line.id, unit: line.unit, quantity: line.to_buy }]));
+    try {
+      const res = await apiRequest(apiUrl("/api/shopping-list/checks"), {
+        method: "PUT",
+        body: JSON.stringify({ week: weekStart, ingredient_id: line.id, unit: line.unit, quantity: line.to_buy, checked: !wasChecked }),
+      });
+      if (!res.ok) throw new Error();
+    } catch {
+      setChecks((current) => (previous ? [...others(current), previous] : others(current)));
+      setExtraError(`« ${line.name} » n’a pas pu être ${wasChecked ? "décoché" : "coché"}. Réessayez.`);
+    }
+  };
 
   const extraAdded = (extra: ShoppingExtra) => {
     setExtraError("");
@@ -195,7 +220,7 @@ export default function GardeMangerScreen() {
 
         <View style={s.segments} accessibilityRole="tablist" accessibilityLabel="Affichage">
           {segment("stock", "En stock", false)}
-          {segment("courses", `À acheter cette semaine${shopping ? ` · ${shopping.length + toBuyExtras.length}` : ""}`, true)}
+          {segment("courses", `À acheter cette semaine${shopping ? ` · ${toBuyCount}` : ""}`, true)}
         </View>
 
         {tab === "stock" && stockError && items !== null && <RefreshError label="Stock impossible à actualiser" onRetry={reload} />}
@@ -341,15 +366,29 @@ export default function GardeMangerScreen() {
                 <View key={category} style={s.group}>
                   <Text style={s.groupTitle} accessibilityRole="header">{category}</Text>
                   <View style={s.list}>
-                    {lines.map((line, index) => (
-                      <View key={`${line.id}-${line.unit}`} style={[s.row, index > 0 && s.rowBorder]}>
-                        <View style={{ flex: 1, gap: 2 }}>
-                          <Text style={s.rowName}>{line.name}</Text>
-                          {line.to_check ? <Text style={[s.rowMeta, s.rowMetaStrong, { color: colors.accent[700] }]}>Date dépassée au garde-manger · à vérifier</Text> : null}
-                        </View>
-                        <Text style={s.rowAmount}>{amount(line.to_buy, line.unit)}</Text>
-                      </View>
-                    ))}
+                    {lines.map((line, index) => {
+                      const checked = isItemChecked(line, checks);
+                      return (
+                        <Pressable
+                          key={`${line.id}-${line.unit}`}
+                          onPress={() => toggleLine(line)}
+                          accessibilityRole="checkbox"
+                          accessibilityState={{ checked }}
+                          aria-checked={checked}
+                          accessibilityLabel={`${line.name}, ${amount(line.to_buy, line.unit)}`}
+                          style={[s.row, index > 0 && s.rowBorder]}
+                        >
+                          <View style={[s.checkbox, checked && s.checkboxOn]}>
+                            {checked ? <Ionicons name="checkmark" size={14} color={colors.white} /> : null}
+                          </View>
+                          <View style={{ flex: 1, gap: 2 }}>
+                            <Text style={[s.rowName, checked && s.struck]}>{line.name}</Text>
+                            {line.to_check && !checked ? <Text style={[s.rowMeta, s.rowMetaStrong, { color: colors.accent[700] }]}>Date dépassée au garde-manger · à vérifier</Text> : null}
+                          </View>
+                          <Text style={[s.rowAmount, checked && s.struck]}>{amount(line.to_buy, line.unit)}</Text>
+                        </Pressable>
+                      );
+                    })}
                   </View>
                 </View>
               ))}

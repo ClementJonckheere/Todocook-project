@@ -9,6 +9,7 @@ import { useToday } from "@/lib/use-today";
 import { compareExpiry, freshness, type Freshness } from "@/lib/expiry";
 import { unitLabel } from "@/lib/units";
 import { extraQuantityLabel, type ShoppingExtra } from "@/lib/shopping-extras";
+import { isItemChecked, type ShoppingCheck } from "@/lib/shopping-checks";
 import { PantryItemSheet, type PantryLine, type PantryUpdate } from "@/components/pantry/PantryItemSheet";
 import { AddPantrySheet } from "@/components/pantry/AddPantrySheet";
 import { Toast } from "@/components/ui/Toast";
@@ -83,8 +84,12 @@ export default function GardeMangerPage() {
     Promise.all([
       fetchList<ShoppingItem>(apiUrl(`/api/shopping-list?startDate=${weekStart}&endDate=${weekEnd}&today=${today}`)),
       fetchList<ShoppingExtra>(apiUrl(`/api/shopping-list/extras?week=${weekStart}`)),
+      fetchList<ShoppingCheck>(apiUrl(`/api/shopping-list/checks?week=${weekStart}`)),
     ])
-      .then(([data, added]) => { if (active) { setShopping(data); setExtras(added); setShoppingError(false); } })
+      // Les ingrédients déjà cochés dans la liste de courses ne sont plus « à acheter »
+      .then(([data, added, checks]) => {
+        if (active) { setShopping(data.filter((item) => !isItemChecked(item, checks))); setExtras(added); setShoppingError(false); }
+      })
       .catch(() => { if (active) setShoppingError(true); });
     return () => { active = false; };
   }, [revision, weekStart, weekEnd, today]);

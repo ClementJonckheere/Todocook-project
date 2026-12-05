@@ -10,6 +10,7 @@ import { fr } from "date-fns/locale";
 import { apiUrl } from "@/lib/api";
 import { useToday } from "@/lib/use-today";
 import { extraQuantityLabel, type ShoppingExtra } from "@/lib/shopping-extras";
+import { isItemChecked, type ShoppingCheck } from "@/lib/shopping-checks";
 import { AddShoppingExtraSheet } from "@/components/shopping/AddShoppingExtraSheet";
 import { EditShoppingExtraSheet } from "@/components/shopping/EditShoppingExtraSheet";
 
@@ -32,20 +33,19 @@ export default function ListeCoursesPage() {
   // Liste rattachée à la semaine qu'elle concerne : « chargement » tant que la semaine affichée n'est pas reçue.
   // Une erreur n'est jamais une liste vide : « Rien à acheter » est réservé à une réponse réussie.
   // extras : articles ajoutés à la main pour cette semaine (enregistrés, coches comprises)
-  const [list, setList] = useState<{ week: string; items: ShoppingItem[] | null; extras: ShoppingExtra[] } | null>(null);
+  // checks : coches enregistrées des ingrédients calculés de la semaine
+  const [list, setList] = useState<{ week: string; items: ShoppingItem[] | null; extras: ShoppingExtra[]; checks: ShoppingCheck[] } | null>(null);
   const [adding, setAdding] = useState(false);
   const [editing, setEditing] = useState<ShoppingExtra | null>(null);
   const [extraError, setExtraError] = useState("");
   const [attempt, setAttempt] = useState(0);
-  // Coches mémorisées par semaine : revenir sur une semaine retrouve ses coches, une autre semaine part de zéro
-  const [checkedByWeek, setCheckedByWeek] = useState<Record<string, number[]>>({});
 
   const week = format(currentWeek, "yyyy-MM-dd");
   const loading = list?.week !== week;
   const failed = !loading && list!.items === null;
   const items = loading || failed ? [] : list!.items!;
   const extras = loading || failed ? [] : list!.extras;
-  const checkedItems = new Set(checkedByWeek[week] ?? []);
+  const checks = loading || failed ? [] : list!.checks;
 
   useEffect(() => {
     let active = true;
@@ -59,9 +59,10 @@ export default function ListeCoursesPage() {
     Promise.all([
       fetchArray<ShoppingItem>(`/api/shopping-list?startDate=${week}&endDate=${end}&today=${today}`),
       fetchArray<ShoppingExtra>(`/api/shopping-list/extras?week=${week}`),
+      fetchArray<ShoppingCheck>(`/api/shopping-list/checks?week=${week}`),
     ])
-      .then(([data, added]) => { if (active) setList({ week, items: data, extras: added }); })
-      .catch(() => { if (active) setList({ week, items: null, extras: [] }); });
+      .then(([data, added, saved]) => { if (active) setList({ week, items: data, extras: added, checks: saved }); })
+      .catch(() => { if (active) setList({ week, items: null, extras: [], checks: [] }); });
     return () => { active = false; };
   }, [week, today, attempt]);
 
@@ -109,11 +110,29 @@ export default function ListeCoursesPage() {
     setAttempt((n) => n + 1);
   };
 
-  const toggleItem = (id: number) => {
-    setCheckedByWeek((prev) => {
-      const current = prev[week] ?? [];
-      return { ...prev, [week]: current.includes(id) ? current.filter((other) => other !== id) : [...current, id] };
-    });
+  /** Remplace les coches enregistrées de la semaine affichée */
+  const updateChecks = (change: (current: ShoppingCheck[]) => ShoppingCheck[]) => {
+    setList((prev) => (prev && prev.week === week && prev.items ? { ...prev, checks: change(prev.checks) } : prev));
+  };
+
+  // Coche enregistrée tout de suite à l'écran, annulée si le serveur refuse
+  const toggleItem = async (item: ShoppingItem) => {
+    setExtraError("");
+    const wasChecked = isItemChecked(item, checks);
+    const others = (current: ShoppingCheck[]) => current.filter((check) => check.ingredient_id !== item.id || check.unit !== item.unit);
+    const previous = checks.find((check) => check.ingredient_id === item.id && check.unit === item.unit);
+    updateChecks((current) => (wasChecked ? others(current) : [...others(current), { ingredient_id: item.id, unit: item.unit, quantity: item.to_buy }]));
+    try {
+      const res = await fetch(apiUrl("/api/shopping-list/checks"), {
+        method: "PUT",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ week, ingredient_id: item.id, unit: item.unit, quantity: item.to_buy, checked: !wasChecked }),
+      });
+      if (!res.ok) throw new Error();
+    } catch {
+      updateChecks((current) => (previous ? [...others(current), previous] : others(current)));
+      setExtraError(`« ${item.name} » n’a pas pu être ${wasChecked ? "décoché" : "coché"}. Réessayez.`);
+    }
   };
 
   // Group by category
@@ -129,7 +148,7 @@ export default function ListeCoursesPage() {
 
   // Compteur calculé sur les articles de la semaine affichée
   const totalItems = items.length + extras.length;
-  const checkedCount = items.filter((item) => checkedItems.has(item.id)).length + extras.filter((extra) => extra.checked).length;
+  const checkedCount = items.filter((item) => isItemChecked(item, checks)).length + extras.filter((extra) => extra.checked).length;
 
   return (
     <div className="min-h-screen bg-gray-50 dark:bg-gray-900 pb-24">
@@ -266,11 +285,14 @@ export default function ListeCoursesPage() {
                 <h3 className="text-sm font-medium text-gray-500 dark:text-gray-400 mb-2">{category}</h3>
                 <div className="bg-white dark:bg-gray-800 rounded-xl overflow-hidden shadow-sm">
                   {categoryItems.map((item, idx) => {
-                    const isChecked = checkedItems.has(item.id);
+                    const isChecked = isItemChecked(item, checks);
                     return (
                       <button
-                        key={item.id}
-                        onClick={() => toggleItem(item.id)}
+                        key={`${item.id}-${item.unit}`}
+                        type="button"
+                        role="checkbox"
+                        aria-checked={isChecked}
+                        onClick={() => toggleItem(item)}
                         className={`w-full flex items-center gap-3 p-3 text-left transition-colors ${
                           idx < categoryItems.length - 1 ? "border-b border-gray-100 dark:border-gray-700" : ""
                         } ${isChecked ? "bg-gray-50 dark:bg-gray-750" : ""}`}

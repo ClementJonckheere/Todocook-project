@@ -393,6 +393,15 @@ export const shoppingExtraUpdateSchema = z.object({
   unit: text(20).nullable().optional().transform((value) => (value === "" ? null : value)),
 }).refine((value) => value.checked !== undefined || value.quantity !== undefined || value.unit !== undefined, { message: "Rien à modifier" });
 export const listItemParamsSchema = z.object({ id, itemId: id });
+export const shoppingChecksQuerySchema = z.object({ week: weekStart });
+/** Coche d'un ingrédient calculé de la liste (ingrédient + unité d'affichage), avec la quantité à acheter à ce moment */
+export const shoppingCheckSchema = z.object({
+  week: weekStart,
+  ingredient_id: id,
+  unit: requiredText(20, "L'unité"),
+  quantity: z.number({ error: "Quantité invalide" }).min(0, "Quantité invalide").max(1000000, "Quantité invalide"),
+  checked: z.boolean({ error: "checked doit être un booléen" }),
+});
 
 /* ---------- Compte ---------- */
 
