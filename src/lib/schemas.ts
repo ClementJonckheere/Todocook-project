@@ -383,10 +383,15 @@ export const shoppingExtraCreateSchema = z.object({
   quantity: extraQuantity.optional(),
   unit: optionalText(20).transform((value) => value || undefined),
 }).refine((value) => value.ingredient_id !== undefined || value.name !== undefined, { message: "Choisissez un ingrédient ou saisissez un article", path: ["name"] });
+/**
+ * Coche, quantité (null : sans quantité) et unité (null ou "" : sans unité ; absente : inchangée).
+ * Un article sans quantité n'a jamais d'unité.
+ */
 export const shoppingExtraUpdateSchema = z.object({
   checked: z.boolean({ error: "checked doit être un booléen" }).optional(),
   quantity: extraQuantity.nullable().optional(),
-}).refine((value) => value.checked !== undefined || value.quantity !== undefined, { message: "Rien à modifier" });
+  unit: text(20).nullable().optional().transform((value) => (value === "" ? null : value)),
+}).refine((value) => value.checked !== undefined || value.quantity !== undefined || value.unit !== undefined, { message: "Rien à modifier" });
 export const listItemParamsSchema = z.object({ id, itemId: id });
 
 /* ---------- Compte ---------- */

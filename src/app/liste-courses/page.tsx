@@ -3,7 +3,7 @@
 import { useState, useEffect } from "react";
 import { useRouter } from "next/navigation";
 import {
-  ArrowLeft, ShoppingCart, Check, ChevronLeft, ChevronRight, Plus, X,
+  ArrowLeft, ShoppingCart, Check, ChevronLeft, ChevronRight, Pencil, Plus, X,
 } from "lucide-react";
 import { format, addDays, startOfWeek, addWeeks, subWeeks } from "date-fns";
 import { fr } from "date-fns/locale";
@@ -11,6 +11,7 @@ import { apiUrl } from "@/lib/api";
 import { useToday } from "@/lib/use-today";
 import { extraQuantityLabel, type ShoppingExtra } from "@/lib/shopping-extras";
 import { AddShoppingExtraSheet } from "@/components/shopping/AddShoppingExtraSheet";
+import { EditShoppingExtraSheet } from "@/components/shopping/EditShoppingExtraSheet";
 
 interface ShoppingItem {
   id: number;
@@ -33,6 +34,7 @@ export default function ListeCoursesPage() {
   // extras : articles ajoutés à la main pour cette semaine (enregistrés, coches comprises)
   const [list, setList] = useState<{ week: string; items: ShoppingItem[] | null; extras: ShoppingExtra[] } | null>(null);
   const [adding, setAdding] = useState(false);
+  const [editing, setEditing] = useState<ShoppingExtra | null>(null);
   const [extraError, setExtraError] = useState("");
   const [attempt, setAttempt] = useState(0);
   // Coches mémorisées par semaine : revenir sur une semaine retrouve ses coches, une autre semaine part de zéro
@@ -236,12 +238,17 @@ export default function ListeCoursesPage() {
                             extra.checked ? "bg-primary-500 border-primary-500" : "border-gray-300 dark:border-gray-600"}`}>
                             {extra.checked && <Check size={14} className="text-white" />}
                           </div>
-                          <div className="min-w-0 flex-1">
-                            <p className={`font-medium text-sm break-words ${extra.checked ? "line-through text-gray-400 dark:text-gray-500" : "text-gray-900 dark:text-white"}`}>
-                              {extra.name}
-                            </p>
-                            {quantity && <p className="text-xs text-gray-500 dark:text-gray-400">{quantity}</p>}
-                          </div>
+                          <p className={`min-w-0 flex-1 font-medium text-sm break-words ${extra.checked ? "line-through text-gray-400 dark:text-gray-500" : "text-gray-900 dark:text-white"}`}>
+                            {extra.name}
+                          </p>
+                        </button>
+                        <button type="button" onClick={() => setEditing(extra)}
+                          aria-label={quantity ? `Modifier la quantité de ${extra.name} : ${quantity}` : `Ajouter une quantité à ${extra.name}`}
+                          className={`flex h-9 shrink-0 items-center gap-1.5 rounded-full px-3 text-sm ${quantity
+                            ? "bg-gray-100 font-semibold text-gray-800 dark:bg-gray-700 dark:text-gray-100"
+                            : "text-gray-500 hover:bg-gray-100 dark:text-gray-400 dark:hover:bg-gray-700"}`}>
+                          {quantity || "Quantité"}
+                          <Pencil size={13} aria-hidden="true" />
                         </button>
                         <button type="button" onClick={() => removeExtra(extra)} aria-label={`Retirer ${extra.name}`}
                           className="mr-1 flex h-11 w-11 shrink-0 items-center justify-center rounded-full text-gray-400 hover:bg-gray-100 hover:text-gray-600 dark:hover:bg-gray-700">
@@ -310,6 +317,7 @@ export default function ListeCoursesPage() {
       </div>
 
       <AddShoppingExtraSheet open={adding} week={week} onClose={() => setAdding(false)} onAdded={added} />
+      <EditShoppingExtraSheet extra={editing} onClose={() => setEditing(null)} onSaved={added} />
     </div>
   );
 }

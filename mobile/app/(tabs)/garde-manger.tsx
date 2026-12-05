@@ -12,6 +12,7 @@ import { unitLabel } from "../../src/lib/units";
 import { PantryItemSheet, type PantryLine, type PantryUpdate } from "../../src/components/pantry/PantryItemSheet";
 import { AddPantrySheet } from "../../src/components/pantry/AddPantrySheet";
 import { AddShoppingExtraSheet } from "../../src/components/shopping/AddShoppingExtraSheet";
+import { EditShoppingExtraSheet } from "../../src/components/shopping/EditShoppingExtraSheet";
 import { extraQuantityLabel, type ShoppingExtra } from "../../src/lib/shopping-extras";
 import { Toast } from "../../src/components/ui/Toast";
 import { colors } from "../../src/theme/colors";
@@ -63,6 +64,7 @@ export default function GardeMangerScreen() {
   // Articles ajoutés à la main à la liste de la semaine (enregistrés, coches comprises)
   const [extras, setExtras] = useState<ShoppingExtra[]>([]);
   const [addingExtra, setAddingExtra] = useState(false);
+  const [editingExtra, setEditingExtra] = useState<ShoppingExtra | null>(null);
   const [extraError, setExtraError] = useState("");
   const [revision, setRevision] = useState(0);
   const reload = useCallback(() => setRevision((n) => n + 1), []);
@@ -309,16 +311,22 @@ export default function GardeMangerScreen() {
                             accessibilityRole="checkbox"
                             accessibilityState={{ checked: extra.checked }}
                             aria-checked={extra.checked}
-                            accessibilityLabel={`${extra.name}${quantity ? `, ${quantity}` : ""}`}
+                            accessibilityLabel={extra.name}
                             style={s.extraCheck}
                           >
                             <View style={[s.checkbox, extra.checked && s.checkboxOn]}>
                               {extra.checked ? <Ionicons name="checkmark" size={14} color={colors.white} /> : null}
                             </View>
-                            <View style={{ flex: 1, gap: 2 }}>
-                              <Text style={[s.rowName, extra.checked && s.struck]}>{extra.name}</Text>
-                              {quantity ? <Text style={s.rowMeta}>{quantity}</Text> : null}
-                            </View>
+                            <Text style={[s.rowName, { flex: 1 }, extra.checked && s.struck]}>{extra.name}</Text>
+                          </Pressable>
+                          <Pressable
+                            onPress={() => setEditingExtra(extra)}
+                            accessibilityRole="button"
+                            accessibilityLabel={quantity ? `Modifier la quantité de ${extra.name} : ${quantity}` : `Ajouter une quantité à ${extra.name}`}
+                            style={[s.extraQuantity, quantity ? s.extraQuantitySet : null]}
+                          >
+                            <Text style={quantity ? s.extraQuantityText : s.extraQuantityHint}>{quantity || "Quantité"}</Text>
+                            <Ionicons name="pencil" size={12} color={quantity ? colors.ink : colors.muted} />
                           </Pressable>
                           <Pressable onPress={() => removeExtra(extra)} accessibilityRole="button" accessibilityLabel={`Retirer ${extra.name}`} hitSlop={6} style={s.extraRemove}>
                             <Ionicons name="close" size={18} color={colors.muted} />
@@ -358,6 +366,7 @@ export default function GardeMangerScreen() {
       <PantryItemSheet item={selected} today={today} onClose={() => setSelectedId(null)} onChanged={changed} />
       <AddPantrySheet open={adding} today={today} onClose={() => setAdding(false)} onAdded={changed} />
       <AddShoppingExtraSheet open={addingExtra} week={weekStart} onClose={() => setAddingExtra(false)} onAdded={extraAdded} />
+      <EditShoppingExtraSheet extra={editingExtra} onClose={() => setEditingExtra(null)} onSaved={extraAdded} />
       <Toast message={toast} onDismiss={dismissToast} />
     </SafeAreaView>
   );
@@ -466,6 +475,10 @@ const s = StyleSheet.create({
   extraError: { borderRadius: 16, backgroundColor: colors.red[50], paddingHorizontal: 14, paddingVertical: 10, fontFamily: fonts.medium, fontSize: 13, color: colors.red[700], overflow: "hidden" },
   extraRow: { flexDirection: "row", alignItems: "center" },
   extraCheck: { flex: 1, flexDirection: "row", alignItems: "center", gap: 12, paddingLeft: 16, paddingVertical: 12, minHeight: 56 },
+  extraQuantity: { height: 36, borderRadius: 999, flexDirection: "row", alignItems: "center", gap: 6, paddingHorizontal: 12 },
+  extraQuantitySet: { backgroundColor: colors.warm[100] },
+  extraQuantityText: { fontFamily: fonts.semibold, fontSize: 14, color: colors.ink, ...numeric },
+  extraQuantityHint: { fontFamily: fonts.medium, fontSize: 13, color: colors.muted },
   extraRemove: { width: 44, height: 44, alignItems: "center", justifyContent: "center", marginRight: 4 },
   checkbox: { width: 24, height: 24, borderRadius: 12, borderWidth: 2, borderColor: colors.warm[400], alignItems: "center", justifyContent: "center" },
   checkboxOn: { backgroundColor: colors.primary[500], borderColor: colors.primary[500] },

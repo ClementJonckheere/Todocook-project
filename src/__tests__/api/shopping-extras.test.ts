@@ -55,6 +55,25 @@ describeDb("liste de courses : articles ajoutés à la main", () => {
     expect((await list()).body.find((e: { id: number }) => e.id === pates.body.id)).toBeUndefined();
   });
 
+  it("modification de la quantité et de l'unité", async () => {
+    const patch = (id: number, body: Record<string, unknown>) =>
+      call(extra.PATCH, "/x", { method: "PATCH", token: user.token, params: { id }, body });
+    const lait = await add({ name: "Lait demi-écrémé" });
+    // Un article sans quantité en reçoit une, avec son unité
+    expect((await patch(lait.body.id, { quantity: 2, unit: "L" })).body).toMatchObject({ quantity: 2, unit: "L" });
+    // Quantité seule : l'unité est conservée
+    expect((await patch(lait.body.id, { quantity: 1.5 })).body).toMatchObject({ quantity: 1.5, unit: "L" });
+    // Unité retirée ("" ou null), quantité conservée
+    expect((await patch(lait.body.id, { unit: "" })).body).toMatchObject({ quantity: 1.5, unit: null });
+    expect((await patch(lait.body.id, { unit: "bouteille" })).body).toMatchObject({ quantity: 1.5, unit: "bouteille" });
+    // Sans quantité, l'unité est ignorée
+    expect((await patch(lait.body.id, { quantity: null, unit: "L" })).body).toMatchObject({ quantity: null, unit: null });
+    expect((await patch(lait.body.id, { unit: "L" })).body).toMatchObject({ quantity: null, unit: null });
+    // Entrées invalides
+    expect((await patch(lait.body.id, { quantity: -1 })).status).toBe(400);
+    expect((await patch(lait.body.id, { unit: "x".repeat(21) })).status).toBe(400);
+  });
+
   it("rangés par semaine, et propres à chaque utilisateur", async () => {
     const next = await add({ name: "Café", week: "2026-12-14" });
     expect((await list()).body.find((e: { id: number }) => e.id === next.body.id)).toBeUndefined();
