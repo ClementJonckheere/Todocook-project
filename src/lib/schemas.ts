@@ -368,6 +368,25 @@ export const shoppingListUpdateSchema = z.object({ title: requiredText(200, "Le 
 export const shoppingItemCreateSchema = z.object({ name: requiredText(200, "Le nom") });
 export const shoppingItemUpdateSchema = z.object({ checked: z.boolean({ error: "checked doit être un booléen" }) });
 export const listParamsSchema = z.object({ id });
+
+/** Lundi d'une semaine (les articles ajoutés à la main sont rangés par semaine) */
+const weekStart = isoDate.refine((value) => new Date(`${value}T00:00:00Z`).getUTCDay() === 1, "La semaine doit commencer un lundi");
+const extraQuantity = z.number({ error: "Quantité invalide" }).positive("La quantité doit être positive").max(100000, "100 000 maximum");
+
+export const shoppingExtrasQuerySchema = z.object({ week: weekStart });
+/** Ingrédient du catalogue (ingredient_id, nom et unité repris du catalogue) ou texte libre (name) */
+export const shoppingExtraCreateSchema = z.object({
+  week: weekStart,
+  ingredient_id: id.optional(),
+  // Uniquement des espaces : comme non renseigné
+  name: optionalText(100).transform((value) => value || undefined),
+  quantity: extraQuantity.optional(),
+  unit: optionalText(20).transform((value) => value || undefined),
+}).refine((value) => value.ingredient_id !== undefined || value.name !== undefined, { message: "Choisissez un ingrédient ou saisissez un article", path: ["name"] });
+export const shoppingExtraUpdateSchema = z.object({
+  checked: z.boolean({ error: "checked doit être un booléen" }).optional(),
+  quantity: extraQuantity.nullable().optional(),
+}).refine((value) => value.checked !== undefined || value.quantity !== undefined, { message: "Rien à modifier" });
 export const listItemParamsSchema = z.object({ id, itemId: id });
 
 /* ---------- Compte ---------- */
