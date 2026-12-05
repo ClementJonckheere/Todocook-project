@@ -4,16 +4,19 @@ import { query } from "@/lib/db";
 
 export const dynamic = "force-dynamic";
 
+// Sans session valide (absente, expirée ou révoquée) : 200 avec null, et non 401.
+// Ne pas être connecté est un état normal (page de connexion), pas une erreur : le navigateur
+// n'affiche plus « Failed to load resource: 401 » dans la console à chaque visite.
 export async function GET() {
   try {
     const user = await getAuthUser();
     if (!user) {
-      return NextResponse.json(null, { status: 401 });
+      return NextResponse.json(null);
     }
 
     const { rows } = await query("SELECT * FROM users WHERE id = $1", [user.id]);
     if (rows.length === 0) {
-      return NextResponse.json(null, { status: 401 });
+      return NextResponse.json(null);
     }
 
     const userData = rows[0];

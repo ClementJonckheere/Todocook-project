@@ -65,7 +65,9 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   const applySession = useCallback((session: { user: User | null; status: number }) => {
     setUser(session.user);
     setLoading(false);
-    if (session.status === 401 && !isPublicPage(window.location.pathname)) window.location.replace("/login");
+    // Aucun utilisateur : 200 avec null (ou 401 d'un serveur plus ancien) ; une erreur réseau ou serveur ne déconnecte pas
+    const signedOut = session.status === 401 || (session.status === 200 && session.user === null);
+    if (signedOut && !isPublicPage(window.location.pathname)) window.location.replace("/login");
   }, []);
 
   const refreshUser = useCallback(async () => {

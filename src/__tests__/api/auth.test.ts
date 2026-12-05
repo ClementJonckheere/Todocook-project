@@ -120,14 +120,18 @@ describeDb("authentification des routes API", () => {
     const user = await createUser("deconnexion");
     expect((await call(me, "/api/auth/me", { token: user.token })).status).toBe(200);
     expect((await call(logout, "/api/auth/logout", { method: "POST", token: user.token })).status).toBe(200);
-    expect((await call(me, "/api/auth/me", { token: user.token })).status).toBe(401);
+    expect(await call(me, "/api/auth/me", { token: user.token })).toMatchObject({ status: 200, body: null });
   });
 
-  it("session expirée : 401 et cookie effacé", async () => {
+  it("sans session : 200 avec null (pas d'erreur 401 dans la console)", async () => {
+    expect(await call(me, "/api/auth/me")).toMatchObject({ status: 200, body: null });
+  });
+
+  it("session expirée : aucun utilisateur et cookie effacé", async () => {
     const user = await createUser("expiree");
     await query("UPDATE sessions SET expires_at = NOW() - INTERVAL '1 minute' WHERE user_id = $1", [user.id]);
     const res = await call(me, "/api/auth/me", { cookie: user.token });
-    expect(res.status).toBe(401);
+    expect(res).toMatchObject({ status: 200, body: null });
     expect(res.setCookies.get(SESSION_COOKIE)).toBeNull();
   });
 

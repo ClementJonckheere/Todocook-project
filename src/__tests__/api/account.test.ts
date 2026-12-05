@@ -37,7 +37,7 @@ describeDb("gestion du compte", () => {
       const ok = await call(changePassword, "/x", { method: "PUT", token: user.token, body: { current_password: user.password, new_password: "nouveau-mdp-1" } });
       expect(ok.status).toBe(200);
       expect((await call(me, "/x", { token: user.token })).status).toBe(200); // cet appareil reste connecté
-      expect((await call(me, "/x", { token: otherDevice })).status).toBe(401); // les autres non
+      expect((await call(me, "/x", { token: otherDevice })).body).toBeNull(); // les autres non
       expect((await loginAs(user.email, user.password)).status).toBe(401);
       expect((await loginAs(user.email, "nouveau-mdp-1")).status).toBe(200);
     });
@@ -76,7 +76,7 @@ describeDb("gestion du compte", () => {
       expect((await call(reset, "/x", { method: "POST", headers: ip(), body: { token, password: "court" } })).status).toBe(400);
       const ok = await call(reset, "/x", { method: "POST", headers: ip(), body: { token, password: "reinitialise-1" } });
       expect(ok.status).toBe(200);
-      expect((await call(me, "/x", { token: user.token })).status).toBe(401); // sessions révoquées
+      expect((await call(me, "/x", { token: user.token })).body).toBeNull(); // sessions révoquées
       expect((await loginAs(user.email, "reinitialise-1")).status).toBe(200);
       // Lien déjà utilisé
       const again = await call(reset, "/x", { method: "POST", headers: ip(), body: { token, password: "encore-un-autre" } });
@@ -134,7 +134,7 @@ describeDb("gestion du compte", () => {
       const kept = (await query("SELECT created_by, is_public FROM recipes WHERE id = $1", [publiqueUtilisee.id])).rows[0];
       expect(kept).toEqual({ created_by: null, is_public: true });
       expect((await query("SELECT count(*)::int AS n FROM meal_plans WHERE id = $1", [plan.body.id])).rows[0].n).toBe(1);
-      expect((await call(me, "/x", { token: user.token })).status).toBe(401);
+      expect((await call(me, "/x", { token: user.token })).body).toBeNull();
       expect((await loginAs(user.email, user.password)).status).toBe(401);
     });
   });
