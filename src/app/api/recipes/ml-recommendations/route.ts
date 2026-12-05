@@ -191,7 +191,8 @@ export async function GET(request: NextRequest) {
     if (includeSuggestions) {
       const suggestions = recommender.suggestIngredientsToBuy(
         availableIngredients,
-        2
+        2,
+        missingByRecipe
       );
       ingredientSuggestions = suggestions.slice(0, 10).map((s) => ({
         id: s.ingredient.id,

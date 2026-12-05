@@ -492,13 +492,17 @@ export class MLRecipeRecommender {
    */
   suggestIngredientsToBuy(
     availableIngredients: number[],
-    maxMissing: number = 2
+    maxMissing: number = 2,
+    // Manquants déjà calculés par recette (quantités, unités, lots utilisables) : prioritaires sur
+    // la simple présence de l'ingrédient, sinon 20 g de riz pour 200 g compteraient comme disponibles
+    missingByRecipe?: Map<number, number[]>
   ): Array<{ ingredient: Ingredient; enablesRecipes: number }> {
     const availableSet = new Set(availableIngredients);
     const ingredientImpact = new Map<number, number>();
 
     for (const recipe of this.recipes) {
-      const missing = recipe.ingredient_ids.filter(id => !availableSet.has(id));
+      const missing = missingByRecipe?.get(recipe.id)
+        ?? recipe.ingredient_ids.filter(id => !availableSet.has(id));
 
       if (missing.length > 0 && missing.length <= maxMissing) {
         for (const ingredientId of missing) {
