@@ -1,0 +1,68 @@
+name: Déploiement
+
+# Production : après une CI verte sur main, applique les migrations puis déploie sur Vercel.
+# Le déploiement automatique de Vercel est coupé (vercel.json) : c'est ce workflow qui déploie,
+# toujours après les migrations, et uniquement le commit validé par la CI.
+on:
+  workflow_run:
+    workflows: [CI]
+    types: [completed]
+    branches: [main]
+  workflow_dispatch:
+    inputs:
+      seed:
+        description: "Insérer les données de référence (ingrédients, recettes) si la base est vide"
+        type: boolean
+        default: false
+
+# Un seul déploiement à la fois ; celui en cours va jusqu'au bout
+concurrency:
+  group: deploy-production
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  deploy:
+    if: github.event_name == 'workflow_dispatch' || github.event.workflow_run.conclusion == 'success'
+    runs-on: ubuntu-latest
+    environment:
+      name: production
+      url: ${{ steps.deploy.outputs.url }}
+    env:
+      VERCEL_ORG_ID: ${{ secrets.VERCEL_ORG_ID }}
+      VERCEL_PROJECT_ID: ${{ secrets.VERCEL_PROJECT_ID }}
+      VERCEL_CLI: vercel@65.16.0
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          # Le commit testé par la CI (et non la dernière tête de main)
+          ref: ${{ github.event.workflow_run.head_sha || github.sha }}
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+
+      # Connexion directe (non « pooled ») : le verrou des migrations doit tenir toute la session
+      - name: Migrations
+        env:
+          DATABASE_URL: ${{ secrets.DATABASE_URL_UNPOOLED }}
+        run: npm run db:migrate
+
+      - name: Données de référence
+        if: github.event_name == 'workflow_dispatch' && inputs.seed
+        env:
+          DATABASE_URL: ${{ secrets.DATABASE_URL_UNPOOLED }}
+        run: npm run db:seed
+
+      - name: Récupérer la configuration Vercel (production)
+        run: npx --yes $VERCEL_CLI pull --yes --environment=production --token=${{ secrets.VERCEL_TOKEN }}
+      - name: Build
+        run: npx --yes $VERCEL_CLI build --prod --token=${{ secrets.VERCEL_TOKEN }}
+      - name: Déployer
+        id: deploy
+        run: |
+          url=$(npx --yes $VERCEL_CLI deploy --prebuilt --prod --token=${{ secrets.VERCEL_TOKEN }})
+          echo "url=$url" >> "$GITHUB_OUTPUT"
