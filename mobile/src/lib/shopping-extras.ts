@@ -14,6 +14,13 @@ export interface ShoppingExtra {
 /** Quantité lisible : « 500 g », « 2 », ou rien */
 export function extraQuantityLabel(extra: Pick<ShoppingExtra, "quantity" | "unit">): string {
   if (extra.quantity === null) return "";
-  const amount = Math.round(extra.quantity * 100) / 100;
-  return extra.unit ? `${amount} ${extra.unit}` : String(amount);
+  const amount = (Math.round(extra.quantity * 100) / 100).toLocaleString("fr-FR");
+  return extra.unit ? `${amount} ${extra.unit}` : amount;
+}
+
+const COMMON_UNITS = ["g", "kg", "ml", "L", "pièce"];
+
+/** Unités proposées à la modification : l'unité actuelle de l'article, puis les plus courantes */
+export function extraUnitChoices(current: string | null): string[] {
+  return current && !COMMON_UNITS.includes(current) ? [current, ...COMMON_UNITS] : COMMON_UNITS;
 }

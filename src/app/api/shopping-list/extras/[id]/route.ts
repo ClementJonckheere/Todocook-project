@@ -18,16 +18,20 @@ export async function PATCH(request: NextRequest, { params }: { params: Promise<
     if (routeParams.response) return routeParams.response;
     const parsed = await parseJsonBody(request, shoppingExtraUpdateSchema);
     if (parsed.response) return parsed.response;
-    const { checked, quantity } = parsed.data;
+    const { checked, quantity, unit } = parsed.data;
 
+    // Sans quantité (nouvelle ou conservée), pas d'unité
     const { rows } = await query<ShoppingExtra>(
       `UPDATE shopping_extras
        SET checked = COALESCE($3, checked),
            quantity = CASE WHEN $4 THEN $5::double precision ELSE quantity END,
-           unit = CASE WHEN $4 AND $5::double precision IS NULL THEN NULL ELSE unit END
+           unit = CASE
+             WHEN (CASE WHEN $4 THEN $5::double precision ELSE quantity END) IS NULL THEN NULL
+             WHEN $6 THEN $7::text
+             ELSE unit END
        WHERE id = $1 AND user_id = $2
        RETURNING ${EXTRA_COLUMNS}`,
-      [routeParams.data.id, authUser.id, checked ?? null, quantity !== undefined, quantity ?? null]
+      [routeParams.data.id, authUser.id, checked ?? null, quantity !== undefined, quantity ?? null, unit !== undefined, unit ?? null]
     );
     if (!rows[0]) return NextResponse.json(NOT_FOUND, { status: 404 });
     return NextResponse.json(rows[0]);
