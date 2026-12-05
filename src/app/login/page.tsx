@@ -454,10 +454,11 @@ export default function LoginPage() {
               <button
                 type="button"
                 onClick={handlePrevStep}
-                className="flex-1 bg-gray-100 text-gray-700 py-3 rounded-xl font-medium flex items-center justify-center gap-1"
+                aria-label="Retour"
+                title="Retour"
+                className="shrink-0 w-12 bg-gray-100 text-gray-700 py-3 rounded-xl flex items-center justify-center hover:bg-gray-200 transition-colors"
               >
-                <ChevronLeft size={18} />
-                Retour
+                <ChevronLeft size={20} />
               </button>
               <button
                 type="button"
@@ -476,21 +477,22 @@ export default function LoginPage() {
               <button
                 type="button"
                 onClick={handlePrevStep}
-                className="flex-1 bg-gray-100 text-gray-700 py-3 rounded-xl font-medium flex items-center justify-center gap-1"
+                aria-label="Retour"
+                title="Retour"
+                className="shrink-0 w-12 bg-gray-100 text-gray-700 py-3 rounded-xl flex items-center justify-center hover:bg-gray-200 transition-colors"
               >
-                <ChevronLeft size={18} />
-                Retour
+                <ChevronLeft size={20} />
               </button>
               <button
                 type="submit"
                 disabled={loading}
-                className="flex-1 bg-primary-500 text-white py-3 rounded-xl font-medium flex items-center justify-center gap-2 hover:bg-primary-600 transition-colors disabled:opacity-50"
+                className="flex-1 bg-primary-500 text-white px-3 py-3 rounded-xl font-medium flex items-center justify-center gap-2 whitespace-nowrap hover:bg-primary-600 transition-colors disabled:opacity-50"
               >
                 {loading ? (
                   <div className="w-5 h-5 border-2 border-white border-t-transparent rounded-full animate-spin" />
                 ) : (
                   <>
-                    <UserPlus size={18} />
+                    <UserPlus size={18} className="shrink-0" />
                     Créer mon compte
                   </>
                 )}
