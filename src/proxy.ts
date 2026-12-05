@@ -11,6 +11,8 @@ const PUBLIC_API_PATHS = [
   "/api/auth/login",
   "/api/auth/register",
   "/api/auth/logout",
+  // Répond « aucun utilisateur » (200, null) sans session : pas d'erreur 401 dans la console
+  "/api/auth/me",
   "/api/auth/forgot-password",
   "/api/auth/reset-password",
   "/api/nutrition/calculate",
