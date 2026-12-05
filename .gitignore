@@ -42,3 +42,4 @@ mobile/.expo/
 mobile/android/
 mobile/ios/
 mobile/dist/
+.neon
