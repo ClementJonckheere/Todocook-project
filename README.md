@@ -49,6 +49,10 @@ et le profil invite à renseigner âge, poids, taille et activité pour calculer
 | `npm run db:migrate` | Applique les migrations en attente |
 | `npm run db:seed [-- --demo]` | Données de référence (et compte de démo) |
 
+## Déploiement
+
+Production sur Vercel avec une base Neon, déployée par GitHub Actions après une CI verte sur `main` : voir [docs/DEPLOIEMENT.md](docs/DEPLOIEMENT.md).
+
 ## Base de données
 
 Le schéma est versionné dans `migrations/NNN_description.sql`. Chaque fichier est appliqué
