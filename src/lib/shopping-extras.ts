@@ -1,0 +1,20 @@
+/** Article ajouté à la main à la liste de courses d'une semaine (catalogue ou texte libre). */
+export interface ShoppingExtra {
+  id: number;
+  /** Lundi de la semaine */
+  week: string;
+  ingredient_id: number | null;
+  name: string;
+  quantity: number | null;
+  unit: string | null;
+  checked: boolean;
+}
+
+export const EXTRA_COLUMNS = `id, to_char(week_start, 'YYYY-MM-DD') AS week, ingredient_id, name, quantity, unit, checked`;
+
+/** Quantité lisible : « 500 g », « 2 », ou rien */
+export function extraQuantityLabel(extra: Pick<ShoppingExtra, "quantity" | "unit">): string {
+  if (extra.quantity === null) return "";
+  const amount = Math.round(extra.quantity * 100) / 100;
+  return extra.unit ? `${amount} ${extra.unit}` : String(amount);
+}

@@ -11,6 +11,8 @@ import { compareExpiry, freshness, type Freshness } from "../../src/lib/expiry";
 import { unitLabel } from "../../src/lib/units";
 import { PantryItemSheet, type PantryLine, type PantryUpdate } from "../../src/components/pantry/PantryItemSheet";
 import { AddPantrySheet } from "../../src/components/pantry/AddPantrySheet";
+import { AddShoppingExtraSheet } from "../../src/components/shopping/AddShoppingExtraSheet";
+import { extraQuantityLabel, type ShoppingExtra } from "../../src/lib/shopping-extras";
 import { Toast } from "../../src/components/ui/Toast";
 import { colors } from "../../src/theme/colors";
 import { fonts, numeric } from "../../src/theme/typography";
@@ -58,6 +60,10 @@ export default function GardeMangerScreen() {
   const [search, setSearch] = useState("");
   const [items, setItems] = useState<PantryLine[] | null>(null);
   const [shopping, setShopping] = useState<ShoppingItem[] | null>(null);
+  // Articles ajoutés à la main à la liste de la semaine (enregistrés, coches comprises)
+  const [extras, setExtras] = useState<ShoppingExtra[]>([]);
+  const [addingExtra, setAddingExtra] = useState(false);
+  const [extraError, setExtraError] = useState("");
   const [revision, setRevision] = useState(0);
   const reload = useCallback(() => setRevision((n) => n + 1), []);
   const [refreshing, setRefreshing] = useState(false);
@@ -94,8 +100,11 @@ export default function GardeMangerScreen() {
     const pantry = fetchList<PantryLine>(apiUrl("/api/pantry"))
       .then((data) => { if (active) { setItems(data); setStockError(false); } })
       .catch(() => { if (active) setStockError(true); });
-    const list = fetchList<ShoppingItem>(apiUrl(`/api/shopping-list?startDate=${weekStart}&endDate=${weekEnd}&today=${today}`))
-      .then((data) => { if (active) { setShopping(data); setShoppingError(false); } })
+    const list = Promise.all([
+      fetchList<ShoppingItem>(apiUrl(`/api/shopping-list?startDate=${weekStart}&endDate=${weekEnd}&today=${today}`)),
+      fetchList<ShoppingExtra>(apiUrl(`/api/shopping-list/extras?week=${weekStart}`)),
+    ])
+      .then(([data, added]) => { if (active) { setShopping(data); setExtras(added); setShoppingError(false); } })
       .catch(() => { if (active) setShoppingError(true); });
     Promise.all([pantry, list]).finally(() => { if (active) setRefreshing(false); });
     return () => { active = false; };
@@ -117,6 +126,37 @@ export default function GardeMangerScreen() {
     .sort((a, b) => compareExpiry(a.item.expires_at, b.item.expires_at));
   const groups = groupBy(fresh, (item) => item.category || "Autres");
   const shoppingGroups = groupBy(shopping ?? [], (item) => item.category || "Autres");
+  const toBuyExtras = extras.filter((extra) => !extra.checked);
+
+  const extraAdded = (extra: ShoppingExtra) => {
+    setExtraError("");
+    setExtras((current) => current.some((other) => other.id === extra.id)
+      ? current.map((other) => (other.id === extra.id ? extra : other))
+      : [...current, extra]);
+  };
+  const toggleExtra = async (extra: ShoppingExtra) => {
+    setExtraError("");
+    Haptics.selectionAsync().catch(() => undefined);
+    const flip = (checked: boolean) => setExtras((current) => current.map((other) => (other.id === extra.id ? { ...other, checked } : other)));
+    flip(!extra.checked);
+    try {
+      const res = await apiRequest(apiUrl(`/api/shopping-list/extras/${extra.id}`), { method: "PATCH", body: JSON.stringify({ checked: !extra.checked }) });
+      if (!res.ok) throw new Error();
+    } catch {
+      flip(extra.checked);
+      setExtraError(`« ${extra.name} » n’a pas pu être ${extra.checked ? "décoché" : "coché"}. Réessayez.`);
+    }
+  };
+  const removeExtra = async (extra: ShoppingExtra) => {
+    setExtraError("");
+    try {
+      const res = await apiRequest(apiUrl(`/api/shopping-list/extras/${extra.id}`), { method: "DELETE" });
+      if (!res.ok && res.status !== 404) throw new Error();
+      setExtras((current) => current.filter((other) => other.id !== extra.id));
+    } catch {
+      setExtraError(`« ${extra.name} » n’a pas pu être retiré. Réessayez.`);
+    }
+  };
 
   const segment = (value: Tab, label: string, wide: boolean) => {
     const on = tab === value;
@@ -153,7 +193,7 @@ export default function GardeMangerScreen() {
 
         <View style={s.segments} accessibilityRole="tablist" accessibilityLabel="Affichage">
           {segment("stock", "En stock", false)}
-          {segment("courses", `À acheter cette semaine${shopping ? ` · ${shopping.length}` : ""}`, true)}
+          {segment("courses", `À acheter cette semaine${shopping ? ` · ${shopping.length + toBuyExtras.length}` : ""}`, true)}
         </View>
 
         {tab === "stock" && stockError && items !== null && <RefreshError label="Stock impossible à actualiser" onRetry={reload} />}
@@ -239,16 +279,57 @@ export default function GardeMangerScreen() {
         ) : (
           <>
             <Text style={[s.subtitle, { paddingHorizontal: 4 }]}>
-              Pour les repas encore à manger cette semaine, une fois le garde-manger (frais et congelé) déduit.
+              Pour les repas encore à manger cette semaine, une fois le garde-manger (frais et congelé) déduit, et les articles que vous ajoutez.
             </Text>
+            {shopping !== null && (
+              <Pressable onPress={() => setAddingExtra(true)} accessibilityRole="button" style={s.addExtra}>
+                <Ionicons name="add" size={20} color={colors.primary[700]} />
+                <Text style={s.addExtraText}>Ajouter un article</Text>
+              </Pressable>
+            )}
+            {extraError ? <Text accessibilityRole="alert" style={s.extraError}>{extraError}</Text> : null}
             {shopping === null && shoppingError ? (
               <LoadError title="Liste de courses impossible à charger" onRetry={reload} />
             ) : shopping === null ? (
               <View style={[s.skeleton, { height: 128 }]} accessibilityLabel="Chargement" />
-            ) : shopping.length === 0 ? (
-              <View style={s.empty}><Text style={s.emptyTitle}>Rien à acheter pour les repas prévus.</Text></View>
+            ) : shopping.length === 0 && extras.length === 0 ? (
+              <View style={s.empty}><Text style={s.emptyTitle}>Rien à acheter cette semaine.</Text></View>
             ) : (
-              Object.entries(shoppingGroups).map(([category, lines]) => (
+              <>
+              {extras.length > 0 && (
+                <View style={s.group}>
+                  <Text style={s.groupTitle} accessibilityRole="header">Ajoutés par vous</Text>
+                  <View style={s.list}>
+                    {extras.map((extra, index) => {
+                      const quantity = extraQuantityLabel(extra);
+                      return (
+                        <View key={extra.id} style={[s.extraRow, index > 0 && s.rowBorder]}>
+                          <Pressable
+                            onPress={() => toggleExtra(extra)}
+                            accessibilityRole="checkbox"
+                            accessibilityState={{ checked: extra.checked }}
+                            aria-checked={extra.checked}
+                            accessibilityLabel={`${extra.name}${quantity ? `, ${quantity}` : ""}`}
+                            style={s.extraCheck}
+                          >
+                            <View style={[s.checkbox, extra.checked && s.checkboxOn]}>
+                              {extra.checked ? <Ionicons name="checkmark" size={14} color={colors.white} /> : null}
+                            </View>
+                            <View style={{ flex: 1, gap: 2 }}>
+                              <Text style={[s.rowName, extra.checked && s.struck]}>{extra.name}</Text>
+                              {quantity ? <Text style={s.rowMeta}>{quantity}</Text> : null}
+                            </View>
+                          </Pressable>
+                          <Pressable onPress={() => removeExtra(extra)} accessibilityRole="button" accessibilityLabel={`Retirer ${extra.name}`} hitSlop={6} style={s.extraRemove}>
+                            <Ionicons name="close" size={18} color={colors.muted} />
+                          </Pressable>
+                        </View>
+                      );
+                    })}
+                  </View>
+                </View>
+              )}
+              {Object.entries(shoppingGroups).map(([category, lines]) => (
                 <View key={category} style={s.group}>
                   <Text style={s.groupTitle} accessibilityRole="header">{category}</Text>
                   <View style={s.list}>
@@ -263,7 +344,8 @@ export default function GardeMangerScreen() {
                     ))}
                   </View>
                 </View>
-              ))
+              ))}
+              </>
             )}
             <Pressable onPress={() => router.push("/pense-bete")} accessibilityRole="button" style={s.memo}>
               <Ionicons name="clipboard-outline" size={18} color={colors.white} />
@@ -275,6 +357,7 @@ export default function GardeMangerScreen() {
 
       <PantryItemSheet item={selected} today={today} onClose={() => setSelectedId(null)} onChanged={changed} />
       <AddPantrySheet open={adding} today={today} onClose={() => setAdding(false)} onAdded={changed} />
+      <AddShoppingExtraSheet open={addingExtra} week={weekStart} onClose={() => setAddingExtra(false)} onAdded={extraAdded} />
       <Toast message={toast} onDismiss={dismissToast} />
     </SafeAreaView>
   );
@@ -378,6 +461,15 @@ const s = StyleSheet.create({
   rowMeta: { fontFamily: fonts.regular, fontSize: 12, color: colors.muted },
   rowMetaStrong: { fontFamily: fonts.semibold },
   rowAmount: { fontFamily: fonts.semibold, fontSize: 15, color: colors.ink, ...numeric },
+  addExtra: { minHeight: 48, borderRadius: 999, backgroundColor: colors.primary[100], flexDirection: "row", alignItems: "center", justifyContent: "center", gap: 8, paddingHorizontal: 16 },
+  addExtraText: { fontFamily: fonts.semibold, fontSize: 15, color: colors.primary[700] },
+  extraError: { borderRadius: 16, backgroundColor: colors.red[50], paddingHorizontal: 14, paddingVertical: 10, fontFamily: fonts.medium, fontSize: 13, color: colors.red[700], overflow: "hidden" },
+  extraRow: { flexDirection: "row", alignItems: "center" },
+  extraCheck: { flex: 1, flexDirection: "row", alignItems: "center", gap: 12, paddingLeft: 16, paddingVertical: 12, minHeight: 56 },
+  extraRemove: { width: 44, height: 44, alignItems: "center", justifyContent: "center", marginRight: 4 },
+  checkbox: { width: 24, height: 24, borderRadius: 12, borderWidth: 2, borderColor: colors.warm[400], alignItems: "center", justifyContent: "center" },
+  checkboxOn: { backgroundColor: colors.primary[500], borderColor: colors.primary[500] },
+  struck: { textDecorationLine: "line-through", color: colors.muted },
   memo: { height: 48, borderRadius: 999, backgroundColor: colors.ink, flexDirection: "row", alignItems: "center", justifyContent: "center", gap: 8 },
   memoText: { fontFamily: fonts.semibold, fontSize: 15, color: colors.white },
 });

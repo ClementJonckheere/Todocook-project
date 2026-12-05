@@ -3,12 +3,14 @@
 import { useState, useEffect } from "react";
 import { useRouter } from "next/navigation";
 import {
-  ArrowLeft, ShoppingCart, Check, ChevronLeft, ChevronRight,
+  ArrowLeft, ShoppingCart, Check, ChevronLeft, ChevronRight, Plus, X,
 } from "lucide-react";
 import { format, addDays, startOfWeek, addWeeks, subWeeks } from "date-fns";
 import { fr } from "date-fns/locale";
 import { apiUrl } from "@/lib/api";
 import { useToday } from "@/lib/use-today";
+import { extraQuantityLabel, type ShoppingExtra } from "@/lib/shopping-extras";
+import { AddShoppingExtraSheet } from "@/components/shopping/AddShoppingExtraSheet";
 
 interface ShoppingItem {
   id: number;
@@ -28,7 +30,10 @@ export default function ListeCoursesPage() {
   const [currentWeek, setCurrentWeek] = useState(startOfWeek(new Date(), { weekStartsOn: 1 }));
   // Liste rattachée à la semaine qu'elle concerne : « chargement » tant que la semaine affichée n'est pas reçue.
   // Une erreur n'est jamais une liste vide : « Rien à acheter » est réservé à une réponse réussie.
-  const [list, setList] = useState<{ week: string; items: ShoppingItem[] | null } | null>(null);
+  // extras : articles ajoutés à la main pour cette semaine (enregistrés, coches comprises)
+  const [list, setList] = useState<{ week: string; items: ShoppingItem[] | null; extras: ShoppingExtra[] } | null>(null);
+  const [adding, setAdding] = useState(false);
+  const [extraError, setExtraError] = useState("");
   const [attempt, setAttempt] = useState(0);
   // Coches mémorisées par semaine : revenir sur une semaine retrouve ses coches, une autre semaine part de zéro
   const [checkedByWeek, setCheckedByWeek] = useState<Record<string, number[]>>({});
@@ -37,21 +42,65 @@ export default function ListeCoursesPage() {
   const loading = list?.week !== week;
   const failed = !loading && list!.items === null;
   const items = loading || failed ? [] : list!.items!;
+  const extras = loading || failed ? [] : list!.extras;
   const checkedItems = new Set(checkedByWeek[week] ?? []);
 
   useEffect(() => {
     let active = true;
     const end = format(addDays(new Date(`${week}T00:00:00`), 6), "yyyy-MM-dd");
-    fetch(apiUrl(`/api/shopping-list?startDate=${week}&endDate=${end}&today=${today}`))
-      .then(async (res) => {
-        const data = await res.json().catch(() => null);
-        if (!res.ok || !Array.isArray(data)) throw new Error("Liste indisponible");
-        return data as ShoppingItem[];
-      })
-      .then((data) => { if (active) setList({ week, items: data }); })
-      .catch(() => { if (active) setList({ week, items: null }); });
+    const fetchArray = async <T,>(url: string) => {
+      const res = await fetch(apiUrl(url));
+      const data = await res.json().catch(() => null);
+      if (!res.ok || !Array.isArray(data)) throw new Error("Liste indisponible");
+      return data as T[];
+    };
+    Promise.all([
+      fetchArray<ShoppingItem>(`/api/shopping-list?startDate=${week}&endDate=${end}&today=${today}`),
+      fetchArray<ShoppingExtra>(`/api/shopping-list/extras?week=${week}`),
+    ])
+      .then(([data, added]) => { if (active) setList({ week, items: data, extras: added }); })
+      .catch(() => { if (active) setList({ week, items: null, extras: [] }); });
     return () => { active = false; };
   }, [week, today, attempt]);
+
+  /** Remplace (ou retire, avec null) un article ajouté de la semaine affichée */
+  const updateExtras = (change: (current: ShoppingExtra[]) => ShoppingExtra[]) => {
+    setList((prev) => (prev && prev.week === week && prev.items ? { ...prev, extras: change(prev.extras) } : prev));
+  };
+
+  const added = (extra: ShoppingExtra) => {
+    setExtraError("");
+    updateExtras((current) => current.some((other) => other.id === extra.id)
+      ? current.map((other) => (other.id === extra.id ? extra : other))
+      : [...current, extra]);
+  };
+
+  const toggleExtra = async (extra: ShoppingExtra) => {
+    setExtraError("");
+    updateExtras((current) => current.map((other) => (other.id === extra.id ? { ...other, checked: !extra.checked } : other)));
+    try {
+      const res = await fetch(apiUrl(`/api/shopping-list/extras/${extra.id}`), {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ checked: !extra.checked }),
+      });
+      if (!res.ok) throw new Error();
+    } catch {
+      updateExtras((current) => current.map((other) => (other.id === extra.id ? { ...other, checked: extra.checked } : other)));
+      setExtraError(`« ${extra.name} » n’a pas pu être ${extra.checked ? "décoché" : "coché"}. Réessayez.`);
+    }
+  };
+
+  const removeExtra = async (extra: ShoppingExtra) => {
+    setExtraError("");
+    try {
+      const res = await fetch(apiUrl(`/api/shopping-list/extras/${extra.id}`), { method: "DELETE" });
+      if (!res.ok && res.status !== 404) throw new Error();
+      updateExtras((current) => current.filter((other) => other.id !== extra.id));
+    } catch {
+      setExtraError(`« ${extra.name} » n’a pas pu être retiré. Réessayez.`);
+    }
+  };
 
   const retry = () => {
     setList(null);
@@ -77,8 +126,8 @@ export default function ListeCoursesPage() {
   );
 
   // Compteur calculé sur les articles de la semaine affichée
-  const totalItems = items.length;
-  const checkedCount = items.filter((item) => checkedItems.has(item.id)).length;
+  const totalItems = items.length + extras.length;
+  const checkedCount = items.filter((item) => checkedItems.has(item.id)).length + extras.filter((extra) => extra.checked).length;
 
   return (
     <div className="min-h-screen bg-gray-50 dark:bg-gray-900 pb-24">
@@ -88,12 +137,18 @@ export default function ListeCoursesPage() {
           <button onClick={() => router.back()} className="text-gray-600 dark:text-gray-300">
             <ArrowLeft size={22} />
           </button>
-          <div>
+          <div className="flex-1">
             <h1 className="text-xl font-bold text-gray-900 dark:text-white">Liste de courses</h1>
             <p className="text-sm text-gray-500 dark:text-gray-400">
               {loading ? "…" : failed ? "Liste indisponible" : `${checkedCount}/${totalItems} article${totalItems > 1 ? "s" : ""}`}
             </p>
           </div>
+          {!loading && !failed && (
+            <button type="button" onClick={() => setAdding(true)}
+              className="flex h-10 items-center gap-1.5 rounded-full bg-primary-500 px-4 text-sm font-semibold text-white">
+              <Plus size={18} aria-hidden="true" /> Ajouter
+            </button>
+          )}
         </div>
 
         {/* Week navigation */}
@@ -135,15 +190,19 @@ export default function ListeCoursesPage() {
               Réessayer
             </button>
           </div>
-        ) : items.length === 0 ? (
+        ) : totalItems === 0 ? (
           <div className="bg-white dark:bg-gray-800 rounded-xl p-8 text-center">
             <ShoppingCart size={40} className="mx-auto text-gray-300 dark:text-gray-600" />
             <p className="font-medium text-gray-600 dark:text-gray-300 mt-3">
               Rien à acheter cette semaine
             </p>
             <p className="text-sm text-gray-400 dark:text-gray-500 mt-1">
-              Ajoutez des recettes à votre calendrier pour générer une liste
+              Planifiez des recettes, ou ajoutez vos propres articles
             </p>
+            <button type="button" onClick={() => setAdding(true)}
+              className="mt-4 inline-flex h-10 items-center gap-1.5 rounded-full bg-primary-500 px-5 text-sm font-semibold text-white">
+              <Plus size={18} aria-hidden="true" /> Ajouter un article
+            </button>
           </div>
         ) : (
           <div className="space-y-4">
@@ -156,6 +215,42 @@ export default function ListeCoursesPage() {
                     style={{ width: `${(checkedCount / totalItems) * 100}%` }}
                   />
                 </div>
+              </div>
+            )}
+
+            {extraError && (
+              <p role="alert" className="rounded-xl bg-red-50 px-3.5 py-2.5 text-sm text-red-800 dark:bg-red-950/50 dark:text-red-200">{extraError}</p>
+            )}
+
+            {extras.length > 0 && (
+              <div>
+                <h3 className="text-sm font-medium text-gray-500 dark:text-gray-400 mb-2">Ajoutés par vous</h3>
+                <ul className="bg-white dark:bg-gray-800 rounded-xl overflow-hidden shadow-sm">
+                  {extras.map((extra, idx) => {
+                    const quantity = extraQuantityLabel(extra);
+                    return (
+                      <li key={extra.id} className={`flex items-center ${idx < extras.length - 1 ? "border-b border-gray-100 dark:border-gray-700" : ""} ${extra.checked ? "bg-gray-50 dark:bg-gray-750" : ""}`}>
+                        <button type="button" role="checkbox" aria-checked={extra.checked} onClick={() => toggleExtra(extra)}
+                          className="flex min-w-0 flex-1 items-center gap-3 p-3 text-left">
+                          <div className={`w-6 h-6 rounded-full border-2 flex items-center justify-center flex-shrink-0 transition-colors ${
+                            extra.checked ? "bg-primary-500 border-primary-500" : "border-gray-300 dark:border-gray-600"}`}>
+                            {extra.checked && <Check size={14} className="text-white" />}
+                          </div>
+                          <div className="min-w-0 flex-1">
+                            <p className={`font-medium text-sm break-words ${extra.checked ? "line-through text-gray-400 dark:text-gray-500" : "text-gray-900 dark:text-white"}`}>
+                              {extra.name}
+                            </p>
+                            {quantity && <p className="text-xs text-gray-500 dark:text-gray-400">{quantity}</p>}
+                          </div>
+                        </button>
+                        <button type="button" onClick={() => removeExtra(extra)} aria-label={`Retirer ${extra.name}`}
+                          className="mr-1 flex h-11 w-11 shrink-0 items-center justify-center rounded-full text-gray-400 hover:bg-gray-100 hover:text-gray-600 dark:hover:bg-gray-700">
+                          <X size={18} />
+                        </button>
+                      </li>
+                    );
+                  })}
+                </ul>
               </div>
             )}
 
@@ -213,6 +308,8 @@ export default function ListeCoursesPage() {
           </div>
         )}
       </div>
+
+      <AddShoppingExtraSheet open={adding} week={week} onClose={() => setAdding(false)} onAdded={added} />
     </div>
   );
 }

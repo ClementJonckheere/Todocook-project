@@ -8,6 +8,7 @@ import { apiUrl } from "@/lib/api";
 import { useToday } from "@/lib/use-today";
 import { compareExpiry, freshness, type Freshness } from "@/lib/expiry";
 import { unitLabel } from "@/lib/units";
+import { extraQuantityLabel, type ShoppingExtra } from "@/lib/shopping-extras";
 import { PantryItemSheet, type PantryLine, type PantryUpdate } from "@/components/pantry/PantryItemSheet";
 import { AddPantrySheet } from "@/components/pantry/AddPantrySheet";
 import { Toast } from "@/components/ui/Toast";
@@ -43,6 +44,8 @@ export default function GardeMangerPage() {
   const [search, setSearch] = useState("");
   const [items, setItems] = useState<PantryLine[] | null>(null);
   const [shopping, setShopping] = useState<ShoppingItem[] | null>(null);
+  // Articles ajoutés à la main à la liste de la semaine (seuls ceux pas encore achetés sont montrés)
+  const [extras, setExtras] = useState<ShoppingExtra[]>([]);
   const [revision, setRevision] = useState(0);
   // Aliment ouvert : la fiche suit la ligne rechargée (stock à jour), pas une copie prise à l'ouverture
   const [selectedId, setSelectedId] = useState<number | null>(null);
@@ -77,8 +80,11 @@ export default function GardeMangerPage() {
     fetchList<PantryLine>(apiUrl("/api/pantry"))
       .then((data) => { if (active) { setItems(data); setStockError(false); } })
       .catch(() => { if (active) setStockError(true); });
-    fetchList<ShoppingItem>(apiUrl(`/api/shopping-list?startDate=${weekStart}&endDate=${weekEnd}&today=${today}`))
-      .then((data) => { if (active) { setShopping(data); setShoppingError(false); } })
+    Promise.all([
+      fetchList<ShoppingItem>(apiUrl(`/api/shopping-list?startDate=${weekStart}&endDate=${weekEnd}&today=${today}`)),
+      fetchList<ShoppingExtra>(apiUrl(`/api/shopping-list/extras?week=${weekStart}`)),
+    ])
+      .then(([data, added]) => { if (active) { setShopping(data); setExtras(added); setShoppingError(false); } })
       .catch(() => { if (active) setShoppingError(true); });
     return () => { active = false; };
   }, [revision, weekStart, weekEnd, today]);
@@ -96,6 +102,7 @@ export default function GardeMangerPage() {
     .sort((a, b) => compareExpiry(a.item.expires_at, b.item.expires_at));
   const groups = groupBy(fresh, (item) => item.category || "Autres");
   const shoppingGroups = groupBy(shopping ?? [], (item) => item.category || "Autres");
+  const toBuyExtras = extras.filter((extra) => !extra.checked);
 
   return (
     <div className="min-h-screen bg-warm-50 px-5 pb-8 pt-12 text-ink dark:bg-gray-950 dark:text-white">
@@ -118,7 +125,7 @@ export default function GardeMangerPage() {
         </button>
         <button type="button" role="tab" aria-selected={tab === "courses"} onClick={() => setTab("courses")}
           className={`h-10 flex-1 rounded-full px-3 text-sm transition ${tab === "courses" ? "bg-white font-semibold shadow-card dark:bg-gray-700" : "font-medium text-muted dark:text-gray-400"}`}>
-          À acheter cette semaine{shopping ? ` · ${shopping.length}` : ""}
+          À acheter cette semaine{shopping ? ` · ${shopping.length + toBuyExtras.length}` : ""}
         </button>
       </div>
 
@@ -199,16 +206,30 @@ export default function GardeMangerPage() {
       ) : (
         <div className="mt-4 flex flex-col gap-5">
           <p className="px-1 text-[13px] text-muted dark:text-gray-400">
-            Pour les repas encore à manger cette semaine, une fois le garde-manger (frais et congelé) déduit.
+            Pour les repas encore à manger cette semaine, une fois le garde-manger (frais et congelé) déduit, et les articles que vous avez ajoutés.
           </p>
           {shopping === null && shoppingError ? (
             <LoadError title="Liste de courses impossible à charger" onRetry={retry} />
           ) : shopping === null ? (
             <div aria-busy="true" className="h-32 animate-shimmer rounded-[20px] bg-white dark:bg-gray-900" />
-          ) : shopping.length === 0 ? (
-            <div className="rounded-card bg-white p-6 text-center text-[15px] font-semibold dark:bg-gray-900">Rien à acheter pour les repas prévus.</div>
+          ) : shopping.length === 0 && toBuyExtras.length === 0 ? (
+            <div className="rounded-card bg-white p-6 text-center text-[15px] font-semibold dark:bg-gray-900">Rien à acheter cette semaine.</div>
           ) : (
-            Object.entries(shoppingGroups).map(([category, lines]) => (
+            <>
+            {toBuyExtras.length > 0 && (
+              <section className="flex flex-col gap-2">
+                <h2 className="px-1 text-[13px] font-semibold text-muted dark:text-gray-400">Ajoutés par vous</h2>
+                <ul className="divide-y divide-warm-100 overflow-hidden rounded-[20px] bg-white dark:divide-gray-800 dark:bg-gray-900">
+                  {toBuyExtras.map((extra) => (
+                    <li key={extra.id} className="flex items-center justify-between gap-3 px-4 py-3.5">
+                      <span className="min-w-0 break-words text-[15px] font-semibold">{extra.name}</span>
+                      <span className="shrink-0 font-numeric text-[15px] font-semibold">{extraQuantityLabel(extra)}</span>
+                    </li>
+                  ))}
+                </ul>
+              </section>
+            )}
+            {Object.entries(shoppingGroups).map(([category, lines]) => (
               <section key={category} className="flex flex-col gap-2">
                 <h2 className="px-1 text-[13px] font-semibold text-muted dark:text-gray-400">{category}</h2>
                 <ul className="divide-y divide-warm-100 overflow-hidden rounded-[20px] bg-white dark:divide-gray-800 dark:bg-gray-900">
@@ -223,11 +244,13 @@ export default function GardeMangerPage() {
                   ))}
                 </ul>
               </section>
-            ))
+            ))}
+            </>
           )}
           <Link href="/liste-courses" className="flex h-12 items-center justify-center rounded-full bg-ink text-[15px] font-semibold text-white dark:bg-white dark:text-ink">
             Ouvrir la liste de courses
           </Link>
+          <p className="-mt-3 text-center text-[13px] text-muted dark:text-gray-400">Pour cocher vos achats ou ajouter des articles.</p>
         </div>
       )}
 
