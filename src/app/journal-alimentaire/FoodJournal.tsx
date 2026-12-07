@@ -53,7 +53,9 @@ export function FoodJournal({ initialFood, initialDate }: { initialFood: Journal
   const [revision, setRevision] = useState(0);
   const [retrying, setRetrying] = useState(false);
   const [search, setSearch] = useState("");
-  const [results, setResults] = useState<{ term: string; items: JournalFood[] }>({ term: "", items: [] });
+  // failed : la recherche a échoué (panne, coupure) : ce n'est pas « aucun aliment trouvé »
+  const [results, setResults] = useState<{ term: string; items: JournalFood[]; failed: boolean }>({ term: "", items: [], failed: false });
+  const [searchAttempt, setSearchAttempt] = useState(0);
   const [adding, setAdding] = useState<JournalFood | null>(initialFood);
   const [editing, setEditing] = useState<JournalEntry | null>(null);
   const [toast, setToast] = useState<string | null>(null);
@@ -95,19 +97,27 @@ export function FoodJournal({ initialFood, initialDate }: { initialFood: Journal
   const term = search.trim();
   useEffect(() => {
     if (term.length < 2) return;
+    let active = true;
     const timer = setTimeout(async () => {
       try {
         const res = await fetch(apiUrl(`/api/ingredients?search=${encodeURIComponent(term)}`));
-        const items = await res.json();
-        setResults({ term, items: Array.isArray(items) ? items : [] });
+        const items = await res.json().catch(() => null);
+        if (!res.ok || !Array.isArray(items)) throw new Error("Catalogue indisponible");
+        if (active) setResults({ term, items, failed: false });
       } catch {
-        setResults({ term, items: [] });
+        if (active) setResults({ term, items: [], failed: true });
       }
     }, 200);
-    return () => clearTimeout(timer);
-  }, [term]);
+    return () => { active = false; clearTimeout(timer); };
+  }, [term, searchAttempt]);
   const matches = term.length >= 2 && results.term === term ? results.items : [];
   const searched = term.length >= 2 && results.term === term;
+  const searchFailed = searched && results.failed;
+  const retrySearch = () => {
+    setResults({ term: "", items: [], failed: false });
+    setSearchAttempt((n) => n + 1);
+  };
+  const retryDay = () => { setRetrying(true); setRevision((n) => n + 1); };
 
   const changed = (message: string, removedId?: number) => {
     setToast(message);
@@ -151,23 +161,34 @@ export function FoodJournal({ initialFood, initialDate }: { initialFood: Journal
         </button>
       </header>
 
-      <section aria-label="Total du jour" aria-busy={!current} className="mt-5 flex flex-col gap-2.5 rounded-card bg-white px-[18px] py-4 dark:bg-gray-900">
-        <div className="flex items-baseline justify-between gap-3">
-          <span className="font-numeric text-[26px] font-semibold">{totals ? kcal(consumed) : current ? "—" : "…"} <span className="text-sm font-medium text-muted">kcal</span></span>
-          {remaining !== null && totals && (
-            <span className="text-[13px] text-muted dark:text-gray-400">{remaining >= 0 ? `Reste ${kcal(remaining)} kcal` : `${kcal(-remaining)} kcal au-dessus de l’objectif`}</span>
+      {/* Seul le total manque : les repas restent affichés en dessous */}
+      {current && !totals && !current.failed ? (
+        <section aria-label="Total du jour" role="alert" className="mt-5 flex flex-col items-center gap-1 rounded-card bg-white px-[18px] py-5 text-center dark:bg-gray-900">
+          <p className="text-[15px] font-semibold">Total indisponible.</p>
+          <p className="text-sm text-muted dark:text-gray-400">Vos repas sont bien enregistrés : le total n’a pas pu être chargé.</p>
+          <button type="button" disabled={retrying} onClick={retryDay} className="mt-3 h-11 rounded-full bg-primary-500 px-6 text-[15px] font-semibold text-white disabled:opacity-60">
+            {retrying ? "Chargement…" : "Réessayer"}
+          </button>
+        </section>
+      ) : (
+        <section aria-label="Total du jour" aria-busy={!current} className="mt-5 flex flex-col gap-2.5 rounded-card bg-white px-[18px] py-4 dark:bg-gray-900">
+          <div className="flex items-baseline justify-between gap-3">
+            <span className="font-numeric text-[26px] font-semibold">{totals ? kcal(consumed) : current ? "—" : "…"} <span className="text-sm font-medium text-muted">kcal</span></span>
+            {remaining !== null && totals && (
+              <span className="text-[13px] text-muted dark:text-gray-400">{remaining >= 0 ? `Reste ${kcal(remaining)} kcal` : `${kcal(-remaining)} kcal au-dessus de l’objectif`}</span>
+            )}
+          </div>
+          <div className="h-2 rounded-full bg-warm-100 dark:bg-gray-800">
+            <div className={`h-2 rounded-full transition-[width] duration-700 ${remaining !== null && remaining < 0 ? "bg-accent-500" : "bg-primary-500"}`}
+              style={{ width: `${goal ? Math.min((consumed / goal) * 100, 100) : 0}%` }} />
+          </div>
+          {totals && (
+            <span className="font-numeric text-xs text-muted dark:text-gray-400">
+              Protéines {kcal(totals.protein)} g · Glucides {kcal(totals.carbs)} g · Lipides {kcal(totals.fat)} g
+            </span>
           )}
-        </div>
-        <div className="h-2 rounded-full bg-warm-100 dark:bg-gray-800">
-          <div className={`h-2 rounded-full transition-[width] duration-700 ${remaining !== null && remaining < 0 ? "bg-accent-500" : "bg-primary-500"}`}
-            style={{ width: `${goal ? Math.min((consumed / goal) * 100, 100) : 0}%` }} />
-        </div>
-        {totals && (
-          <span className="font-numeric text-xs text-muted dark:text-gray-400">
-            Protéines {kcal(totals.protein)} g · Glucides {kcal(totals.carbs)} g · Lipides {kcal(totals.fat)} g
-          </span>
-        )}
-      </section>
+        </section>
+      )}
 
       <div className="relative mt-4">
         <div className="flex h-[52px] items-center gap-2.5 rounded-full bg-white pl-4 pr-1.5 ring-[1.5px] ring-inset ring-warm-300 focus-within:ring-2 focus-within:ring-primary-500 dark:bg-gray-900 dark:ring-gray-700">
@@ -184,7 +205,17 @@ export function FoodJournal({ initialFood, initialDate }: { initialFood: Journal
         </div>
         {term.length >= 2 && (
           <div className="absolute inset-x-0 top-[58px] z-20 max-h-72 overflow-y-auto rounded-[20px] bg-white shadow-float dark:bg-gray-900">
-            {searched && matches.length === 0 ? (
+            {searchFailed ? (
+              <div role="alert" className="flex items-center justify-between gap-3 px-4 py-3">
+                <p className="text-sm">
+                  <span className="font-semibold">Catalogue indisponible.</span>{" "}
+                  <span className="text-muted dark:text-gray-400">La recherche n’a pas abouti : vérifiez la connexion, ou utilisez le scanner.</span>
+                </p>
+                <button type="button" onClick={retrySearch} className="h-9 shrink-0 rounded-full bg-white px-3.5 text-sm font-semibold ring-[1.5px] ring-inset ring-warm-300 dark:bg-gray-900 dark:ring-gray-700">
+                  Réessayer
+                </button>
+              </div>
+            ) : searched && matches.length === 0 ? (
               <p role="status" className="px-4 py-3.5 text-sm text-muted">Aucun aliment trouvé. Essayez le scanner.</p>
             ) : (
               <ul className="divide-y divide-warm-100 dark:divide-gray-800">
@@ -225,7 +256,7 @@ export function FoodJournal({ initialFood, initialDate }: { initialFood: Journal
             <button
               type="button"
               disabled={retrying}
-              onClick={() => { setRetrying(true); setRevision((n) => n + 1); }}
+              onClick={retryDay}
               className="mt-4 h-11 rounded-full bg-primary-500 px-6 text-[15px] font-semibold text-white disabled:opacity-60"
             >
               {retrying ? "Chargement…" : "Réessayer"}
