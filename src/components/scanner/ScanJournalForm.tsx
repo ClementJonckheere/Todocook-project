@@ -8,6 +8,9 @@ import { formatAmount } from "@/lib/package-size";
 import { unitLabel } from "@/lib/units";
 import { journalUnit } from "@/lib/food-journal";
 import { chipClass } from "@/components/scanner/ScanStockForm";
+import { StockCheckAlert } from "@/components/journal/StockCheckAlert";
+import { usePantryStock } from "@/components/journal/usePantryStock";
+import { stockSettled, WITHOUT_DEDUCTION_NOTE } from "@/lib/pantry-stock";
 
 /** Repas proposé selon l'heure (modifiable). */
 export function mealForHour(hour: number): MealType {
@@ -37,8 +40,10 @@ export function ScanJournalForm({ product, day, nutritionComplete, onDone }: {
 }) {
   const [gramsText, setGramsText] = useState("");
   const [meal, setMeal] = useState<MealType>("collation");
-  const [stock, setStock] = useState<{ quantity: number; unit: string } | null>(null);
+  const { check, retry } = usePantryStock(product.id, nutritionComplete);
+  const stock = check.status === "ready" ? check.line : null;
   const [fromPantry, setFromPantry] = useState(true);
+  const [withoutDeduction, setWithoutDeduction] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   // Clé d'idempotence : un nouvel envoi après une coupure réseau ne crée pas de doublon
@@ -50,20 +55,6 @@ export function ScanJournalForm({ product, day, nutritionComplete, onDone }: {
     return () => clearTimeout(timer);
   }, []);
 
-  // Le produit est-il au frais dans le garde-manger ?
-  useEffect(() => {
-    let active = true;
-    fetch(apiUrl("/api/pantry"))
-      .then((res) => (res.ok ? res.json() : []))
-      .then((items: { ingredient_id: number; quantity: number; unit: string; storage?: string }[]) => {
-        if (!active || !Array.isArray(items)) return;
-        const line = items.find((item) => item.ingredient_id === product.id && (item.storage ?? "frais") === "frais" && Number(item.quantity) > 0);
-        setStock(line ? { quantity: Number(line.quantity), unit: line.unit } : null);
-      })
-      .catch(() => undefined);
-    return () => { active = false; };
-  }, [product.id]);
-
   const parsed = Number(gramsText.replace(",", "."));
   const grams = Number.isFinite(parsed) && parsed > 0 && parsed <= 10000 ? parsed : 0;
   const step = (change: number) => setGramsText(String(Math.min(10000, Math.max(10, Math.round(grams + change)))));
@@ -73,7 +64,7 @@ export function ScanJournalForm({ product, day, nutritionComplete, onDone }: {
   const delta = drink ? 50 : 10;
 
   const submit = async () => {
-    if (!grams) return;
+    if (!grams || !stockSettled(check, withoutDeduction)) return;
     setBusy(true);
     setError("");
     if (!entryKey.current) entryKey.current = crypto.randomUUID();
@@ -85,7 +76,7 @@ export function ScanJournalForm({ product, day, nutritionComplete, onDone }: {
       });
       const data = await res.json().catch(() => ({}));
       if (!res.ok) throw new Error(data.error || data.errors?.[0]?.message || "Ajout impossible.");
-      onDone([`${formatAmount(grams)} ${unit} de ${product.name} ajoutés au journal (${MEAL_LABELS[meal].toLowerCase()}).`, journalPantryMessage(data.pantry)].filter(Boolean).join(" "));
+      onDone([`${formatAmount(grams)} ${unit} de ${product.name} ajoutés au journal (${MEAL_LABELS[meal].toLowerCase()}).`, journalPantryMessage(data.pantry), check.status === "error" ? WITHOUT_DEDUCTION_NOTE : ""].filter(Boolean).join(" "));
     } catch (err) {
       setError(err instanceof Error ? err.message : "Ajout impossible.");
     } finally {
@@ -135,9 +126,10 @@ export function ScanJournalForm({ product, day, nutritionComplete, onDone }: {
           <span>Pris dans mon garde-manger <span className="text-muted">({formatAmount(stock.quantity)} {unitLabel(stock.unit, stock.quantity)} en stock)</span></span>
         </button>
       )}
+      {check.status === "error" && <StockCheckAlert withoutDeduction={withoutDeduction} onToggle={() => setWithoutDeduction(!withoutDeduction)} onRetry={() => { setWithoutDeduction(false); retry(); }} />}
       {error && <p role="alert" className="rounded-2xl bg-red-50 px-3.5 py-2.5 text-sm text-red-800 dark:bg-red-950/50 dark:text-red-200">{error}</p>}
-      <button type="button" disabled={!grams || busy} onClick={submit} className="h-14 rounded-full bg-primary-500 text-base font-semibold text-white transition active:scale-[0.98] disabled:opacity-50">
-        {grams ? (drink ? `J’ai bu ${formatAmount(grams)} ml` : `Ajouter ${formatAmount(grams)} g au journal`) : drink ? "Indiquez la quantité bue" : "Indiquez la quantité mangée"}
+      <button type="button" disabled={!grams || busy || !stockSettled(check, withoutDeduction)} onClick={submit} className="h-14 rounded-full bg-primary-500 text-base font-semibold text-white transition active:scale-[0.98] disabled:opacity-50">
+        {check.status === "loading" ? "Vérification du stock…" : grams ? (drink ? `J’ai bu ${formatAmount(grams)} ml` : `Ajouter ${formatAmount(grams)} g au journal`) : drink ? "Indiquez la quantité bue" : "Indiquez la quantité mangée"}
       </button>
     </div>
   );

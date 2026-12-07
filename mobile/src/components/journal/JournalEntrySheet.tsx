@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useState } from "react";
 import { View, Text, TextInput, Pressable, StyleSheet } from "react-native";
 import { Ionicons } from "@expo/vector-icons";
 import * as Haptics from "expo-haptics";
@@ -6,6 +6,9 @@ import { apiRequest, apiUrl } from "../../lib/api";
 import { journalPantryMessage, MEAL_LABELS, type MealType, type PantryMovement } from "../../lib/food-journal";
 import { BottomSheet } from "../ui/BottomSheet";
 import { decimalInput, sheetStyles, TONES } from "../pantry/PantryItemSheet";
+import { StockCheckAlert } from "./StockCheckAlert";
+import { usePantryStock } from "./usePantryStock";
+import { stockSettled, WITHOUT_DEDUCTION_NOTE } from "../../lib/pantry-stock";
 import { colors } from "../../theme/colors";
 import { fonts, numeric } from "../../theme/typography";
 
@@ -42,23 +45,13 @@ function EntryForm({ entry, onClose, onChanged }: { entry: JournalEntry; onClose
   const [gramsText, setGramsText] = useState(String(entry.grams).replace(".", ","));
   const [meal, setMeal] = useState<MealType>(entry.meal_type);
   const [fromPantry, setFromPantry] = useState(entry.from_pantry);
-  const [inStock, setInStock] = useState(entry.from_pantry);
+  // La case « garde-manger » n'est proposée que si l'aliment y est (ou en avait déjà été retiré)
+  const { check, retry } = usePantryStock(entry.ingredient_id, !entry.from_pantry);
+  const inStock = entry.from_pantry || (check.status === "ready" && check.line !== null);
+  const [withoutDeduction, setWithoutDeduction] = useState(false);
   const [confirmDelete, setConfirmDelete] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
-
-  // La case « garde-manger » n'est proposée que si l'aliment y est (ou en avait déjà été retiré)
-  useEffect(() => {
-    if (entry.from_pantry || entry.ingredient_id === null) return;
-    let active = true;
-    apiRequest(apiUrl("/api/pantry"))
-      .then((res) => (res.ok ? res.json() : []))
-      .then((items: { ingredient_id: number; quantity: number; storage?: string }[]) => {
-        if (active && Array.isArray(items)) setInStock(items.some((item) => item.ingredient_id === entry.ingredient_id && (item.storage ?? "frais") === "frais" && Number(item.quantity) > 0));
-      })
-      .catch(() => undefined);
-    return () => { active = false; };
-  }, [entry.ingredient_id, entry.from_pantry]);
 
   const parsed = Number(gramsText.replace(",", "."));
   const grams = Number.isFinite(parsed) && parsed > 0 && parsed <= 10000 ? parsed : 0;
@@ -66,6 +59,7 @@ function EntryForm({ entry, onClose, onChanged }: { entry: JournalEntry; onClose
   const delta = unit === "ml" ? 50 : 10;
   const step = (change: number) => setGramsText(String(Math.min(10000, Math.max(10, Math.round(grams + change)))));
   const changed = grams > 0 && (grams !== entry.grams || meal !== entry.meal_type || fromPantry !== entry.from_pantry);
+  const savable = changed && !busy && stockSettled(check, withoutDeduction);
 
   const run = async (path: string, init: RequestInit, success: (data: { pantry?: PantryMovement }) => string, removedId?: number) => {
     setBusy(true);
@@ -87,7 +81,7 @@ function EntryForm({ entry, onClose, onChanged }: { entry: JournalEntry; onClose
   const save = () => run(
     "/api/food-journal",
     { method: "PATCH", body: JSON.stringify({ id: entry.id, grams, meal_type: meal, ...(inStock ? { from_pantry: fromPantry } : {}) }) },
-    (data) => ["Saisie mise à jour.", journalPantryMessage(data.pantry)].filter(Boolean).join(" ")
+    (data) => ["Saisie mise à jour.", journalPantryMessage(data.pantry), check.status === "error" ? WITHOUT_DEDUCTION_NOTE : ""].filter(Boolean).join(" ")
   );
   const remove = () => run(
     `/api/food-journal?id=${entry.id}`,
@@ -144,8 +138,9 @@ function EntryForm({ entry, onClose, onChanged }: { entry: JournalEntry; onClose
         </Pressable>
       )}
 
+      {check.status === "error" && <StockCheckAlert withoutDeduction={withoutDeduction} onToggle={() => setWithoutDeduction(!withoutDeduction)} onRetry={() => { setWithoutDeduction(false); retry(); }} />}
       {error ? <Text accessibilityRole="alert" style={[s.notice, TONES.danger]}>{error}</Text> : null}
-      <Pressable disabled={!changed || busy} onPress={save} accessibilityRole="button" style={[s.primary, (!changed || busy) && s.disabled]}>
+      <Pressable disabled={!savable} onPress={save} accessibilityRole="button" style={[s.primary, !savable && s.disabled]}>
         <Text style={[s.primaryText, { fontSize: 16 }]}>Enregistrer</Text>
       </Pressable>
       {!confirmDelete ? (
