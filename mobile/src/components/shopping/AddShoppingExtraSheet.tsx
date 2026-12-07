@@ -4,7 +4,7 @@ import { Ionicons } from "@expo/vector-icons";
 import * as Haptics from "expo-haptics";
 import { apiRequest, apiUrl } from "../../lib/api";
 import { unitLabel } from "../../lib/units";
-import type { ShoppingExtra } from "../../lib/shopping-extras";
+import { newRequestId, readAddResponse, type AddOutcome, type ShoppingExtra } from "../../lib/shopping-extras";
 import { BottomSheet } from "../ui/BottomSheet";
 import { decimalInput, parseAmount, sheetStyles, TONES } from "../pantry/PantryItemSheet";
 import { colors } from "../../theme/colors";
@@ -24,16 +24,28 @@ const unitsFor = (ingredient: Ingredient) => {
   return base === "g" ? ["g", "kg"] : [base];
 };
 
+/** Ajout envoyé dont le résultat n'est pas encore confirmé : renvoyé tel quel, avec le même identifiant */
+interface PendingAdd {
+  id: string;
+  key: string;
+  body: Record<string, unknown>;
+  label: string;
+}
+
 /**
  * Ajout d'un article à la liste de courses de la semaine : un ingrédient du catalogue
  * (quantité facultative) ou un texte libre (« éponges »).
+ * Chaque ajout porte un identifiant, réutilisé quand on le renvoie : après une coupure, l'article
+ * est « à vérifier » et le renvoi ne peut pas l'ajouter deux fois.
  */
-export function AddShoppingExtraSheet({ open, week, onClose, onAdded }: {
+export function AddShoppingExtraSheet({ open, week, onClose, onAdded, onUnsure }: {
   open: boolean;
   /** Lundi de la semaine */
   week: string;
   onClose: () => void;
   onAdded: (extra: ShoppingExtra) => void;
+  /** Fermée sans savoir si le dernier ajout a été enregistré : la liste doit être rechargée */
+  onUnsure?: () => void;
 }) {
   const [query, setQuery] = useState("");
   const [results, setResults] = useState<{ query: string; items: Ingredient[] }>({ query: "", items: [] });
@@ -42,6 +54,8 @@ export function AddShoppingExtraSheet({ open, week, onClose, onAdded }: {
   const [unit, setUnit] = useState("g");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
+  const [pending, setPending] = useState<PendingAdd | null>(null);
+  const [unsure, setUnsure] = useState(false);
 
   const term = query.trim();
   useEffect(() => {
@@ -62,8 +76,10 @@ export function AddShoppingExtraSheet({ open, week, onClose, onAdded }: {
   const hasQuantity = amount.trim() !== "";
   const validQuantity = !hasQuantity || (Number.isFinite(quantity) && quantity > 0 && quantity <= 100000);
 
+  const reset = () => { setSelected(null); setAmount(""); setError(""); setQuery(""); setPending(null); setUnsure(false); };
   const close = () => {
-    setSelected(null); setAmount(""); setError(""); setQuery("");
+    if (unsure) onUnsure?.();
+    reset();
     onClose();
   };
 
@@ -74,34 +90,59 @@ export function AddShoppingExtraSheet({ open, week, onClose, onAdded }: {
     setError("");
   };
 
-  const save = async (body: Record<string, unknown>) => {
+  // Le même ajout renvoyé garde son identifiant : le serveur ne l'applique qu'une fois
+  const save = async (body: Record<string, unknown>, label: string) => {
+    const key = JSON.stringify({ week, ...body });
+    const attempt = pending?.key === key ? pending : { id: newRequestId(), key, body, label };
+    setPending(attempt);
     setBusy(true);
     setError("");
+    let outcome: AddOutcome;
     try {
       const res = await apiRequest(apiUrl("/api/shopping-list/extras"), {
         method: "POST",
-        body: JSON.stringify({ week, ...body }),
+        body: JSON.stringify({ week, ...body, request_id: attempt.id }),
       });
-      const data = await res.json().catch(() => ({}));
-      if (!res.ok || typeof data?.id !== "number") throw new Error(data?.error || data?.errors?.[0]?.message || "Ajout impossible.");
+      outcome = await readAddResponse(res);
+    } catch {
+      outcome = { kind: "unsure" };
+    }
+    setBusy(false);
+    if (outcome.kind === "saved") {
       Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success).catch(() => undefined);
-      onAdded(data as ShoppingExtra);
-      close();
-    } catch (err) {
-      setError(err instanceof TypeError ? "Connexion interrompue : l’article n’a pas été ajouté." : err instanceof Error ? err.message : "Ajout impossible.");
-    } finally {
-      setBusy(false);
+      onAdded(outcome.extra);
+      reset();
+      onClose();
+    } else if (outcome.kind === "refused") {
+      setUnsure(false);
+      setError(outcome.message);
+    } else {
+      setUnsure(true);
     }
   };
 
   const addIngredient = () => {
     if (!selected || !validQuantity) return;
-    save({ ingredient_id: selected.id, ...(hasQuantity ? { quantity, unit } : {}) });
+    save({ ingredient_id: selected.id, ...(hasQuantity ? { quantity, unit } : {}) },
+      hasQuantity ? `${quantity.toLocaleString("fr-FR")} ${unitLabel(unit, quantity)} de ${selected.name}` : selected.name);
   };
 
   return (
-    <BottomSheet open={open} title={selected ? selected.name : "Ajouter à la liste"} onClose={close}>
-      {!selected ? (
+    <BottomSheet open={open} title={unsure ? "Ajout à vérifier" : selected ? selected.name : "Ajouter à la liste"} onClose={close}>
+      {unsure && pending ? (
+        <View style={s.form}>
+          <View accessibilityRole="alert" style={[s.unsure, { backgroundColor: TONES.warning.backgroundColor }]}>
+            <Ionicons name="alert-circle-outline" size={20} color={TONES.warning.color} />
+            <Text style={[s.unsureText, { color: TONES.warning.color }]}>
+              La connexion a été coupée avant la réponse : <Text style={{ fontFamily: fonts.semibold }}>« {pending.label} »</Text> a peut-être déjà été ajouté.
+              Vérifiez l’ajout : s’il est déjà enregistré, il ne sera pas compté deux fois.
+            </Text>
+          </View>
+          <Pressable disabled={busy} onPress={() => save(pending.body, pending.label)} accessibilityRole="button" style={[s.primary, { height: 48 }, busy && s.disabled]}>
+            <Text style={[s.primaryText, { fontSize: 15 }]}>{busy ? "Vérification…" : "Vérifier l’ajout"}</Text>
+          </Pressable>
+        </View>
+      ) : !selected ? (
         <View style={s.form}>
           <View style={s.search}>
             <Ionicons name="search" size={18} color={colors.muted} />
@@ -115,11 +156,11 @@ export function AddShoppingExtraSheet({ open, week, onClose, onAdded }: {
               style={s.searchInput}
               autoFocus
               returnKeyType="done"
-              onSubmitEditing={() => { if (term && !busy) save({ name: term }); }}
+              onSubmitEditing={() => { if (term && !busy) save({ name: term }, term); }}
             />
           </View>
           {term ? (
-            <Pressable disabled={busy} onPress={() => save({ name: term })} accessibilityRole="button" style={[s.free, busy && s.disabled]}>
+            <Pressable disabled={busy} onPress={() => save({ name: term }, term)} accessibilityRole="button" style={[s.free, busy && s.disabled]}>
               <Ionicons name="add" size={20} color={colors.primary[700]} />
               <Text style={s.freeText}>Ajouter « {term} »</Text>
             </Pressable>
@@ -196,4 +237,6 @@ const s = StyleSheet.create({
   result: { minHeight: 52, justifyContent: "center", paddingVertical: 6 },
   resultBorder: { borderTopWidth: 1, borderTopColor: colors.warm[100] },
   resultName: { fontFamily: fonts.semibold, fontSize: 15, color: colors.ink },
+  unsure: { flexDirection: "row", gap: 12, borderRadius: 16, paddingHorizontal: 16, paddingVertical: 14 },
+  unsureText: { flex: 1, fontFamily: fonts.regular, fontSize: 14, lineHeight: 20 },
 });

@@ -382,6 +382,8 @@ export const shoppingExtraCreateSchema = z.object({
   name: optionalText(100).transform((value) => value || undefined),
   quantity: extraQuantity.optional(),
   unit: optionalText(20).transform((value) => value || undefined),
+  /** Identifiant de l'ajout, réutilisé par l'application quand elle réessaie après une coupure */
+  request_id: z.uuid({ error: "Identifiant d'ajout invalide" }).optional(),
 }).refine((value) => value.ingredient_id !== undefined || value.name !== undefined, { message: "Choisissez un ingrédient ou saisissez un article", path: ["name"] });
 /**
  * Coche, quantité (null : sans quantité) et unité (null ou "" : sans unité ; absente : inchangée).
