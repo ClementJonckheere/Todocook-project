@@ -38,7 +38,9 @@ export function AddShoppingExtraSheet({ open, week, onClose, onAdded }: {
   onAdded: (extra: ShoppingExtra) => void;
 }) {
   const [query, setQuery] = useState("");
-  const [results, setResults] = useState<{ query: string; items: Ingredient[] }>({ query: "", items: [] });
+  // failed : la recherche a échoué (panne, coupure) : ce n'est pas un catalogue vide
+  const [results, setResults] = useState<{ query: string; items: Ingredient[]; failed: boolean }>({ query: "", items: [], failed: false });
+  const [searchAttempt, setSearchAttempt] = useState(0);
   const [selected, setSelected] = useState<Ingredient | null>(null);
   const [amount, setAmount] = useState("");
   const [unit, setUnit] = useState("g");
@@ -48,19 +50,26 @@ export function AddShoppingExtraSheet({ open, week, onClose, onAdded }: {
   const term = query.trim();
   useEffect(() => {
     if (term.length < 2) return;
+    let active = true;
     const timer = setTimeout(async () => {
       try {
         const res = await fetch(apiUrl(`/api/ingredients?search=${encodeURIComponent(term)}`));
-        const data = await res.json();
-        setResults({ query: term, items: Array.isArray(data) ? data.slice(0, 20) : [] });
+        const data = await res.json().catch(() => null);
+        if (!res.ok || !Array.isArray(data)) throw new Error("Catalogue indisponible");
+        if (active) setResults({ query: term, items: data.slice(0, 20), failed: false });
       } catch {
-        setResults({ query: term, items: [] });
+        if (active) setResults({ query: term, items: [], failed: true });
       }
     }, 250);
-    return () => clearTimeout(timer);
-  }, [term]);
-  const items = term.length >= 2 && results.query === term ? results.items : [];
+    return () => { active = false; clearTimeout(timer); };
+  }, [term, searchAttempt]);
   const searched = term.length >= 2 && results.query === term;
+  const searchFailed = searched && results.failed;
+  const items = searched ? results.items : [];
+  const retrySearch = () => {
+    setResults({ query: "", items: [], failed: false });
+    setSearchAttempt((n) => n + 1);
+  };
 
   const quantity = Number(amount.replace(",", "."));
   const hasQuantity = amount.trim() !== "";
@@ -127,7 +136,17 @@ export function AddShoppingExtraSheet({ open, week, onClose, onAdded }: {
           )}
           {error && <p role="alert" className="rounded-2xl bg-red-50 px-3.5 py-2.5 text-sm text-red-800 dark:bg-red-950/50 dark:text-red-200">{error}</p>}
           {items.length > 0 && <p className="px-1 text-xs font-semibold uppercase tracking-wide text-muted">Dans le catalogue</p>}
-          {searched && items.length === 0 && <p role="status" className="px-1 text-sm text-muted">Aucun ingrédient du catalogue : ajoutez-le tel quel.</p>}
+          {searchFailed ? (
+            <div role="alert" className="flex items-center justify-between gap-3 rounded-2xl bg-warm-50 px-4 py-3 dark:bg-gray-800">
+              <p className="text-sm">
+                <span className="font-semibold">Catalogue indisponible.</span>{" "}
+                <span className="text-muted dark:text-gray-400">Vous pouvez quand même l’ajouter tel quel.</span>
+              </p>
+              <button type="button" onClick={retrySearch} className="h-9 shrink-0 rounded-full bg-white px-3.5 text-sm font-semibold ring-[1.5px] ring-inset ring-warm-300 dark:bg-gray-900 dark:ring-gray-700">
+                Réessayer
+              </button>
+            </div>
+          ) : searched && items.length === 0 && <p role="status" className="px-1 text-sm text-muted">Aucun ingrédient du catalogue : ajoutez-le tel quel.</p>}
           <ul className="divide-y divide-warm-100 dark:divide-gray-800">
             {items.map((ingredient) => (
               <li key={ingredient.id}>

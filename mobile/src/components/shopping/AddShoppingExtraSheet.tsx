@@ -36,7 +36,9 @@ export function AddShoppingExtraSheet({ open, week, onClose, onAdded }: {
   onAdded: (extra: ShoppingExtra) => void;
 }) {
   const [query, setQuery] = useState("");
-  const [results, setResults] = useState<{ query: string; items: Ingredient[] }>({ query: "", items: [] });
+  // failed : la recherche a échoué (panne, coupure) : ce n'est pas un catalogue vide
+  const [results, setResults] = useState<{ query: string; items: Ingredient[]; failed: boolean }>({ query: "", items: [], failed: false });
+  const [searchAttempt, setSearchAttempt] = useState(0);
   const [selected, setSelected] = useState<Ingredient | null>(null);
   const [amount, setAmount] = useState("");
   const [unit, setUnit] = useState("g");
@@ -49,14 +51,22 @@ export function AddShoppingExtraSheet({ open, week, onClose, onAdded }: {
     let active = true;
     const timer = setTimeout(() => {
       apiRequest(apiUrl(`/api/ingredients?search=${encodeURIComponent(term)}`))
-        .then((res) => (res.ok ? res.json() : []))
-        .then((data) => { if (active) setResults({ query: term, items: Array.isArray(data) ? data.slice(0, 20) : [] }); })
-        .catch(() => { if (active) setResults({ query: term, items: [] }); });
+        .then(async (res) => {
+          const data = await res.json().catch(() => null);
+          if (!res.ok || !Array.isArray(data)) throw new Error("Catalogue indisponible");
+          if (active) setResults({ query: term, items: data.slice(0, 20), failed: false });
+        })
+        .catch(() => { if (active) setResults({ query: term, items: [], failed: true }); });
     }, 250);
     return () => { active = false; clearTimeout(timer); };
-  }, [term]);
+  }, [term, searchAttempt]);
   const searched = term.length >= 2 && results.query === term;
+  const searchFailed = searched && results.failed;
   const items = searched ? results.items : [];
+  const retrySearch = () => {
+    setResults({ query: "", items: [], failed: false });
+    setSearchAttempt((n) => n + 1);
+  };
 
   const quantity = parseAmount(amount);
   const hasQuantity = amount.trim() !== "";
@@ -126,7 +136,16 @@ export function AddShoppingExtraSheet({ open, week, onClose, onAdded }: {
           ) : null}
           {error ? <Text accessibilityRole="alert" style={[s.notice, TONES.danger]}>{error}</Text> : null}
           {items.length > 0 && <Text style={s.section}>DANS LE CATALOGUE</Text>}
-          {searched && items.length === 0 && <Text accessibilityLiveRegion="polite" style={s.muted}>Aucun ingrédient du catalogue : ajoutez-le tel quel.</Text>}
+          {searchFailed ? (
+            <View accessibilityRole="alert" style={s.unavailable}>
+              <Text style={s.unavailableText}>
+                <Text style={{ fontFamily: fonts.semibold, color: colors.ink }}>Catalogue indisponible.</Text> Vous pouvez quand même l’ajouter tel quel.
+              </Text>
+              <Pressable onPress={retrySearch} accessibilityRole="button" style={s.retry}>
+                <Text style={s.retryText}>Réessayer</Text>
+              </Pressable>
+            </View>
+          ) : searched && items.length === 0 ? <Text accessibilityLiveRegion="polite" style={s.muted}>Aucun ingrédient du catalogue : ajoutez-le tel quel.</Text> : null}
           <View>
             {items.map((ingredient, index) => (
               <Pressable key={ingredient.id} onPress={() => pick(ingredient)} accessibilityRole="button" style={[s.result, index > 0 && s.resultBorder]}>
@@ -196,4 +215,8 @@ const s = StyleSheet.create({
   result: { minHeight: 52, justifyContent: "center", paddingVertical: 6 },
   resultBorder: { borderTopWidth: 1, borderTopColor: colors.warm[100] },
   resultName: { fontFamily: fonts.semibold, fontSize: 15, color: colors.ink },
+  unavailable: { flexDirection: "row", alignItems: "center", gap: 12, borderRadius: 16, backgroundColor: colors.warm[50], paddingHorizontal: 16, paddingVertical: 12 },
+  unavailableText: { flex: 1, fontFamily: fonts.regular, fontSize: 14, lineHeight: 20, color: colors.muted },
+  retry: { height: 36, borderRadius: 999, borderWidth: 1.5, borderColor: colors.warm[300], backgroundColor: colors.white, justifyContent: "center", paddingHorizontal: 14 },
+  retryText: { fontFamily: fonts.semibold, fontSize: 14, color: colors.ink },
 });
