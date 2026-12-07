@@ -2,7 +2,7 @@
 
 import { useCallback, useEffect, useState } from "react";
 import Link from "next/link";
-import { CalendarDays, ChevronLeft, ChevronRight, ScanBarcode, Search, X } from "lucide-react";
+import { CalendarDays, ChevronLeft, ChevronRight, History, ScanBarcode, Search, X } from "lucide-react";
 import { addDays, format, parseISO } from "date-fns";
 import { fr } from "date-fns/locale";
 import { apiUrl } from "@/lib/api";
@@ -11,6 +11,9 @@ import { useToday } from "@/lib/use-today";
 import { capitalize } from "@/lib/units";
 import { AddFoodSheet, type JournalFood } from "@/components/journal/AddFoodSheet";
 import { JournalEntrySheet, type JournalEntry } from "@/components/journal/JournalEntrySheet";
+import { RepeatMealSheet } from "@/components/journal/RepeatMealSheet";
+import { mealForHour } from "@/components/scanner/ScanJournalForm";
+import { lastMealSummary, repeatTitle, type LastMeal } from "@/lib/repeat-meal";
 import { Toast } from "@/components/ui/Toast";
 
 interface ConsumedMeal {
@@ -57,6 +60,10 @@ export function FoodJournal({ initialFood, initialDate }: { initialFood: Journal
   const [adding, setAdding] = useState<JournalFood | null>(initialFood);
   const [editing, setEditing] = useState<JournalEntry | null>(null);
   const [toast, setToast] = useState<string | null>(null);
+  // « Reprendre mon dernier repas » : repas suggéré selon l'heure, dernier repas de ce type avant le jour affiché
+  const [suggestedMeal, setSuggestedMeal] = useState<MealType | null>(null);
+  const [lastMeal, setLastMeal] = useState<LastMeal | null>(null);
+  const [repeating, setRepeating] = useState<LastMeal | null>(null);
   const dismissToast = useCallback(() => setToast(null), []);
 
   useEffect(() => {
@@ -92,6 +99,21 @@ export function FoodJournal({ initialFood, initialDate }: { initialFood: Journal
     return () => { active = false; };
   }, [revision]);
 
+  // Heure lue après l'affichage (pas pendant le rendu serveur)
+  useEffect(() => {
+    const timer = setTimeout(() => setSuggestedMeal(mealForHour(new Date().getHours())), 0);
+    return () => clearTimeout(timer);
+  }, []);
+  useEffect(() => {
+    if (!suggestedMeal) return;
+    let active = true;
+    fetch(apiUrl(`/api/food-journal/repeat?meal_type=${suggestedMeal}&before=${day}`))
+      .then((res) => (res.ok ? res.json() : null))
+      .then((found: LastMeal | null) => { if (active) setLastMeal(found && Array.isArray(found.items) && found.items.length ? found : null); })
+      .catch(() => { if (active) setLastMeal(null); });
+    return () => { active = false; };
+  }, [suggestedMeal, day, revision]);
+
   const term = search.trim();
   useEffect(() => {
     if (term.length < 2) return;
@@ -122,6 +144,10 @@ export function FoodJournal({ initialFood, initialDate }: { initialFood: Journal
   const consumed = totals?.calories ?? 0;
   const remaining = goal ? goal - consumed : null;
   const dayTitle = day === today ? "Aujourd’hui" : day === iso(addDays(parseISO(today), -1)) ? "Hier" : capitalize(format(parseISO(day), "EEEE d MMMM", { locale: fr }));
+  // Proposé tant que ce repas n'est pas encore noté pour le jour affiché
+  const showRepeat = !!current && !current.failed && !!lastMeal && lastMeal.meal_type === suggestedMeal
+    && !current.entries.some((entry) => entry.meal_type === lastMeal.meal_type)
+    && !current.meals.some((meal) => meal.meal_type === lastMeal.meal_type);
   const sections = MEAL_ORDER.map((meal) => {
     const meals = (current?.meals ?? []).filter((item) => item.meal_type === meal);
     const entries = (current?.entries ?? []).filter((item) => item.meal_type === meal);
@@ -215,6 +241,20 @@ export function FoodJournal({ initialFood, initialDate }: { initialFood: Journal
         </div>
       )}
 
+      {showRepeat && lastMeal && (
+        <button type="button" onClick={() => setRepeating(lastMeal)}
+          className="mt-4 flex w-full items-center gap-3 rounded-card bg-white px-4 py-3.5 text-left transition active:scale-[0.99] dark:bg-gray-900">
+          <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-primary-100 text-primary-700 dark:bg-primary-900/40 dark:text-primary-100">
+            <History size={18} aria-hidden="true" />
+          </span>
+          <span className="flex min-w-0 flex-1 flex-col gap-0.5">
+            <span className="text-[15px] font-semibold">{repeatTitle(lastMeal.meal_type)}</span>
+            <span className="truncate text-[13px] text-muted dark:text-gray-400">{lastMealSummary(lastMeal.items)}</span>
+          </span>
+          <ChevronRight size={18} className="shrink-0 text-muted" aria-hidden="true" />
+        </button>
+      )}
+
       <div className="mt-5 flex flex-col gap-5">
         {!current ? (
           [0, 1].map((i) => <div key={i} aria-hidden="true" className="h-24 animate-shimmer rounded-[20px] bg-white dark:bg-gray-900" />)
@@ -276,6 +316,7 @@ export function FoodJournal({ initialFood, initialDate }: { initialFood: Journal
       </div>
 
       <AddFoodSheet food={adding} day={day} onClose={() => setAdding(null)} onAdded={(message) => changed(message)} />
+      <RepeatMealSheet meal={repeating} day={day} onClose={() => setRepeating(null)} onAdded={(message) => changed(message)} />
       <JournalEntrySheet entry={editing} onClose={() => setEditing(null)} onChanged={changed} />
       <Toast message={toast} onDismiss={dismissToast} />
     </div>

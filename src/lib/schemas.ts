@@ -342,6 +342,23 @@ export const foodJournalCreateSchema = z.object({
   from_pantry: z.boolean({ error: "from_pantry doit être un booléen" }).optional(),
 });
 
+/** « Reprendre mon dernier repas » : dernier repas de ce type avant `before` (le jour affiché). */
+export const repeatMealQuerySchema = z.object({ meal_type: mealType, before: isoDate });
+
+/** Plusieurs aliments ajoutés au même repas en un geste ; chacun garde sa clé d'idempotence. */
+export const repeatMealCreateSchema = z.object({
+  date: isoDate,
+  meal_type: mealType,
+  /** Retirer du garde-manger ce qui y est au frais (le serveur vérifie le stock lui-même). */
+  from_pantry: z.boolean({ error: "from_pantry doit être un booléen" }),
+  items: z.array(z.object({
+    ingredient_id: id,
+    grams: z.number({ error: "Quantité requise" }).positive("La quantité doit être positive").max(10000, "10 000 maximum"),
+    unit: z.enum(["g", "ml"], { error: "Unité invalide" }).optional(),
+    entry_key: z.uuid("Clé de saisie invalide"),
+  })).min(1, "Choisissez au moins un aliment").max(20, "20 aliments maximum"),
+});
+
 export const foodJournalUpdateSchema = z.object({
   id,
   grams: z.number({ error: "Quantité requise" }).positive("La quantité doit être positive").max(10000, "10 000 maximum"),

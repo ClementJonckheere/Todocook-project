@@ -12,6 +12,9 @@ import { useToday } from "../../src/lib/use-today";
 import { capitalize } from "../../src/lib/units";
 import { AddFoodSheet, type JournalFood } from "../../src/components/journal/AddFoodSheet";
 import { JournalEntrySheet, type JournalEntry } from "../../src/components/journal/JournalEntrySheet";
+import { RepeatMealSheet } from "../../src/components/journal/RepeatMealSheet";
+import { mealForHour } from "../../src/components/scanner/ScanJournalForm";
+import { lastMealSummary, repeatTitle, type LastMeal } from "../../src/lib/repeat-meal";
 import { Toast } from "../../src/components/ui/Toast";
 import { colors } from "../../src/theme/colors";
 import { fonts, numeric } from "../../src/theme/typography";
@@ -73,6 +76,10 @@ export default function JournalAlimentaireScreen() {
   const [editing, setEditing] = useState<JournalEntry | null>(null);
   const [toast, setToast] = useState<string | null>(null);
   const dismissToast = useCallback(() => setToast(null), []);
+  // « Reprendre mon dernier repas » : repas suggéré selon l'heure, dernier repas de ce type avant le jour affiché
+  const suggestedMeal = mealForHour(new Date().getHours());
+  const [lastMeal, setLastMeal] = useState<LastMeal | null>(null);
+  const [repeating, setRepeating] = useState<LastMeal | null>(null);
 
   useEffect(() => {
     let active = true;
@@ -108,6 +115,15 @@ export default function JournalAlimentaireScreen() {
     return () => { active = false; };
   }, [revision]);
 
+  useEffect(() => {
+    let active = true;
+    apiRequest(apiUrl(`/api/food-journal/repeat?meal_type=${suggestedMeal}&before=${day}`))
+      .then((res) => (res.ok ? res.json() : null))
+      .then((found: LastMeal | null) => { if (active) setLastMeal(found && Array.isArray(found.items) && found.items.length ? found : null); })
+      .catch(() => { if (active) setLastMeal(null); });
+    return () => { active = false; };
+  }, [suggestedMeal, day, revision]);
+
   // Recharge en revenant sur l'onglet (produit scanné, repas mangé dans le planning…)
   useFocusEffect(reload);
 
@@ -140,6 +156,10 @@ export default function JournalAlimentaireScreen() {
   const remaining = goal ? goal - consumed : null;
   const yesterday = iso(addDays(parseISO(today), -1));
   const dayTitle = day === today ? "Aujourd’hui" : day === yesterday ? "Hier" : capitalize(format(parseISO(day), "EEEE d", { locale: fr }));
+  // Proposé tant que ce repas n'est pas encore noté pour le jour affiché
+  const showRepeat = !!current && !current.failed && !!lastMeal && lastMeal.meal_type === suggestedMeal
+    && !current.entries.some((entry) => entry.meal_type === lastMeal.meal_type)
+    && !current.meals.some((meal) => meal.meal_type === lastMeal.meal_type);
   const sections = MEAL_ORDER.map((meal) => {
     const meals = (current?.meals ?? []).filter((item) => item.meal_type === meal);
     const entries = (current?.entries ?? []).filter((item) => item.meal_type === meal);
@@ -257,6 +277,17 @@ export default function JournalAlimentaireScreen() {
           </ScrollView>
         )}
 
+        {showRepeat && lastMeal && term.length < 2 ? (
+          <Pressable onPress={() => setRepeating(lastMeal)} accessibilityRole="button" style={({ pressed }) => [s.repeat, pressed && { transform: [{ scale: 0.99 }] }]}>
+            <View style={s.repeatIcon}><Ionicons name="time-outline" size={18} color={colors.primary[700]} /></View>
+            <View style={{ flex: 1, minWidth: 0, gap: 2 }}>
+              <Text style={s.rowName}>{repeatTitle(lastMeal.meal_type)}</Text>
+              <Text numberOfLines={1} style={s.subtitle}>{lastMealSummary(lastMeal.items)}</Text>
+            </View>
+            <Ionicons name="chevron-forward" size={18} color={colors.muted} />
+          </Pressable>
+        ) : null}
+
         {!current ? (
           <View style={{ gap: 8 }} accessibilityLabel="Chargement">
             {[0, 1].map((i) => <View key={i} style={s.skeleton} />)}
@@ -321,6 +352,7 @@ export default function JournalAlimentaireScreen() {
         )}
       </ScrollView>
 
+      <RepeatMealSheet meal={repeating} day={day} onClose={() => setRepeating(null)} onAdded={(message) => changed(message)} />
       <AddFoodSheet food={adding} day={day} onClose={() => setAdding(null)} onAdded={(message) => changed(message)} />
       <JournalEntrySheet entry={editing} onClose={() => setEditing(null)} onChanged={changed} />
       <Toast message={toast} onDismiss={dismissToast} />
@@ -352,6 +384,8 @@ const s = StyleSheet.create({
   recent: { paddingHorizontal: 20, gap: 8, alignItems: "center" },
   recentChip: { height: 36, borderRadius: 999, backgroundColor: colors.white, paddingHorizontal: 14, justifyContent: "center" },
   recentText: { fontFamily: fonts.medium, fontSize: 13, color: colors.ink },
+  repeat: { backgroundColor: colors.white, borderRadius: 24, paddingHorizontal: 16, paddingVertical: 14, flexDirection: "row", alignItems: "center", gap: 12 },
+  repeatIcon: { width: 40, height: 40, borderRadius: 20, backgroundColor: colors.primary[100], alignItems: "center", justifyContent: "center" },
   skeleton: { height: 96, borderRadius: 20, backgroundColor: colors.white, opacity: 0.7 },
   empty: { backgroundColor: colors.white, borderRadius: 24, padding: 24, alignItems: "center", gap: 4 },
   retry: { marginTop: 10, height: 44, borderRadius: 999, backgroundColor: colors.primary[500], paddingHorizontal: 22, justifyContent: "center" },
