@@ -17,18 +17,18 @@ describeDb("liste de courses : coches enregistrées des ingrédients calculés",
     const riz = await createIngredient({ name: "Riz coché", unit: "g" });
     const checked = await put({ ingredient_id: riz.id, unit: "g", quantity: 300, checked: true });
     expect(checked.status).toBe(200);
-    expect((await list()).body).toEqual([{ ingredient_id: riz.id, unit: "g", quantity: 300 }]);
+    expect((await list()).body).toEqual([{ ingredient_id: riz.id, unit: "g", quantity: 300, stored: false }]);
 
     // Recocher met à jour la quantité, sans doublon
     await put({ ingredient_id: riz.id, unit: "g", quantity: 450, checked: true });
-    expect((await list()).body).toEqual([{ ingredient_id: riz.id, unit: "g", quantity: 450 }]);
+    expect((await list()).body).toEqual([{ ingredient_id: riz.id, unit: "g", quantity: 450, stored: false }]);
 
     // Une autre unité du même ingrédient est une ligne distincte
     await put({ ingredient_id: riz.id, unit: "paquet", quantity: 1, checked: true });
     expect((await list()).body).toHaveLength(2);
 
     expect((await put({ ingredient_id: riz.id, unit: "g", quantity: 450, checked: false })).status).toBe(200);
-    expect((await list()).body).toEqual([{ ingredient_id: riz.id, unit: "paquet", quantity: 1 }]);
+    expect((await list()).body).toEqual([{ ingredient_id: riz.id, unit: "paquet", quantity: 1, stored: false }]);
     // Décocher ce qui ne l'est pas n'est pas une erreur
     expect((await put({ ingredient_id: riz.id, unit: "g", quantity: 450, checked: false })).status).toBe(200);
   });

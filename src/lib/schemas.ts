@@ -429,3 +429,20 @@ export const resetPasswordSchema = z.object({
   token: z.string({ error: "Lien invalide" }).regex(/^[A-Za-z0-9_-]{20,200}$/, "Lien invalide ou expiré"),
   password: newPassword,
 });
+
+/** « Ranger mes courses » : quantité réellement achetée, unité, date et rangement de chaque article coché */
+const putAwayFields = {
+  quantity: z.number({ error: "Quantité invalide" }).positive("La quantité doit être positive").max(100000, "Quantité trop grande"),
+  unit: requiredText(20, "L'unité"),
+  expires_at: expiryDate.optional(),
+  storage: z.enum(["frais", "congelateur"], { error: "Rangement invalide" }),
+};
+export const putAwaySchema = z.object({
+  week: weekStart,
+  items: z.array(z.discriminatedUnion("source", [
+    /** Ingrédient calculé de la liste, désigné par sa coche (ingrédient + unité de la liste) */
+    z.object({ source: z.literal("check"), ingredient_id: id, list_unit: requiredText(20, "L'unité de la liste"), ...putAwayFields }),
+    /** Article ajouté à la main (ingrédient du catalogue) */
+    z.object({ source: z.literal("extra"), extra_id: id, ...putAwayFields }),
+  ], { error: "Article invalide" })).min(1, "Aucun article à ranger").max(100, "Trop d'articles"),
+});
