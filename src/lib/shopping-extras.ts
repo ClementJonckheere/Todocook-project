@@ -10,9 +10,12 @@ export interface ShoppingExtra {
   checked: boolean;
   /** Rangé au garde-manger (« Ranger mes courses ») */
   stored: boolean;
+  /** Unité du catalogue de l'ingrédient (null pour un texte libre) : proposée au rangement d'un article sans quantité */
+  ingredient_unit: string | null;
 }
 
-export const EXTRA_COLUMNS = `id, to_char(week_start, 'YYYY-MM-DD') AS week, ingredient_id, name, quantity, unit, checked, stored_at IS NOT NULL AS stored`;
+export const EXTRA_COLUMNS = `id, to_char(week_start, 'YYYY-MM-DD') AS week, ingredient_id, name, quantity, unit, checked, stored_at IS NOT NULL AS stored,
+  (SELECT i.unit FROM ingredients i WHERE i.id = shopping_extras.ingredient_id) AS ingredient_unit`;
 
 /** Quantité lisible : « 500 g », « 2 », ou rien */
 export function extraQuantityLabel(extra: Pick<ShoppingExtra, "quantity" | "unit">): string {

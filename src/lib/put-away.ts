@@ -20,14 +20,15 @@ interface ListItem {
 }
 
 /**
- * Articles cochés et pas encore rangés : les ingrédients calculés de la liste, et les articles
+ * Articles cochés à ranger : les ingrédients calculés de la liste (leur coche disparaît une fois
+ * rangés), et les articles
  * ajoutés à la main qui viennent du catalogue (un texte libre comme « éponges » ne se range pas).
  */
 export function putAwayCandidates(items: ListItem[], checks: ShoppingCheck[], extras: ShoppingExtra[]): PutAwayCandidate[] {
   const fromList = items.flatMap((item) => {
     if (!isItemChecked(item, checks)) return [];
     const check = checks.find((other) => other.ingredient_id === item.id && other.unit === item.unit);
-    if (!check || check.stored) return [];
+    if (!check) return [];
     return [{
       key: `check-${item.id}-${item.unit}`,
       name: item.name,
@@ -42,7 +43,8 @@ export function putAwayCandidates(items: ListItem[], checks: ShoppingCheck[], ex
       key: `extra-${extra.id}`,
       name: extra.name,
       quantity: extra.quantity,
-      unit: extra.unit ?? "g",
+      // Sans quantité saisie, l'article n'a pas d'unité : celle du catalogue (« pièce » pour des œufs)
+      unit: extra.unit ?? extra.ingredient_unit ?? "g",
       ref: { source: "extra" as const, extra_id: extra.id },
     }));
   return [...fromList, ...added];

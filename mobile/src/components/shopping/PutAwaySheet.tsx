@@ -6,6 +6,7 @@ import { apiRequest, apiUrl } from "../../lib/api";
 import { expiryShortcuts } from "../../lib/expiry";
 import { toDisplayDate, toIsoDate } from "../../lib/date-input";
 import { purchaseUnits, type PutAwayCandidate } from "../../lib/put-away";
+import { newRequestId } from "../../lib/shopping-extras";
 import { unitLabel } from "../../lib/units";
 import { BottomSheet } from "../ui/BottomSheet";
 import { dateInput, decimalInput, parseAmount, sheetStyles, TONES } from "../pantry/PantryItemSheet";
@@ -43,6 +44,8 @@ export function PutAwaySheet({ open, week, today, candidates, onClose, onDone }:
   const [edits, setEdits] = useState<Record<string, Partial<Row>>>({});
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
+  // Demande envoyée sans réponse sûre : renvoyée avec le même identifiant, elle ne range rien deux fois
+  const [pending, setPending] = useState<{ id: string; key: string } | null>(null);
 
   const rowOf = (candidate: PutAwayCandidate): Row => ({
     include: true,
@@ -62,25 +65,26 @@ export function PutAwaySheet({ open, week, today, candidates, onClose, onDone }:
   const chosen = rows.filter(({ row }) => row.include);
   const invalid = chosen.filter(({ row, dateValid }) => !validAmount(row.amount) || !dateValid);
 
-  const close = () => { setEdits({}); setError(""); onClose(); };
+  const close = () => { setEdits({}); setError(""); setPending(null); onClose(); };
 
   const submit = async () => {
     if (chosen.length === 0 || invalid.length > 0) return;
+    const items = chosen.map(({ candidate, row, expiresAt }) => ({
+      ...candidate.ref,
+      quantity: parseAmount(row.amount),
+      unit: row.unit,
+      storage: row.storage,
+      ...(expiresAt ? { expires_at: expiresAt } : {}),
+    }));
+    const key = JSON.stringify({ week, items });
+    const attempt = pending?.key === key ? pending : { id: newRequestId(), key };
+    setPending(attempt);
     setBusy(true);
     setError("");
     try {
       const res = await apiRequest(apiUrl("/api/shopping-list/put-away"), {
         method: "POST",
-        body: JSON.stringify({
-          week,
-          items: chosen.map(({ candidate, row, expiresAt }) => ({
-            ...candidate.ref,
-            quantity: parseAmount(row.amount),
-            unit: row.unit,
-            storage: row.storage,
-            ...(expiresAt ? { expires_at: expiresAt } : {}),
-          })),
-        }),
+        body: JSON.stringify({ week, items, request_id: attempt.id }),
       });
       const data = await res.json().catch(() => null);
       if (!res.ok || !Array.isArray(data?.stored)) {
@@ -90,6 +94,7 @@ export function PutAwaySheet({ open, week, today, candidates, onClose, onDone }:
       Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success).catch(() => undefined);
       const count = data.stored.length + (data.skipped ?? 0);
       setEdits({});
+      setPending(null);
       onDone(`${count} article${count > 1 ? "s" : ""} rangé${count > 1 ? "s" : ""} au garde-manger.`);
     } catch {
       setError("Connexion interrompue. Réessayez : un article déjà rangé ne sera pas ajouté deux fois.");

@@ -349,9 +349,6 @@ export default function ListeCoursesPage() {
                                 {" "}(déjà {quantityText(item.in_pantry, item.unit)} en stock)
                               </span>
                             )}
-                            {checks.some((check) => check.ingredient_id === item.id && check.unit === item.unit && check.stored) && (
-                              <span className="text-primary-600 dark:text-primary-400"> · rangé au garde-manger</span>
-                            )}
                             {item.to_check && (
                               <span className="font-semibold text-accent-700 dark:text-accent-200"> · date dépassée au garde-manger, à vérifier</span>
                             )}
