@@ -338,7 +338,7 @@ export default function ListeCoursesPage() {
         )}
       </div>
 
-      <AddShoppingExtraSheet open={adding} week={week} onClose={() => setAdding(false)} onAdded={added} />
+      <AddShoppingExtraSheet open={adding} week={week} onClose={() => setAdding(false)} onAdded={added} onUnsure={() => setAttempt((n) => n + 1)} />
       <EditShoppingExtraSheet extra={editing} onClose={() => setEditing(null)} onSaved={added} />
     </div>
   );

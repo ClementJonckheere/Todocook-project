@@ -1,6 +1,7 @@
 import { call, closeDb, createIngredient, createUser, describeDb, query, type TestUser } from "../support/api-harness";
 import * as extras from "@/app/api/shopping-list/extras/route";
 import * as extra from "@/app/api/shopping-list/extras/[id]/route";
+import { newRequestId, readAddResponse } from "@/lib/shopping-extras";
 
 describeDb("liste de courses : articles ajoutés à la main", () => {
   let user: TestUser;
@@ -95,5 +96,66 @@ describeDb("liste de courses : articles ajoutés à la main", () => {
     expect((await add({ ingredient_id: 2147483000 })).status).toBe(400); // ingrédient inconnu
     expect((await list("demain")).status).toBe(400);
     expect((await call(extra.PATCH, "/x", { method: "PATCH", token: user.token, params: { id: 1 }, body: {} })).status).toBe(400);
+  });
+
+  it("le même ajout renvoyé après une coupure (même identifiant) n'est compté qu'une fois", async () => {
+    const riz = await createIngredient({ name: "Riz renvoyé", unit: "g" });
+    const request_id = newRequestId();
+    const first = await add({ ingredient_id: riz.id, quantity: 500, request_id });
+    expect(first.status).toBe(201);
+    const again = await add({ ingredient_id: riz.id, quantity: 500, request_id });
+    expect(again.status).toBe(200);
+    expect(again.body).toMatchObject({ id: first.body.id, quantity: 500 });
+
+    // Un nouvel ajout (autre identifiant) s'additionne normalement
+    expect((await add({ ingredient_id: riz.id, quantity: 250, request_id: newRequestId() })).body).toMatchObject({ id: first.body.id, quantity: 750 });
+    // Le renvoi redonne l'article tel qu'il est maintenant, sans rien ajouter
+    expect((await add({ ingredient_id: riz.id, quantity: 500, request_id })).body).toMatchObject({ quantity: 750 });
+  });
+
+  it("deux envois simultanés du même ajout : une seule fois", async () => {
+    const farine = await createIngredient({ name: "Farine simultanée", unit: "g" });
+    const request_id = newRequestId();
+    const [a, b] = await Promise.all([
+      add({ ingredient_id: farine.id, quantity: 300, request_id }),
+      add({ ingredient_id: farine.id, quantity: 300, request_id }),
+    ]);
+    expect([a.status, b.status].sort()).toEqual([200, 201]);
+    const rows = (await list()).body.filter((e: { ingredient_id: number }) => e.ingredient_id === farine.id);
+    expect(rows).toEqual([expect.objectContaining({ quantity: 300 })]);
+  });
+
+  it("l'identifiant est propre à chaque utilisateur ; un ajout retiré entre-temps n'est pas recréé", async () => {
+    const request_id = newRequestId();
+    const mine = await add({ name: "Café renvoyé", request_id });
+    const theirs = await add({ name: "Café renvoyé", request_id }, other);
+    expect(theirs.status).toBe(201);
+    expect(theirs.body.id).not.toBe(mine.body.id);
+
+    await call(extra.DELETE, "/x", { method: "DELETE", token: user.token, params: { id: mine.body.id } });
+    const replay = await add({ name: "Café renvoyé", request_id });
+    expect(replay.status).toBe(409);
+    expect((await list()).body.some((e: { name: string }) => e.name === "Café renvoyé")).toBe(false);
+
+    expect((await add({ name: "Thé", request_id: "pas-un-uuid" })).status).toBe(400);
+    const { rows } = await query("SELECT count(*)::int AS n FROM shopping_extra_requests WHERE request_id = $1", [request_id]);
+    expect(rows[0].n).toBe(2);
+  });
+});
+
+describe("readAddResponse", () => {
+  const json = (status: number, body: unknown) => new Response(JSON.stringify(body), { status, headers: { "Content-Type": "application/json" } });
+  it("enregistré, refusé ou à vérifier", async () => {
+    expect(await readAddResponse(json(201, { id: 3, name: "Riz" }))).toMatchObject({ kind: "saved", extra: { id: 3 } });
+    expect(await readAddResponse(json(400, { error: "Ingrédient introuvable" }))).toEqual({ kind: "refused", message: "Ingrédient introuvable" });
+    expect(await readAddResponse(json(500, {}))).toEqual({ kind: "refused", message: "Ajout impossible." });
+    // Passerelle en erreur ou réponse illisible : le serveur a pu enregistrer l'ajout
+    expect(await readAddResponse(json(504, {}))).toEqual({ kind: "unsure" });
+    expect(await readAddResponse(new Response("{tronq", { status: 201 }))).toEqual({ kind: "unsure" });
+  });
+  it("identifiants au format UUID v4, tous différents", () => {
+    const ids = new Set(Array.from({ length: 50 }, newRequestId));
+    expect(ids.size).toBe(50);
+    for (const value of ids) expect(value).toMatch(/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/);
   });
 });
