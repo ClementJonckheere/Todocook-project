@@ -445,4 +445,6 @@ export const putAwaySchema = z.object({
     /** Article ajouté à la main (ingrédient du catalogue) */
     z.object({ source: z.literal("extra"), extra_id: id, ...putAwayFields }),
   ], { error: "Article invalide" })).min(1, "Aucun article à ranger").max(100, "Trop d'articles"),
+  /** Identifiant du rangement, réutilisé quand l'application renvoie la même demande après une coupure */
+  request_id: z.uuid({ error: "Identifiant de rangement invalide" }).optional(),
 });

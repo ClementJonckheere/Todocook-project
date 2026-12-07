@@ -4,6 +4,7 @@ import * as checks from "@/app/api/shopping-list/checks/route";
 import * as extras from "@/app/api/shopping-list/extras/route";
 import * as extra from "@/app/api/shopping-list/extras/[id]/route";
 import { putAwayCandidates, purchaseUnits } from "@/lib/put-away";
+import { newRequestId } from "@/lib/shopping-extras";
 
 describeDb("Ranger mes courses", () => {
   let user: TestUser;
@@ -29,16 +30,57 @@ describeDb("Ranger mes courses", () => {
     const riz = await createIngredient({ name: "Riz rangé", unit: "g" });
     await check(riz.id, "g", 180);
     const item = { source: "check", ingredient_id: riz.id, list_unit: "g", quantity: 500, unit: "g", expires_at: "2027-06-01", storage: "frais" };
-    const res = await store([item]);
+    const request_id = newRequestId();
+    const res = await call(putAway.POST, "/x", { method: "POST", token: user.token, body: { week: WEEK, items: [item], request_id } });
     expect(res.status).toBe(200);
     expect(res.body).toEqual({ stored: [{ name: "Riz rangé", quantity: 500, unit: "g", storage: "frais" }], skipped: 0 });
     expect(await pantry(riz.id)).toEqual([{ storage: "frais", quantity: 500, unit: "g", expires_at: "2027-06-01" }]);
+    // Rangé : la coche disparaît
     const saved = (await call(checks.GET, "/x", { token: user.token, query: { week: WEEK } })).body;
-    expect(saved.find((c: { ingredient_id: number }) => c.ingredient_id === riz.id)).toMatchObject({ stored: true });
+    expect(saved.some((c: { ingredient_id: number }) => c.ingredient_id === riz.id)).toBe(false);
 
-    // Même demande renvoyée (coupure) : rien n'est rangé deux fois
-    expect((await store([item])).body).toEqual({ stored: [], skipped: 1 });
+    // Même demande renvoyée (coupure) : le résultat est redonné, rien n'est rangé deux fois
+    const replay = await call(putAway.POST, "/x", { method: "POST", token: user.token, body: { week: WEEK, items: [item], request_id } });
+    expect(replay.body).toMatchObject({ stored: [{ name: "Riz rangé", quantity: 500 }], replayed: true });
+    // Sans identifiant, le renvoi est refusé : la coche n'existe plus
+    expect((await store([item])).status).toBe(409);
     expect((await pantry(riz.id))[0].quantity).toBe(500);
+  });
+
+  it("achat partiel, puis deuxième achat de la même semaine", async () => {
+    const riz = await createIngredient({ name: "Riz en deux fois", unit: "g" });
+    // Il manque 180 g : on coche, on n'en a trouvé que 100 g
+    await check(riz.id, "g", 180);
+    const first = { source: "check", ingredient_id: riz.id, list_unit: "g", quantity: 100, unit: "g", storage: "frais" };
+    expect((await call(putAway.POST, "/x", { method: "POST", token: user.token, body: { week: WEEK, items: [first], request_id: newRequestId() } })).status).toBe(200);
+    // Plus de coche : les 80 g restants réapparaissent à acheter, décochés
+    expect((await call(checks.GET, "/x", { token: user.token, query: { week: WEEK } })).body.some((c: { ingredient_id: number }) => c.ingredient_id === riz.id)).toBe(false);
+
+    // Un repas ajouté : la liste demande 280 g ; nouvelle coche, nouveau rangement
+    await check(riz.id, "g", 280);
+    const second = { ...first, quantity: 500 };
+    const res = await call(putAway.POST, "/x", { method: "POST", token: user.token, body: { week: WEEK, items: [second], request_id: newRequestId() } });
+    expect(res.body).toEqual({ stored: [{ name: "Riz en deux fois", quantity: 500, unit: "g", storage: "frais" }], skipped: 0 });
+    expect((await pantry(riz.id))[0].quantity).toBe(600);
+  });
+
+  it("deux envois simultanés de la même demande : rangée une seule fois", async () => {
+    const pates = await createIngredient({ name: "Pâtes simultanées", unit: "g" });
+    await check(pates.id, "g", 500);
+    const body = { week: WEEK, request_id: newRequestId(), items: [{ source: "check", ingredient_id: pates.id, list_unit: "g", quantity: 500, unit: "g", storage: "frais" }] };
+    const [a, b] = await Promise.all([1, 2].map(() => call(putAway.POST, "/x", { method: "POST", token: user.token, body })));
+    expect([a.status, b.status]).toEqual([200, 200]);
+    expect([a.body.replayed, b.body.replayed].filter(Boolean)).toHaveLength(1);
+    expect((await pantry(pates.id))[0].quantity).toBe(500);
+  });
+
+  it("article ajouté sans quantité : rangé dans l'unité choisie (pièce)", async () => {
+    const oeufs = await createIngredient({ name: "Œufs sans quantité", unit: "pièce" });
+    const id = await addExtra({ ingredient_id: oeufs.id });
+    const listed = (await call(extras.GET, "/x", { token: user.token, query: { week: WEEK } })).body.find((e: { id: number }) => e.id === id);
+    expect(listed).toMatchObject({ quantity: null, unit: null, ingredient_unit: "pièce" });
+    await store([{ source: "extra", extra_id: id, quantity: 6, unit: "pièce", storage: "frais" }]);
+    expect(await pantry(oeufs.id)).toEqual([{ storage: "frais", quantity: 6, unit: "pièce", expires_at: null }]);
   });
 
   it("article ajouté du catalogue, rangé au congélateur, dans une autre unité ; s'ajoute au stock existant", async () => {
@@ -97,8 +139,9 @@ describeDb("Ranger mes courses", () => {
 });
 
 describe("putAwayCandidates", () => {
-  const base = { week: "2026-12-07", name: "", quantity: null, unit: null, checked: true, stored: false };
+  const base = { week: "2026-12-07", name: "", quantity: null, unit: null, checked: true, stored: false, ingredient_unit: null };
   it("articles cochés pas encore rangés ; pas le texte libre ; quantité de la liste proposée", () => {
+    // Lait : coché pour 300 ml, la liste en demande maintenant 500 : plus coché, pas proposé
     const items = [
       { id: 1, name: "Riz", unit: "g", to_buy: 180 },
       { id: 2, name: "Lait", unit: "ml", to_buy: 500 },
@@ -106,17 +149,20 @@ describe("putAwayCandidates", () => {
     ];
     const checks = [
       { ingredient_id: 1, unit: "g", quantity: 180 },
-      { ingredient_id: 2, unit: "ml", quantity: 500, stored: true },
+      { ingredient_id: 2, unit: "ml", quantity: 300 },
     ];
     const extras = [
       { ...base, id: 10, ingredient_id: 7, name: "Poulet", quantity: 400, unit: "g" },
       { ...base, id: 11, ingredient_id: null, name: "Éponges" },
       { ...base, id: 12, ingredient_id: 8, name: "Beurre", checked: false },
       { ...base, id: 13, ingredient_id: 9, name: "Café", stored: true },
+      { ...base, id: 14, ingredient_id: 10, name: "Œufs", ingredient_unit: "pièce" },
     ];
     expect(putAwayCandidates(items, checks, extras).map(({ name, quantity, unit, ref }) => ({ name, quantity, unit, ref }))).toEqual([
       { name: "Riz", quantity: 180, unit: "g", ref: { source: "check", ingredient_id: 1, list_unit: "g" } },
       { name: "Poulet", quantity: 400, unit: "g", ref: { source: "extra", extra_id: 10 } },
+      // Sans quantité : l'unité du catalogue, pas « g »
+      { name: "Œufs", quantity: null, unit: "pièce", ref: { source: "extra", extra_id: 14 } },
     ]);
     expect(purchaseUnits("g")).toEqual(["g", "kg"]);
     expect(purchaseUnits("L")).toEqual(["L", "ml"]);

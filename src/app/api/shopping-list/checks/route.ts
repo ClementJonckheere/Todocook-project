@@ -15,7 +15,7 @@ export async function GET(request: NextRequest) {
     const parsed = parseQuery(request, shoppingChecksQuerySchema);
     if (parsed.response) return parsed.response;
     const { rows } = await query<ShoppingCheck>(
-      "SELECT ingredient_id, unit, quantity, stored_at IS NOT NULL AS stored FROM shopping_checks WHERE user_id = $1 AND week_start = $2 ORDER BY checked_at",
+      "SELECT ingredient_id, unit, quantity FROM shopping_checks WHERE user_id = $1 AND week_start = $2 ORDER BY checked_at",
       [authUser.id, parsed.data.week]
     );
     return NextResponse.json(rows);

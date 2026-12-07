@@ -11,6 +11,8 @@ export interface ShoppingExtra {
   checked: boolean;
   /** Rangé au garde-manger (« Ranger mes courses ») */
   stored: boolean;
+  /** Unité du catalogue de l'ingrédient (null pour un texte libre) : proposée au rangement d'un article sans quantité */
+  ingredient_unit: string | null;
 }
 
 /** Quantité lisible : « 500 g », « 2 », ou rien */

@@ -11,10 +11,19 @@ class PutAwayError extends Error {
   constructor(public status: number, message: string) { super(message); }
 }
 
+interface PutAwayResult {
+  stored: { name: string; quantity: number; unit: string; storage: string }[];
+  skipped: number;
+}
+
 /**
  * « Ranger mes courses » : les articles cochés entrent au garde-manger avec la quantité réellement
- * achetée, leur date et leur rangement, et sont marqués rangés. Tout est rangé ou rien.
- * Un article déjà rangé est ignoré : renvoyer la même demande après une coupure ne range rien deux fois.
+ * achetée, leur date et leur rangement. Tout est rangé ou rien.
+ * - Ingrédient calculé : sa coche est supprimée. La liste, recalculée avec le nouveau stock, montre
+ *   ce qui reste à acheter (achat partiel), et un achat suivant peut être coché puis rangé.
+ * - Article ajouté à la main : marqué rangé (il n'est plus proposé).
+ * La même demande renvoyée (même request_id) redonne le résultat enregistré sans rien ranger deux fois ;
+ * sans identifiant, un renvoi est refusé (coche disparue) ou ignoré (article déjà rangé).
  */
 export async function POST(request: Request) {
   try {
@@ -22,27 +31,42 @@ export async function POST(request: Request) {
     if (!authUser) return NextResponse.json(UNAUTHENTICATED_RESPONSE, { status: 401 });
     const parsed = await parseJsonBody(request, putAwaySchema);
     if (parsed.response) return parsed.response;
-    const { week, items } = parsed.data;
+    const { week, items, request_id } = parsed.data;
     const userId = authUser.id;
 
-    const result = await withTransaction(async (client) => {
-      const stored: { name: string; quantity: number; unit: string; storage: string }[] = [];
+    const result = await withTransaction(async (client): Promise<PutAwayResult & { replayed?: boolean }> => {
+      if (request_id !== undefined) {
+        // Un second envoi de la même demande attend ici la fin du premier, puis retrouve son résultat
+        const claimed = await client.query(
+          "INSERT INTO shopping_put_away_requests (user_id, request_id) VALUES ($1, $2) ON CONFLICT DO NOTHING RETURNING request_id",
+          [userId, request_id]
+        );
+        if (claimed.rowCount === 0) {
+          const { rows } = await client.query<{ result: PutAwayResult | null }>(
+            "SELECT result FROM shopping_put_away_requests WHERE user_id = $1 AND request_id = $2",
+            [userId, request_id]
+          );
+          return { ...(rows[0]?.result ?? { stored: [], skipped: 0 }), replayed: true };
+        }
+        await client.query("DELETE FROM shopping_put_away_requests WHERE user_id = $1 AND created_at < NOW() - INTERVAL '30 days'", [userId]);
+      }
+      const stored: PutAwayResult["stored"] = [];
       let skipped = 0;
       for (const item of items) {
         let ingredientId: number | null;
         let alreadyStored: boolean;
         let mark: () => Promise<unknown>;
         if (item.source === "check") {
-          const { rows } = await client.query<{ stored: boolean }>(
-            `SELECT stored_at IS NOT NULL AS stored FROM shopping_checks
-             WHERE user_id = $1 AND week_start = $2 AND ingredient_id = $3 AND unit = $4 FOR UPDATE`,
+          const { rows } = await client.query(
+            "SELECT 1 FROM shopping_checks WHERE user_id = $1 AND week_start = $2 AND ingredient_id = $3 AND unit = $4 FOR UPDATE",
             [userId, week, item.ingredient_id, item.list_unit]
           );
           if (!rows[0]) throw new PutAwayError(409, "Un article n’est plus coché dans la liste : rechargez-la, puis réessayez.");
           ingredientId = item.ingredient_id;
-          alreadyStored = rows[0].stored;
+          alreadyStored = false;
+          // Rangé : la coche disparaît, ce qui reste à acheter réapparaît décoché
           mark = () => client.query(
-            "UPDATE shopping_checks SET stored_at = NOW() WHERE user_id = $1 AND week_start = $2 AND ingredient_id = $3 AND unit = $4",
+            "DELETE FROM shopping_checks WHERE user_id = $1 AND week_start = $2 AND ingredient_id = $3 AND unit = $4",
             [userId, week, item.ingredient_id, item.list_unit]
           );
         } else {
@@ -75,7 +99,11 @@ export async function POST(request: Request) {
         await mark();
         stored.push({ name: ingredient.name, quantity: item.quantity, unit: item.unit, storage: item.storage });
       }
-      return { stored, skipped };
+      const outcome: PutAwayResult = { stored, skipped };
+      if (request_id !== undefined) {
+        await client.query("UPDATE shopping_put_away_requests SET result = $3 WHERE user_id = $1 AND request_id = $2", [userId, request_id, JSON.stringify(outcome)]);
+      }
+      return outcome;
     });
     return NextResponse.json(result);
   } catch (error) {
