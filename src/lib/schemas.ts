@@ -151,6 +151,8 @@ export const pantryAddSchema = z.object({
   unit: optionalText(20),
   expires_at: expiryDate.optional(),
   date_type: dateTypeSchema.optional(),
+  /** Identifiant de l'ajout, réutilisé quand l'application renvoie le même ajout après une coupure */
+  request_id: z.uuid({ error: "Identifiant d'ajout invalide" }).optional(),
 });
 
 /** Date et/ou type de plusieurs lots d'un aliment, désignés par leur identifiant. */

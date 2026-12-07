@@ -6,6 +6,7 @@ import { expiryShortcuts } from "../../lib/expiry";
 import { toDisplayDate, toIsoDate } from "../../lib/date-input";
 import { describePackage, formatAmount, pantryAddition, parseAmount, type PackagedProduct } from "../../lib/package-size";
 import { unitLabel } from "../../lib/units";
+import { isUnsureStatus, requestFor, type PendingRequest } from "../../lib/request-id";
 import { dateInput, decimalInput, sheetStyles, TONES } from "../pantry/PantryItemSheet";
 import { colors } from "../../theme/colors";
 import { fonts, numeric } from "../../theme/typography";
@@ -25,29 +26,48 @@ export function ScanStockForm({ product, today, onDone }: {
   const [dateText, setDateText] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
+  // Ajout envoyé sans réponse sûre : renvoyé avec le même identifiant, il n'est jamais compté deux fois
+  const [pending, setPending] = useState<(PendingRequest & { body: Record<string, unknown>; label: string }) | null>(null);
+  const [unsure, setUnsure] = useState(false);
   const count = parseAmount(amount);
   const addition = pantryAddition(product, count, fallbackUnit);
   const expiresAt = dateText.trim() === "" ? null : toIsoDate(dateText);
   const dateValid = dateText.trim() === "" || expiresAt !== null;
   const step = (delta: number) => setAmount(String(Math.min(20, Math.max(1, (Number.isFinite(count) ? Math.round(count) : 0) + delta))));
 
-  const submit = async () => {
-    if (!addition || !dateValid) return;
+  const send = async (body: Record<string, unknown>, label: string) => {
+    const attempt = { ...requestFor(pending, body), body, label };
+    setPending(attempt);
     setBusy(true);
     setError("");
     try {
       const res = await apiRequest(apiUrl("/api/pantry"), {
         method: "POST",
-        body: JSON.stringify({ ingredient_id: product.id, ...addition, ...(expiresAt ? { expires_at: expiresAt } : {}) }),
+        body: JSON.stringify({ ...body, request_id: attempt.id }),
       });
-      const data = await res.json().catch(() => ({}));
-      if (!res.ok) throw new Error(data.error || data.errors?.[0]?.message || "Ajout impossible.");
-      onDone(`${formatAmount(addition.quantity)} ${unitLabel(addition.unit, addition.quantity)} ajoutés · ${formatAmount(Number(data.item.quantity))} ${unitLabel(data.item.unit, Number(data.item.quantity))} en stock`);
-    } catch (err) {
-      setError(err instanceof Error ? err.message : "Ajout impossible.");
+      const data = await res.json().catch(() => null);
+      if (isUnsureStatus(res.status) || (res.ok && !data?.item)) {
+        setUnsure(true);
+      } else if (!res.ok) {
+        setUnsure(false);
+        setError(data?.error || data?.errors?.[0]?.message || "Ajout impossible.");
+      } else {
+        setPending(null);
+        setUnsure(false);
+        onDone(`${label} ajoutés · ${formatAmount(Number(data.item.quantity))} ${unitLabel(data.item.unit, Number(data.item.quantity))} en stock`);
+      }
+    } catch {
+      // Réponse perdue : le serveur a peut-être enregistré l'ajout
+      setUnsure(true);
     } finally {
       setBusy(false);
     }
+  };
+
+  const submit = () => {
+    if (!addition || !dateValid) return;
+    send({ ingredient_id: product.id, ...addition, ...(expiresAt ? { expires_at: expiresAt } : {}) },
+      `${formatAmount(addition.quantity)} ${unitLabel(addition.unit, addition.quantity)}`);
   };
 
   const chip = (on: boolean, label: string, onPress: () => void) => (
@@ -55,6 +75,23 @@ export function ScanStockForm({ product, today, onDone }: {
       <Text style={[s.chipText, on && { color: colors.primary[700] }]}>{label}</Text>
     </Pressable>
   );
+
+  if (unsure && pending) {
+    return (
+      <View style={{ gap: 16 }}>
+        <View accessibilityRole="alert" style={[s.unsure, { backgroundColor: TONES.warning.backgroundColor }]}>
+          <Ionicons name="alert-circle-outline" size={20} color={TONES.warning.color} />
+          <Text style={[s.unsureText, { color: TONES.warning.color }]}>
+            <Text style={{ fontFamily: fonts.semibold }}>Ajout à vérifier.</Text> La connexion a été coupée avant la réponse : {pending.label} de {product.name} ont
+            peut-être déjà été ajoutés. Vérifiez l’ajout : s’il est déjà enregistré, il ne sera pas compté deux fois.
+          </Text>
+        </View>
+        <Pressable disabled={busy} onPress={() => send(pending.body, pending.label)} accessibilityRole="button" style={[s.primary, busy && s.disabled]}>
+          <Text style={[s.primaryText, { fontSize: 16 }]}>{busy ? "Vérification…" : "Vérifier l’ajout"}</Text>
+        </Pressable>
+      </View>
+    );
+  }
 
   return (
     <View style={{ gap: 16 }}>
@@ -142,5 +179,7 @@ const s = StyleSheet.create({
   optional: { fontFamily: fonts.regular, color: colors.muted },
   chips: { flexDirection: "row", flexWrap: "wrap", gap: 8 },
   stepper: { flexDirection: "row", alignItems: "center", gap: 4, borderRadius: 999, backgroundColor: colors.warm[50], padding: 6 },
+  unsure: { flexDirection: "row", gap: 12, borderRadius: 16, paddingHorizontal: 16, paddingVertical: 14 },
+  unsureText: { flex: 1, fontFamily: fonts.regular, fontSize: 14, lineHeight: 20 },
   stepBtn: { width: 36, height: 36, borderRadius: 18, backgroundColor: colors.white, alignItems: "center", justifyContent: "center" },
 });

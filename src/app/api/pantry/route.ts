@@ -41,7 +41,7 @@ export async function POST(request: Request) {
     const userId = authUser.id;
     const parsed = await parseJsonBody(request, pantryAddSchema);
     if (parsed.response) return parsed.response;
-    const { ingredient_id, quantity, unit, expires_at, date_type } = parsed.data;
+    const { ingredient_id, quantity, unit, expires_at, date_type, request_id } = parsed.data;
 
     const { rows: ingredients } = await query<{ name: string; unit: string | null; barcode: string | null }>(
       "SELECT name, unit, barcode FROM ingredients WHERE id = $1",
@@ -56,15 +56,44 @@ export async function POST(request: Request) {
     const addedQuantity = quantity ?? 1;
 
     const item = await withTransaction(async (client) => {
+      const current = async (itemId: number) => {
+        const { rows } = await client.query(
+          "SELECT id, quantity, unit, to_char(expires_at, 'YYYY-MM-DD') AS expires_at, date_type, storage FROM pantry_items WHERE id = $1",
+          [itemId]
+        );
+        return { ...rows[0], lots: (await lotsByItem([itemId], client)).get(itemId) ?? [] };
+      };
+      if (request_id !== undefined) {
+        // Le même ajout renvoyé (coupure) attend ici la fin du premier, puis retrouve l'aliment sans rien ajouter
+        const claimed = await client.query(
+          "INSERT INTO pantry_add_requests (user_id, request_id) VALUES ($1, $2) ON CONFLICT DO NOTHING RETURNING request_id",
+          [userId, request_id]
+        );
+        if (claimed.rowCount === 0) {
+          const { rows } = await client.query<{ pantry_item_id: number | null }>(
+            "SELECT pantry_item_id FROM pantry_add_requests WHERE user_id = $1 AND request_id = $2",
+            [userId, request_id]
+          );
+          const itemId = rows[0]?.pantry_item_id;
+          return itemId ? { item: await current(itemId), replayed: true } : { gone: true as const };
+        }
+        await client.query("DELETE FROM pantry_add_requests WHERE user_id = $1 AND created_at < NOW() - INTERVAL '30 days'", [userId]);
+      }
       // Un ajout va toujours au frais ; le congélateur se remplit avec « Congeler une partie »
       const added = await addPurchase(client, userId, { id: ingredient_id, ...ingredient }, addedQuantity, addedUnit, expires_at ?? null, date_type ?? null);
-      if ("conflict" in added) return added;
-      const { rows } = await client.query(
-        "SELECT id, quantity, unit, to_char(expires_at, 'YYYY-MM-DD') AS expires_at, date_type, storage FROM pantry_items WHERE id = $1",
-        [added.itemId]
-      );
-      return { item: { ...rows[0], lots: (await lotsByItem([added.itemId], client)).get(added.itemId) ?? [] } };
+      if ("conflict" in added) {
+        // Rien n'est ajouté : l'identifiant reste libre pour un nouvel essai corrigé
+        if (request_id !== undefined) await client.query("DELETE FROM pantry_add_requests WHERE user_id = $1 AND request_id = $2", [userId, request_id]);
+        return added;
+      }
+      if (request_id !== undefined) {
+        await client.query("UPDATE pantry_add_requests SET pantry_item_id = $3 WHERE user_id = $1 AND request_id = $2", [userId, request_id, added.itemId]);
+      }
+      return { item: await current(added.itemId) };
     });
+    if ("gone" in item) {
+      return NextResponse.json({ error: "Cet ajout a déjà été enregistré, puis l'aliment a été retiré du garde-manger." }, { status: 409 });
+    }
     if ("conflict" in item) {
       return NextResponse.json({
         error: `${ingredient.name} est déjà dans le garde-manger en « ${item.conflict} » : impossible d'y ajouter des « ${addedUnit} ». ` +
@@ -72,6 +101,7 @@ export async function POST(request: Request) {
       }, { status: 409 });
     }
 
+    if ("replayed" in item) return NextResponse.json({ success: true, item: item.item, replayed: true });
     return NextResponse.json({ success: true, item: item.item }, { status: 201 });
   } catch (error) {
     console.error("POST /api/pantry error:", error);
