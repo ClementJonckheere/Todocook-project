@@ -68,7 +68,9 @@ export default function JournalAlimentaireScreen() {
   const reload = useCallback(() => setRevision((n) => n + 1), []);
   const [refreshing, setRefreshing] = useState(false);
   const [search, setSearch] = useState("");
-  const [results, setResults] = useState<{ term: string; items: JournalFood[] }>({ term: "", items: [] });
+  // failed : la recherche a échoué (panne, coupure) : ce n'est pas « aucun aliment trouvé »
+  const [results, setResults] = useState<{ term: string; items: JournalFood[]; failed: boolean }>({ term: "", items: [], failed: false });
+  const [searchAttempt, setSearchAttempt] = useState(0);
   const [adding, setAdding] = useState<JournalFood | null>(null);
   const [editing, setEditing] = useState<JournalEntry | null>(null);
   const [toast, setToast] = useState<string | null>(null);
@@ -117,14 +119,23 @@ export default function JournalAlimentaireScreen() {
     let active = true;
     const timer = setTimeout(() => {
       apiRequest(apiUrl(`/api/ingredients?search=${encodeURIComponent(term)}`))
-        .then(json)
-        .then((items) => { if (active) setResults({ term, items: Array.isArray(items) ? items : [] }); })
-        .catch(() => { if (active) setResults({ term, items: [] }); });
+        .then(async (res) => {
+          const items = await res.json().catch(() => null);
+          if (!res.ok || !Array.isArray(items)) throw new Error("Catalogue indisponible");
+          if (active) setResults({ term, items, failed: false });
+        })
+        .catch(() => { if (active) setResults({ term, items: [], failed: true }); });
     }, 200);
     return () => { active = false; clearTimeout(timer); };
-  }, [term]);
+  }, [term, searchAttempt]);
   const searched = term.length >= 2 && results.term === term;
+  const searchFailed = searched && results.failed;
   const matches = searched ? results.items : [];
+  const retrySearch = () => {
+    setResults({ term: "", items: [], failed: false });
+    setSearchAttempt((n) => n + 1);
+  };
+  const retryDay = () => { setRefreshing(true); reload(); };
 
   const changed = (message: string, removedId?: number) => {
     setToast(message);
@@ -182,25 +193,36 @@ export default function JournalAlimentaireScreen() {
           </Pressable>
         </View>
 
-        <View style={s.total} accessibilityLabel={totals ? `Total du jour : ${kcal(consumed)} kilocalories` : "Total du jour indisponible"}>
-          <View style={s.totalRow}>
-            <Text style={s.totalValue}>{totals ? kcal(consumed) : current ? "—" : "…"} <Text style={s.totalUnit}>kcal</Text></Text>
-            {remaining !== null && totals && (
-              <Text style={s.subtitle}>{remaining >= 0 ? `Reste ${kcal(remaining)} kcal` : `${kcal(-remaining)} kcal au-dessus de l’objectif`}</Text>
+        {/* Seul le total manque : les repas restent affichés en dessous */}
+        {current && !totals && !current.failed ? (
+          <View style={[s.total, { alignItems: "center", gap: 4 }]} accessibilityRole="alert">
+            <Text style={s.emptyTitle}>Total indisponible.</Text>
+            <Text style={[s.subtitle, { textAlign: "center" }]}>Vos repas sont bien enregistrés : le total n’a pas pu être chargé.</Text>
+            <Pressable onPress={retryDay} disabled={refreshing} accessibilityRole="button" style={[s.retry, refreshing && { opacity: 0.6 }]}>
+              <Text style={s.retryText}>{refreshing ? "Chargement…" : "Réessayer"}</Text>
+            </Pressable>
+          </View>
+        ) : (
+          <View style={s.total} accessibilityLabel={totals ? `Total du jour : ${kcal(consumed)} kilocalories` : "Total du jour indisponible"}>
+            <View style={s.totalRow}>
+              <Text style={s.totalValue}>{totals ? kcal(consumed) : current ? "—" : "…"} <Text style={s.totalUnit}>kcal</Text></Text>
+              {remaining !== null && totals && (
+                <Text style={s.subtitle}>{remaining >= 0 ? `Reste ${kcal(remaining)} kcal` : `${kcal(-remaining)} kcal au-dessus de l’objectif`}</Text>
+              )}
+            </View>
+            <View style={s.bar}>
+              <View style={[s.barFill, {
+                width: `${goal ? Math.min((consumed / goal) * 100, 100) : 0}%`,
+                backgroundColor: remaining !== null && remaining < 0 ? colors.accent[500] : colors.primary[500],
+              }]} />
+            </View>
+            {totals && (
+              <Text style={s.macros}>
+                Protéines {kcal(totals.protein)} g · Glucides {kcal(totals.carbs)} g · Lipides {kcal(totals.fat)} g
+              </Text>
             )}
           </View>
-          <View style={s.bar}>
-            <View style={[s.barFill, {
-              width: `${goal ? Math.min((consumed / goal) * 100, 100) : 0}%`,
-              backgroundColor: remaining !== null && remaining < 0 ? colors.accent[500] : colors.primary[500],
-            }]} />
-          </View>
-          {totals && (
-            <Text style={s.macros}>
-              Protéines {kcal(totals.protein)} g · Glucides {kcal(totals.carbs)} g · Lipides {kcal(totals.fat)} g
-            </Text>
-          )}
-        </View>
+        )}
 
         <View style={{ gap: 8 }}>
           <View style={s.search}>
@@ -230,7 +252,16 @@ export default function JournalAlimentaireScreen() {
           </View>
           {term.length >= 2 && (
             <View style={s.results}>
-              {searched && matches.length === 0 ? (
+              {searchFailed ? (
+                <View accessibilityRole="alert" style={s.searchError}>
+                  <Text style={[s.subtitle, { flex: 1 }]}>
+                    <Text style={s.errorTitle}>Catalogue indisponible.</Text> La recherche n’a pas abouti : vérifiez la connexion, ou utilisez le scanner.
+                  </Text>
+                  <Pressable onPress={retrySearch} accessibilityRole="button" style={s.retrySmall}>
+                    <Text style={s.retrySmallText}>Réessayer</Text>
+                  </Pressable>
+                </View>
+              ) : searched && matches.length === 0 ? (
                 <Text accessibilityLiveRegion="polite" style={[s.subtitle, { padding: 16 }]}>Aucun aliment trouvé. Essayez le scanner.</Text>
               ) : (
                 matches.map((food, index) => (
@@ -266,7 +297,7 @@ export default function JournalAlimentaireScreen() {
             <Ionicons name="cloud-offline-outline" size={26} color={colors.muted} />
             <Text style={s.emptyTitle}>Impossible de charger les repas.</Text>
             <Text style={[s.subtitle, { textAlign: "center" }]}>Vos saisies ne sont pas perdues : vérifiez la connexion puis réessayez.</Text>
-            <Pressable onPress={() => { setRefreshing(true); reload(); }} disabled={refreshing} accessibilityRole="button" style={[s.retry, refreshing && { opacity: 0.6 }]}>
+            <Pressable onPress={retryDay} disabled={refreshing} accessibilityRole="button" style={[s.retry, refreshing && { opacity: 0.6 }]}>
               <Text style={s.retryText}>{refreshing ? "Chargement…" : "Réessayer"}</Text>
             </Pressable>
           </View>
@@ -356,6 +387,10 @@ const s = StyleSheet.create({
   empty: { backgroundColor: colors.white, borderRadius: 24, padding: 24, alignItems: "center", gap: 4 },
   retry: { marginTop: 10, height: 44, borderRadius: 999, backgroundColor: colors.primary[500], paddingHorizontal: 22, justifyContent: "center" },
   retryText: { fontFamily: fonts.semibold, fontSize: 15, color: colors.white },
+  searchError: { flexDirection: "row", alignItems: "center", gap: 12, padding: 16 },
+  errorTitle: { fontFamily: fonts.semibold, color: colors.ink },
+  retrySmall: { height: 36, borderRadius: 999, borderWidth: 1.5, borderColor: colors.warm[300], backgroundColor: colors.white, paddingHorizontal: 14, justifyContent: "center" },
+  retrySmallText: { fontFamily: fonts.semibold, fontSize: 14, color: colors.ink },
   emptyTitle: { fontFamily: fonts.semibold, fontSize: 15, color: colors.ink, textAlign: "center" },
   sectionHeader: { flexDirection: "row", alignItems: "baseline", justifyContent: "space-between", paddingHorizontal: 4 },
   sectionTitle: { fontFamily: fonts.semibold, fontSize: 13, color: colors.muted },
