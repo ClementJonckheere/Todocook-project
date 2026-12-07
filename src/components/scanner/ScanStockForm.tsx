@@ -1,11 +1,12 @@
 "use client";
 
 import { useState } from "react";
-import { Minus, Plus } from "lucide-react";
+import { CircleAlert, Minus, Plus } from "lucide-react";
 import { apiUrl } from "@/lib/api";
 import { expiryShortcuts } from "@/lib/expiry";
 import { describePackage, formatAmount, pantryAddition, parseAmount, type PackagedProduct } from "@/lib/package-size";
 import { unitLabel } from "@/lib/units";
+import { isUnsureStatus, requestFor, type PendingRequest } from "@/lib/request-id";
 
 export const chipClass = (on: boolean) =>
   `h-10 rounded-full px-4 text-sm font-semibold transition ${on
@@ -27,29 +28,65 @@ export function ScanStockForm({ product, today, onDone }: {
   const [expiresAt, setExpiresAt] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
+  // Ajout envoyé sans réponse sûre : renvoyé avec le même identifiant, il n'est jamais compté deux fois
+  const [pending, setPending] = useState<(PendingRequest & { body: Record<string, unknown>; label: string }) | null>(null);
+  const [unsure, setUnsure] = useState(false);
   const count = parseAmount(amount);
   const addition = pantryAddition(product, count, fallbackUnit);
   const step = (delta: number) => setAmount(String(Math.min(20, Math.max(1, (Number.isFinite(count) ? Math.round(count) : 0) + delta))));
 
-  const submit = async () => {
-    if (!addition) return;
+  const send = async (body: Record<string, unknown>, label: string) => {
+    const attempt = { ...requestFor(pending, body), body, label };
+    setPending(attempt);
     setBusy(true);
     setError("");
     try {
       const res = await fetch(apiUrl("/api/pantry"), {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ ingredient_id: product.id, ...addition, ...(expiresAt ? { expires_at: expiresAt } : {}) }),
+        body: JSON.stringify({ ...body, request_id: attempt.id }),
       });
-      const data = await res.json().catch(() => ({}));
-      if (!res.ok) throw new Error(data.error || data.errors?.[0]?.message || "Ajout impossible.");
-      onDone(`${formatAmount(addition.quantity)} ${unitLabel(addition.unit, addition.quantity)} ajoutés · ${formatAmount(Number(data.item.quantity))} ${unitLabel(data.item.unit, Number(data.item.quantity))} en stock`);
-    } catch (err) {
-      setError(err instanceof Error ? err.message : "Ajout impossible.");
+      const data = await res.json().catch(() => null);
+      if (isUnsureStatus(res.status) || (res.ok && !data?.item)) {
+        setUnsure(true);
+      } else if (!res.ok) {
+        setUnsure(false);
+        setError(data?.error || data?.errors?.[0]?.message || "Ajout impossible.");
+      } else {
+        setPending(null);
+        setUnsure(false);
+        onDone(`${label} ajoutés · ${formatAmount(Number(data.item.quantity))} ${unitLabel(data.item.unit, Number(data.item.quantity))} en stock`);
+      }
+    } catch {
+      // Réponse perdue : le serveur a peut-être enregistré l'ajout
+      setUnsure(true);
     } finally {
       setBusy(false);
     }
   };
+
+  const submit = () => {
+    if (!addition) return;
+    send({ ingredient_id: product.id, ...addition, ...(expiresAt ? { expires_at: expiresAt } : {}) },
+      `${formatAmount(addition.quantity)} ${unitLabel(addition.unit, addition.quantity)}`);
+  };
+
+  if (unsure && pending) {
+    return (
+      <div className="flex flex-col gap-4">
+        <div role="alert" className="flex gap-3 rounded-2xl bg-accent-100 px-4 py-3.5 text-sm text-accent-800 dark:bg-accent-900/40 dark:text-accent-100">
+          <CircleAlert size={20} aria-hidden="true" className="mt-0.5 shrink-0" />
+          <p>
+            <span className="font-semibold">Ajout à vérifier.</span> La connexion a été coupée avant la réponse : {pending.label} de {product.name} ont
+            peut-être déjà été ajoutés. Vérifiez l’ajout : s’il est déjà enregistré, il ne sera pas compté deux fois.
+          </p>
+        </div>
+        <button type="button" disabled={busy} onClick={() => send(pending.body, pending.label)} className="h-14 rounded-full bg-primary-500 text-base font-semibold text-white transition active:scale-[0.98] disabled:opacity-50">
+          {busy ? "Vérification…" : "Vérifier l’ajout"}
+        </button>
+      </div>
+    );
+  }
 
   return (
     <div className="flex flex-col gap-4">

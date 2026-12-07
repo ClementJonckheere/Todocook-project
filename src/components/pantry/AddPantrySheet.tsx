@@ -6,6 +6,7 @@ import { ScanBarcode, Search } from "lucide-react";
 import { apiUrl } from "@/lib/api";
 import { expiryShortcuts } from "@/lib/expiry";
 import { unitLabel } from "@/lib/units";
+import { isUnsureStatus, requestFor, type PendingRequest } from "@/lib/request-id";
 import { BottomSheet } from "@/components/ui/BottomSheet";
 
 interface Ingredient {
@@ -42,6 +43,9 @@ export function AddPantrySheet({ open, today, onClose, onAdded }: {
   const [expiresAt, setExpiresAt] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
+  // Ajout envoyé sans réponse sûre : renvoyé avec le même identifiant, il n'est jamais compté deux fois
+  const [pending, setPending] = useState<PendingRequest | null>(null);
+  const [unsure, setUnsure] = useState(false);
 
   const term = query.trim();
   useEffect(() => {
@@ -63,8 +67,13 @@ export function AddPantrySheet({ open, today, onClose, onAdded }: {
   const quantity = Number(amount.replace(",", "."));
   const valid = selected !== null && Number.isFinite(quantity) && quantity > 0 && quantity <= 100000;
 
-  const reset = () => { setSelected(null); setAmount(""); setExpiresAt(""); setError(""); setQuery(""); };
-  const close = () => { reset(); onClose(); };
+  const reset = () => { setSelected(null); setAmount(""); setExpiresAt(""); setError(""); setQuery(""); setPending(null); setUnsure(false); };
+  const close = () => {
+    // Fermée sans savoir si l'ajout a été enregistré : le garde-manger est rechargé pour le montrer
+    if (unsure) onAdded("Garde-manger rechargé : vérifiez si l’aliment a été ajouté.");
+    reset();
+    onClose();
+  };
 
   const pick = (ingredient: Ingredient) => {
     setSelected(ingredient);
@@ -76,20 +85,31 @@ export function AddPantrySheet({ open, today, onClose, onAdded }: {
 
   const submit = async () => {
     if (!valid || !selected) return;
+    const body = { ingredient_id: selected.id, quantity, unit, ...(expiresAt ? { expires_at: expiresAt } : {}) };
+    const attempt = requestFor(pending, body);
+    setPending(attempt);
     setBusy(true);
     setError("");
     try {
       const res = await fetch(apiUrl("/api/pantry"), {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ ingredient_id: selected.id, quantity, unit, ...(expiresAt ? { expires_at: expiresAt } : {}) }),
+        body: JSON.stringify({ ...body, request_id: attempt.id }),
       });
-      const data = await res.json().catch(() => ({}));
-      if (!res.ok) throw new Error(data.error || data.errors?.[0]?.message || "Ajout impossible.");
+      const data = await res.json().catch(() => null);
+      if (isUnsureStatus(res.status) || (res.ok && !data?.item)) {
+        setUnsure(true);
+        setError("Connexion coupée avant la réponse : l’aliment a peut-être déjà été ajouté. Réessayez : il ne sera pas compté deux fois.");
+        return;
+      }
+      if (!res.ok) throw new Error(data?.error || data?.errors?.[0]?.message || "Ajout impossible.");
       onAdded(`${quantity.toLocaleString("fr-FR")} ${unitLabel(unit, quantity)} de ${selected.name} ajoutés.`);
-      close();
+      reset();
+      onClose();
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Ajout impossible.");
+      const lost = !(err instanceof Error) || err instanceof TypeError;
+      setUnsure(lost);
+      setError(lost ? "Connexion coupée avant la réponse : l’aliment a peut-être déjà été ajouté. Réessayez : il ne sera pas compté deux fois." : (err as Error).message);
     } finally {
       setBusy(false);
     }
