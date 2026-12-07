@@ -13,6 +13,8 @@ import { PantryItemSheet, type PantryLine, type PantryUpdate } from "../../src/c
 import { AddPantrySheet } from "../../src/components/pantry/AddPantrySheet";
 import { AddShoppingExtraSheet } from "../../src/components/shopping/AddShoppingExtraSheet";
 import { EditShoppingExtraSheet } from "../../src/components/shopping/EditShoppingExtraSheet";
+import { PutAwaySheet } from "../../src/components/shopping/PutAwaySheet";
+import { putAwayCandidates } from "../../src/lib/put-away";
 import { extraQuantityLabel, type ShoppingExtra } from "../../src/lib/shopping-extras";
 import { isItemChecked, type ShoppingCheck } from "../../src/lib/shopping-checks";
 import { Toast } from "../../src/components/ui/Toast";
@@ -68,6 +70,7 @@ export default function GardeMangerScreen() {
   const [extraError, setExtraError] = useState("");
   // Coches enregistrées des ingrédients calculés de la semaine (partagées avec la liste de courses web)
   const [checks, setChecks] = useState<ShoppingCheck[]>([]);
+  const [puttingAway, setPuttingAway] = useState(false);
   const [revision, setRevision] = useState(0);
   const reload = useCallback(() => setRevision((n) => n + 1), []);
   const [refreshing, setRefreshing] = useState(false);
@@ -132,6 +135,8 @@ export default function GardeMangerScreen() {
   const groups = groupBy(fresh, (item) => item.category || "Autres");
   const shoppingGroups = groupBy(shopping ?? [], (item) => item.category || "Autres");
   const toBuyExtras = extras.filter((extra) => !extra.checked);
+  // Articles cochés pas encore rangés au garde-manger
+  const toPutAway = putAwayCandidates(shopping ?? [], checks, extras);
   const toBuyCount = (shopping ?? []).filter((line) => !isItemChecked(line, checks)).length + toBuyExtras.length;
 
   // Coche enregistrée tout de suite à l'écran, annulée si le serveur refuse
@@ -313,6 +318,16 @@ export default function GardeMangerScreen() {
                 <Text style={s.addExtraText}>Ajouter un article</Text>
               </Pressable>
             )}
+            {toPutAway.length > 0 ? (
+              <Pressable onPress={() => setPuttingAway(true)} accessibilityRole="button" style={s.putAway}>
+                <Ionicons name="bag-check-outline" size={22} color={colors.primary[700]} />
+                <View style={{ flex: 1 }}>
+                  <Text style={s.putAwayTitle}>Ranger mes courses</Text>
+                  <Text style={s.putAwayMeta}>{toPutAway.length} article{toPutAway.length > 1 ? "s" : ""} coché{toPutAway.length > 1 ? "s" : ""} à mettre au garde-manger</Text>
+                </View>
+                <Ionicons name="chevron-forward" size={18} color={colors.muted} />
+              </Pressable>
+            ) : null}
             {extraError ? <Text accessibilityRole="alert" style={s.extraError}>{extraError}</Text> : null}
             {shopping === null && shoppingError ? (
               <LoadError title="Liste de courses impossible à charger" onRetry={reload} />
@@ -332,6 +347,7 @@ export default function GardeMangerScreen() {
                         <View key={extra.id} style={[s.extraRow, index > 0 && s.rowBorder]}>
                           <Pressable
                             onPress={() => toggleExtra(extra)}
+                            disabled={extra.stored}
                             accessibilityRole="checkbox"
                             accessibilityState={{ checked: extra.checked }}
                             aria-checked={extra.checked}
@@ -341,7 +357,10 @@ export default function GardeMangerScreen() {
                             <View style={[s.checkbox, extra.checked && s.checkboxOn]}>
                               {extra.checked ? <Ionicons name="checkmark" size={14} color={colors.white} /> : null}
                             </View>
-                            <Text style={[s.rowName, { flex: 1 }, extra.checked && s.struck]}>{extra.name}</Text>
+                            <View style={{ flex: 1, gap: 2 }}>
+                              <Text style={[s.rowName, extra.checked && s.struck]}>{extra.name}</Text>
+                              {extra.stored ? <Text style={[s.rowMeta, { color: colors.primary[700] }]}>Rangé au garde-manger</Text> : null}
+                            </View>
                           </Pressable>
                           <Pressable
                             onPress={() => setEditingExtra(extra)}
@@ -404,6 +423,8 @@ export default function GardeMangerScreen() {
       <PantryItemSheet item={selected} today={today} onClose={() => setSelectedId(null)} onChanged={changed} />
       <AddPantrySheet open={adding} today={today} onClose={() => setAdding(false)} onAdded={changed} />
       <AddShoppingExtraSheet open={addingExtra} week={weekStart} onClose={() => setAddingExtra(false)} onAdded={extraAdded} onUnsure={reload} />
+      <PutAwaySheet open={puttingAway} week={weekStart} today={today} candidates={toPutAway} onClose={() => setPuttingAway(false)}
+        onDone={(message) => { setPuttingAway(false); setToast(message); reload(); }} />
       <EditShoppingExtraSheet extra={editingExtra} onClose={() => setEditingExtra(null)} onSaved={extraAdded} />
       <Toast message={toast} onDismiss={dismissToast} />
     </SafeAreaView>
@@ -511,6 +532,9 @@ const s = StyleSheet.create({
   addExtra: { minHeight: 48, borderRadius: 999, backgroundColor: colors.primary[100], flexDirection: "row", alignItems: "center", justifyContent: "center", gap: 8, paddingHorizontal: 16 },
   addExtraText: { fontFamily: fonts.semibold, fontSize: 15, color: colors.primary[700] },
   extraError: { borderRadius: 16, backgroundColor: colors.red[50], paddingHorizontal: 14, paddingVertical: 10, fontFamily: fonts.medium, fontSize: 13, color: colors.red[700], overflow: "hidden" },
+  putAway: { flexDirection: "row", alignItems: "center", gap: 12, borderRadius: 20, backgroundColor: colors.primary[100], paddingHorizontal: 16, paddingVertical: 14 },
+  putAwayTitle: { fontFamily: fonts.semibold, fontSize: 15, color: colors.ink },
+  putAwayMeta: { fontFamily: fonts.regular, fontSize: 13, color: colors.muted },
   extraRow: { flexDirection: "row", alignItems: "center" },
   extraCheck: { flex: 1, flexDirection: "row", alignItems: "center", gap: 12, paddingLeft: 16, paddingVertical: 12, minHeight: 56 },
   extraQuantity: { height: 36, borderRadius: 999, flexDirection: "row", alignItems: "center", gap: 6, paddingHorizontal: 12 },

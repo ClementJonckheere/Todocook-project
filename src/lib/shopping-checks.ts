@@ -4,6 +4,8 @@ export interface ShoppingCheck {
   unit: string;
   /** Quantité à acheter au moment de la coche */
   quantity: number;
+  /** Rangé au garde-manger (« Ranger mes courses ») */
+  stored?: boolean;
 }
 
 /**

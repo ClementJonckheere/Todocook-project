@@ -3,7 +3,7 @@
 import { useState, useEffect } from "react";
 import { useRouter } from "next/navigation";
 import {
-  ArrowLeft, ShoppingCart, Check, ChevronLeft, ChevronRight, Pencil, Plus, X,
+  ArrowLeft, ShoppingCart, Check, ChevronLeft, ChevronRight, PackageCheck, Pencil, Plus, X,
 } from "lucide-react";
 import { format, addDays, startOfWeek, addWeeks, subWeeks } from "date-fns";
 import { fr } from "date-fns/locale";
@@ -14,6 +14,8 @@ import { extraQuantityLabel, type ShoppingExtra } from "@/lib/shopping-extras";
 import { isItemChecked, type ShoppingCheck } from "@/lib/shopping-checks";
 import { AddShoppingExtraSheet } from "@/components/shopping/AddShoppingExtraSheet";
 import { EditShoppingExtraSheet } from "@/components/shopping/EditShoppingExtraSheet";
+import { PutAwaySheet } from "@/components/shopping/PutAwaySheet";
+import { putAwayCandidates } from "@/lib/put-away";
 
 interface ShoppingItem {
   id: number;
@@ -39,6 +41,8 @@ export default function ListeCoursesPage() {
   const [adding, setAdding] = useState(false);
   const [editing, setEditing] = useState<ShoppingExtra | null>(null);
   const [extraError, setExtraError] = useState("");
+  const [puttingAway, setPuttingAway] = useState(false);
+  const [notice, setNotice] = useState("");
   const [attempt, setAttempt] = useState(0);
 
   const week = format(currentWeek, "yyyy-MM-dd");
@@ -47,6 +51,8 @@ export default function ListeCoursesPage() {
   const items = loading || failed ? [] : list!.items!;
   const extras = loading || failed ? [] : list!.extras;
   const checks = loading || failed ? [] : list!.checks;
+  // Articles cochés pas encore rangés au garde-manger
+  const toPutAway = putAwayCandidates(items, checks, extras);
 
   useEffect(() => {
     let active = true;
@@ -240,6 +246,24 @@ export default function ListeCoursesPage() {
               </div>
             )}
 
+            {toPutAway.length > 0 && (
+              <button type="button" onClick={() => { setNotice(""); setPuttingAway(true); }}
+                className="flex w-full items-center gap-3 rounded-xl bg-primary-50 p-3 text-left ring-[1.5px] ring-inset ring-primary-200 dark:bg-primary-900/30 dark:ring-primary-800">
+                <PackageCheck size={22} className="shrink-0 text-primary-600 dark:text-primary-300" aria-hidden="true" />
+                <span className="flex-1">
+                  <span className="block text-sm font-semibold text-gray-900 dark:text-white">Ranger mes courses</span>
+                  <span className="block text-xs text-gray-500 dark:text-gray-400">
+                    {toPutAway.length} article{toPutAway.length > 1 ? "s" : ""} coché{toPutAway.length > 1 ? "s" : ""} à mettre au garde-manger
+                  </span>
+                </span>
+                <ChevronRight size={18} className="text-gray-400" aria-hidden="true" />
+              </button>
+            )}
+
+            {notice && (
+              <p role="status" className="rounded-xl bg-primary-50 px-3.5 py-2.5 text-sm text-primary-800 dark:bg-primary-900/30 dark:text-primary-100">{notice}</p>
+            )}
+
             {extraError && (
               <p role="alert" className="rounded-xl bg-red-50 px-3.5 py-2.5 text-sm text-red-800 dark:bg-red-950/50 dark:text-red-200">{extraError}</p>
             )}
@@ -252,7 +276,7 @@ export default function ListeCoursesPage() {
                     const quantity = extraQuantityLabel(extra);
                     return (
                       <li key={extra.id} className={`flex items-center ${idx < extras.length - 1 ? "border-b border-gray-100 dark:border-gray-700" : ""} ${extra.checked ? "bg-gray-50 dark:bg-gray-750" : ""}`}>
-                        <button type="button" role="checkbox" aria-checked={extra.checked} onClick={() => toggleExtra(extra)}
+                        <button type="button" role="checkbox" aria-checked={extra.checked} onClick={() => toggleExtra(extra)} disabled={extra.stored}
                           className="flex min-w-0 flex-1 items-center gap-3 p-3 text-left">
                           <div className={`w-6 h-6 rounded-full border-2 flex items-center justify-center flex-shrink-0 transition-colors ${
                             extra.checked ? "bg-primary-500 border-primary-500" : "border-gray-300 dark:border-gray-600"}`}>
@@ -260,6 +284,7 @@ export default function ListeCoursesPage() {
                           </div>
                           <p className={`min-w-0 flex-1 font-medium text-sm break-words ${extra.checked ? "line-through text-gray-400 dark:text-gray-500" : "text-gray-900 dark:text-white"}`}>
                             {extra.name}
+                            {extra.stored && <span className="block text-xs font-normal text-primary-600 no-underline dark:text-primary-400">Rangé au garde-manger</span>}
                           </p>
                         </button>
                         <button type="button" onClick={() => setEditing(extra)}
@@ -324,6 +349,9 @@ export default function ListeCoursesPage() {
                                 {" "}(déjà {quantityText(item.in_pantry, item.unit)} en stock)
                               </span>
                             )}
+                            {checks.some((check) => check.ingredient_id === item.id && check.unit === item.unit && check.stored) && (
+                              <span className="text-primary-600 dark:text-primary-400"> · rangé au garde-manger</span>
+                            )}
                             {item.to_check && (
                               <span className="font-semibold text-accent-700 dark:text-accent-200"> · date dépassée au garde-manger, à vérifier</span>
                             )}
@@ -340,6 +368,8 @@ export default function ListeCoursesPage() {
       </div>
 
       <AddShoppingExtraSheet open={adding} week={week} onClose={() => setAdding(false)} onAdded={added} onUnsure={() => setAttempt((n) => n + 1)} />
+      <PutAwaySheet open={puttingAway} week={week} today={today} candidates={toPutAway} onClose={() => setPuttingAway(false)}
+        onDone={(message) => { setPuttingAway(false); setNotice(message); setAttempt((n) => n + 1); }} />
       <EditShoppingExtraSheet extra={editing} onClose={() => setEditing(null)} onSaved={added} />
     </div>
   );

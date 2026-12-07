@@ -2,8 +2,8 @@ import { NextRequest, NextResponse } from "next/server";
 import { query } from "@/lib/db";
 import { getAuthUser, UNAUTHENTICATED_RESPONSE } from "@/lib/auth";
 import { parseJsonBody, parseQuery } from "@/lib/api-validation";
-import { convertQuantity } from "@/lib/pantry-sync";
-import { addToLots, lotsByItem, withTransaction } from "@/lib/pantry-lots";
+import { addPurchase } from "@/lib/pantry-add";
+import { lotsByItem, withTransaction } from "@/lib/pantry-lots";
 import { applyPantryUpdate } from "@/lib/pantry-update";
 import type { DateType } from "@/lib/expiry";
 import { idQuerySchema, pantryAddSchema, pantryUpdateSchema } from "@/lib/schemas";
@@ -56,41 +56,14 @@ export async function POST(request: Request) {
     const addedQuantity = quantity ?? 1;
 
     const item = await withTransaction(async (client) => {
-      const { rows: existing } = await client.query<{ id: number; quantity: number; unit: string | null }>(
-        // Un ajout va toujours au frais ; le congélateur se remplit avec « Congeler une partie »
-        "SELECT id, quantity, unit FROM pantry_items WHERE user_id = $1 AND ingredient_id = $2 AND storage = 'frais' FOR UPDATE",
-        [userId, ingredient_id]
-      );
-      let itemId: number;
-      let amount = addedQuantity;
-      if (existing.length > 0 && Number(existing[0].quantity) > 0) {
-        // Un même aliment est regroupé en une seule ligne, dans l'unité du stock existant :
-        // ajouter « 1 unité » à 500 g donnait 501 unités. Si la conversion est impossible, on refuse.
-        const stockUnit = existing[0].unit ?? "g";
-        const converted = convertQuantity(ingredient, addedQuantity, addedUnit, stockUnit);
-        if (converted === null) return { conflict: stockUnit };
-        itemId = existing[0].id;
-        amount = converted;
-      } else if (existing.length > 0) {
-        // Stock épuisé : la ligne repart de zéro, dans l'unité du nouvel achat
-        itemId = existing[0].id;
-        await client.query("DELETE FROM pantry_lots WHERE pantry_item_id = $1", [itemId]);
-        await client.query("UPDATE pantry_items SET unit = $1 WHERE id = $2", [addedUnit, itemId]);
-      } else {
-        const { rows } = await client.query<{ id: number }>(
-          `INSERT INTO pantry_items (user_id, ingredient_id, quantity, unit, expires_at, date_type, storage)
-           VALUES ($1, $2, 0, $3, $4, $5, 'frais') RETURNING id`,
-          [userId, ingredient_id, addedUnit, expires_at ?? null, date_type ?? null]
-        );
-        itemId = rows[0].id;
-      }
-      // Chaque achat garde sa date : nouveau lot, ou regroupé avec un lot de même date et même type
-      await addToLots(client, itemId, amount, expires_at ?? null, date_type ?? null);
+      // Un ajout va toujours au frais ; le congélateur se remplit avec « Congeler une partie »
+      const added = await addPurchase(client, userId, { id: ingredient_id, ...ingredient }, addedQuantity, addedUnit, expires_at ?? null, date_type ?? null);
+      if ("conflict" in added) return added;
       const { rows } = await client.query(
         "SELECT id, quantity, unit, to_char(expires_at, 'YYYY-MM-DD') AS expires_at, date_type, storage FROM pantry_items WHERE id = $1",
-        [itemId]
+        [added.itemId]
       );
-      return { item: { ...rows[0], lots: (await lotsByItem([itemId], client)).get(itemId) ?? [] } };
+      return { item: { ...rows[0], lots: (await lotsByItem([added.itemId], client)).get(added.itemId) ?? [] } };
     });
     if ("conflict" in item) {
       return NextResponse.json({

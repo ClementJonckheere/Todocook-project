@@ -9,6 +9,8 @@ export interface ShoppingExtra {
   quantity: number | null;
   unit: string | null;
   checked: boolean;
+  /** Rangé au garde-manger (« Ranger mes courses ») */
+  stored: boolean;
 }
 
 /** Quantité lisible : « 500 g », « 2 », ou rien */
