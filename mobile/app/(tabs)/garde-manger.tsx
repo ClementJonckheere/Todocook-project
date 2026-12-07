@@ -8,7 +8,7 @@ import { addDays, format, parseISO, startOfWeek } from "date-fns";
 import { apiRequest, apiUrl } from "../../src/lib/api";
 import { useToday } from "../../src/lib/use-today";
 import { compareExpiry, freshness, type Freshness } from "../../src/lib/expiry";
-import { unitLabel } from "../../src/lib/units";
+import { quantityText } from "../../src/lib/units";
 import { PantryItemSheet, type PantryLine, type PantryUpdate } from "../../src/components/pantry/PantryItemSheet";
 import { AddPantrySheet } from "../../src/components/pantry/AddPantrySheet";
 import { AddShoppingExtraSheet } from "../../src/components/shopping/AddShoppingExtraSheet";
@@ -31,7 +31,6 @@ interface ShoppingItem {
 
 type Tab = "stock" | "courses";
 
-const amount = (value: number, unit: string) => `${(Math.round(Number(value) * 1000) / 1000).toLocaleString("fr-FR")} ${unitLabel(unit, Number(value))}`;
 const normalize = (text: string) => text.normalize("NFD").replace(/[̀-ͯ]/g, "").toLowerCase();
 const groupBy = <T,>(items: T[], key: (item: T) => string) =>
   items.reduce((groups, item) => {
@@ -250,7 +249,7 @@ export default function GardeMangerScreen() {
                   return (
                     <View key={item.id} style={[{ gap: 8 }, index > 0 && s.priorityBorder]}>
                       <View style={s.priorityRow}>
-                        <Text style={s.priorityName}>{item.name} · {amount(item.quantity, item.unit)}</Text>
+                        <Text style={s.priorityName}>{item.name} · {quantityText(item.quantity, item.unit)}</Text>
                         <Text style={[s.priorityState, { color: state.tone === "danger" ? colors.red[700] : state.tone === "ok" ? colors.primary[700] : colors.accent[700] }]}>
                           {state.label}
                         </Text>
@@ -375,7 +374,7 @@ export default function GardeMangerScreen() {
                           accessibilityRole="checkbox"
                           accessibilityState={{ checked }}
                           aria-checked={checked}
-                          accessibilityLabel={`${line.name}, ${amount(line.to_buy, line.unit)}`}
+                          accessibilityLabel={`${line.name}, ${quantityText(line.to_buy, line.unit)}`}
                           style={[s.row, index > 0 && s.rowBorder]}
                         >
                           <View style={[s.checkbox, checked && s.checkboxOn]}>
@@ -385,7 +384,7 @@ export default function GardeMangerScreen() {
                             <Text style={[s.rowName, checked && s.struck]}>{line.name}</Text>
                             {line.to_check && !checked ? <Text style={[s.rowMeta, s.rowMetaStrong, { color: colors.accent[700] }]}>Date dépassée au garde-manger · à vérifier</Text> : null}
                           </View>
-                          <Text style={[s.rowAmount, checked && s.struck]}>{amount(line.to_buy, line.unit)}</Text>
+                          <Text style={[s.rowAmount, checked && s.struck]}>{quantityText(line.to_buy, line.unit)}</Text>
                         </Pressable>
                       );
                     })}
@@ -404,7 +403,7 @@ export default function GardeMangerScreen() {
 
       <PantryItemSheet item={selected} today={today} onClose={() => setSelectedId(null)} onChanged={changed} />
       <AddPantrySheet open={adding} today={today} onClose={() => setAdding(false)} onAdded={changed} />
-      <AddShoppingExtraSheet open={addingExtra} week={weekStart} onClose={() => setAddingExtra(false)} onAdded={extraAdded} />
+      <AddShoppingExtraSheet open={addingExtra} week={weekStart} onClose={() => setAddingExtra(false)} onAdded={extraAdded} onUnsure={reload} />
       <EditShoppingExtraSheet extra={editingExtra} onClose={() => setEditingExtra(null)} onSaved={extraAdded} />
       <Toast message={toast} onDismiss={dismissToast} />
     </SafeAreaView>
@@ -425,14 +424,14 @@ function PantryRow({ item, today, first, onOpen }: { item: PantryLine; today: st
     <Pressable
       onPress={onOpen}
       accessibilityRole="button"
-      accessibilityLabel={`${item.name}, ${amount(item.quantity, item.unit)}${subtitle ? `, ${subtitle}` : ""}`}
+      accessibilityLabel={`${item.name}, ${quantityText(item.quantity, item.unit)}${subtitle ? `, ${subtitle}` : ""}`}
       style={({ pressed }) => [s.row, { minHeight: 64 }, !first && s.rowBorder, pressed && { backgroundColor: colors.warm[50] }, empty && { opacity: 0.6 }]}
     >
       <View style={{ flex: 1, gap: 2 }}>
         <Text style={s.rowName} numberOfLines={1}>{item.name}</Text>
         {subtitle ? <Text style={tone}>{subtitle}</Text> : null}
       </View>
-      <Text style={s.rowAmount}>{amount(item.quantity, item.unit)}</Text>
+      <Text style={s.rowAmount}>{quantityText(item.quantity, item.unit)}</Text>
     </Pressable>
   );
 }

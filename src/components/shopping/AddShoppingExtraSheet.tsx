@@ -1,10 +1,10 @@
 "use client";
 
 import { useEffect, useState } from "react";
-import { Plus, Search } from "lucide-react";
+import { CircleAlert, Plus, Search } from "lucide-react";
 import { apiUrl } from "@/lib/api";
 import { unitLabel } from "@/lib/units";
-import type { ShoppingExtra } from "@/lib/shopping-extras";
+import { newRequestId, readAddResponse, type AddOutcome, type ShoppingExtra } from "@/lib/shopping-extras";
 import { BottomSheet } from "@/components/ui/BottomSheet";
 
 interface Ingredient {
@@ -26,16 +26,28 @@ const unitsFor = (ingredient: Ingredient) => {
   return base === "g" ? ["g", "kg"] : [base];
 };
 
+/** Ajout envoyé dont le résultat n'est pas encore confirmé : renvoyé tel quel, avec le même identifiant */
+interface PendingAdd {
+  id: string;
+  key: string;
+  body: Record<string, unknown>;
+  label: string;
+}
+
 /**
  * Ajout d'un article à la liste de courses de la semaine : un ingrédient du catalogue
  * (quantité facultative) ou un texte libre (« éponges »).
+ * Chaque ajout porte un identifiant, réutilisé quand on le renvoie : après une coupure, l'article
+ * est « à vérifier » et le renvoi ne peut pas l'ajouter deux fois.
  */
-export function AddShoppingExtraSheet({ open, week, onClose, onAdded }: {
+export function AddShoppingExtraSheet({ open, week, onClose, onAdded, onUnsure }: {
   open: boolean;
   /** Lundi de la semaine affichée */
   week: string;
   onClose: () => void;
   onAdded: (extra: ShoppingExtra) => void;
+  /** Fermée sans savoir si le dernier ajout a été enregistré : la liste doit être rechargée */
+  onUnsure?: () => void;
 }) {
   const [query, setQuery] = useState("");
   // failed : la recherche a échoué (panne, coupure) : ce n'est pas un catalogue vide
@@ -46,6 +58,8 @@ export function AddShoppingExtraSheet({ open, week, onClose, onAdded }: {
   const [unit, setUnit] = useState("g");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
+  const [pending, setPending] = useState<PendingAdd | null>(null);
+  const [unsure, setUnsure] = useState(false);
 
   const term = query.trim();
   useEffect(() => {
@@ -75,8 +89,12 @@ export function AddShoppingExtraSheet({ open, week, onClose, onAdded }: {
   const hasQuantity = amount.trim() !== "";
   const validQuantity = !hasQuantity || (Number.isFinite(quantity) && quantity > 0 && quantity <= 100000);
 
-  const reset = () => { setSelected(null); setAmount(""); setError(""); setQuery(""); };
-  const close = () => { reset(); onClose(); };
+  const reset = () => { setSelected(null); setAmount(""); setError(""); setQuery(""); setPending(null); setUnsure(false); };
+  const close = () => {
+    if (unsure) onUnsure?.();
+    reset();
+    onClose();
+  };
 
   const pick = (ingredient: Ingredient) => {
     setSelected(ingredient);
@@ -85,34 +103,59 @@ export function AddShoppingExtraSheet({ open, week, onClose, onAdded }: {
     setError("");
   };
 
-  const save = async (body: Record<string, unknown>) => {
+  // Le même ajout renvoyé garde son identifiant : le serveur ne l'applique qu'une fois
+  const save = async (body: Record<string, unknown>, label: string) => {
+    const key = JSON.stringify({ week, ...body });
+    const attempt = pending?.key === key ? pending : { id: newRequestId(), key, body, label };
+    setPending(attempt);
     setBusy(true);
     setError("");
+    let outcome: AddOutcome;
     try {
       const res = await fetch(apiUrl("/api/shopping-list/extras"), {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ week, ...body }),
+        body: JSON.stringify({ week, ...body, request_id: attempt.id }),
       });
-      const data = await res.json().catch(() => ({}));
-      if (!res.ok || typeof data?.id !== "number") throw new Error(data?.error || data?.errors?.[0]?.message || "Ajout impossible.");
-      onAdded(data as ShoppingExtra);
-      close();
-    } catch (err) {
-      setError(err instanceof TypeError ? "Connexion interrompue : l’article n’a pas été ajouté." : err instanceof Error ? err.message : "Ajout impossible.");
-    } finally {
-      setBusy(false);
+      outcome = await readAddResponse(res);
+    } catch {
+      outcome = { kind: "unsure" };
+    }
+    setBusy(false);
+    if (outcome.kind === "saved") {
+      onAdded(outcome.extra);
+      reset();
+      onClose();
+    } else if (outcome.kind === "refused") {
+      setUnsure(false);
+      setError(outcome.message);
+    } else {
+      setUnsure(true);
     }
   };
 
   const addIngredient = () => {
     if (!selected || !validQuantity) return;
-    save({ ingredient_id: selected.id, ...(hasQuantity ? { quantity, unit } : {}) });
+    save({ ingredient_id: selected.id, ...(hasQuantity ? { quantity, unit } : {}) },
+      hasQuantity ? `${quantity.toLocaleString("fr-FR")} ${unitLabel(unit, quantity)} de ${selected.name}` : selected.name);
   };
 
   return (
-    <BottomSheet open={open} title={selected ? selected.name : "Ajouter à la liste"} onClose={close}>
-      {!selected ? (
+    <BottomSheet open={open} title={unsure ? "Ajout à vérifier" : selected ? selected.name : "Ajouter à la liste"} onClose={close}>
+      {unsure && pending ? (
+        <div className="flex flex-col gap-4 pb-2 text-ink dark:text-white">
+          <div role="alert" className="flex gap-3 rounded-2xl bg-accent-100 px-4 py-3.5 text-sm text-accent-800 dark:bg-accent-900/40 dark:text-accent-100">
+            <CircleAlert size={20} aria-hidden="true" className="mt-0.5 shrink-0" />
+            <p>
+              La connexion a été coupée avant la réponse : <strong>« {pending.label} »</strong> a peut-être déjà été ajouté.
+              Vérifiez l’ajout : s’il est déjà enregistré, il ne sera pas compté deux fois.
+            </p>
+          </div>
+          <button type="button" disabled={busy} onClick={() => save(pending.body, pending.label)} className="h-12 rounded-full bg-primary-500 text-[15px] font-semibold text-white disabled:opacity-50">
+            {busy ? "Vérification…" : "Vérifier l’ajout"}
+          </button>
+        </div>
+      ) : !selected ? (
         <div className="flex flex-col gap-3 pb-2 text-ink dark:text-white">
           <label className="flex h-12 items-center gap-2.5 rounded-full bg-warm-50 px-4 dark:bg-gray-800">
             <Search size={18} className="text-muted" aria-hidden="true" />
@@ -122,13 +165,13 @@ export function AddShoppingExtraSheet({ open, week, onClose, onAdded }: {
               value={query}
               maxLength={100}
               onChange={(event) => setQuery(event.target.value)}
-              onKeyDown={(event) => { if (event.key === "Enter" && term && !busy) save({ name: term }); }}
+              onKeyDown={(event) => { if (event.key === "Enter" && term && !busy) save({ name: term }, term); }}
               placeholder="Riz, lait, éponges…"
               className="flex-1 bg-transparent text-base outline-none placeholder:text-muted"
             />
           </label>
           {term && (
-            <button type="button" disabled={busy} onClick={() => save({ name: term })}
+            <button type="button" disabled={busy} onClick={() => save({ name: term }, term)}
               className="flex min-h-[52px] items-center gap-3 rounded-[18px] bg-primary-100 px-4 text-left text-[15px] font-semibold text-primary-700 disabled:opacity-50 dark:bg-primary-900/40 dark:text-primary-100">
               <Plus size={20} aria-hidden="true" className="shrink-0" />
               <span className="min-w-0 break-words">Ajouter « {term} »</span>
