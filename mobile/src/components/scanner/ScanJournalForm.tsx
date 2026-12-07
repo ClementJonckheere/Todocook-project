@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useRef, useState } from "react";
 import { View, Text, TextInput, Pressable, StyleSheet } from "react-native";
 import { Ionicons } from "@expo/vector-icons";
 import * as Crypto from "expo-crypto";
@@ -7,6 +7,9 @@ import { journalPantryMessage, journalUnit, MEAL_LABELS, type MealType } from ".
 import { formatAmount } from "../../lib/package-size";
 import { unitLabel } from "../../lib/units";
 import { decimalInput, sheetStyles, TONES } from "../pantry/PantryItemSheet";
+import { StockCheckAlert } from "../journal/StockCheckAlert";
+import { usePantryStock } from "../journal/usePantryStock";
+import { stockSettled, WITHOUT_DEDUCTION_NOTE } from "../../lib/pantry-stock";
 import { colors } from "../../theme/colors";
 import { fonts, numeric } from "../../theme/typography";
 
@@ -38,26 +41,14 @@ export function ScanJournalForm({ product, day, nutritionComplete, onDone }: {
 }) {
   const [gramsText, setGramsText] = useState("");
   const [meal, setMeal] = useState<MealType>(() => mealForHour(new Date().getHours()));
-  const [stock, setStock] = useState<{ quantity: number; unit: string } | null>(null);
+  const { check, retry } = usePantryStock(product.id, nutritionComplete);
+  const stock = check.status === "ready" ? check.line : null;
   const [fromPantry, setFromPantry] = useState(true);
+  const [withoutDeduction, setWithoutDeduction] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   // Clé d'idempotence : un nouvel envoi après une coupure réseau ne crée pas de doublon
   const entryKey = useRef("");
-
-  // Le produit est-il au frais dans le garde-manger ?
-  useEffect(() => {
-    let active = true;
-    apiRequest(apiUrl("/api/pantry"))
-      .then((res) => (res.ok ? res.json() : []))
-      .then((items: { ingredient_id: number; quantity: number; unit: string; storage?: string }[]) => {
-        if (!active || !Array.isArray(items)) return;
-        const line = items.find((item) => item.ingredient_id === product.id && (item.storage ?? "frais") === "frais" && Number(item.quantity) > 0);
-        setStock(line ? { quantity: Number(line.quantity), unit: line.unit } : null);
-      })
-      .catch(() => undefined);
-    return () => { active = false; };
-  }, [product.id]);
 
   const parsed = Number(gramsText.replace(",", "."));
   const grams = Number.isFinite(parsed) && parsed > 0 && parsed <= 10000 ? parsed : 0;
@@ -67,8 +58,10 @@ export function ScanJournalForm({ product, day, nutritionComplete, onDone }: {
   const drink = unit === "ml";
   const delta = drink ? 50 : 10;
 
+  const ready = grams > 0 && !busy && stockSettled(check, withoutDeduction);
+
   const submit = async () => {
-    if (!grams) return;
+    if (!grams || !stockSettled(check, withoutDeduction)) return;
     setBusy(true);
     setError("");
     if (!entryKey.current) entryKey.current = Crypto.randomUUID();
@@ -79,7 +72,7 @@ export function ScanJournalForm({ product, day, nutritionComplete, onDone }: {
       });
       const data = await res.json().catch(() => ({}));
       if (!res.ok) throw new Error(data.error || data.errors?.[0]?.message || "Ajout impossible.");
-      onDone([`${formatAmount(grams)} ${unit} de ${product.name} ajoutés au journal (${MEAL_LABELS[meal].toLowerCase()}).`, journalPantryMessage(data.pantry)].filter(Boolean).join(" "));
+      onDone([`${formatAmount(grams)} ${unit} de ${product.name} ajoutés au journal (${MEAL_LABELS[meal].toLowerCase()}).`, journalPantryMessage(data.pantry), check.status === "error" ? WITHOUT_DEDUCTION_NOTE : ""].filter(Boolean).join(" "));
     } catch (err) {
       setError(err instanceof Error ? err.message : "Ajout impossible.");
     } finally {
@@ -147,9 +140,10 @@ export function ScanJournalForm({ product, day, nutritionComplete, onDone }: {
         </Pressable>
       )}
 
+      {check.status === "error" && <StockCheckAlert withoutDeduction={withoutDeduction} onToggle={() => setWithoutDeduction(!withoutDeduction)} onRetry={() => { setWithoutDeduction(false); retry(); }} />}
       {error ? <Text accessibilityRole="alert" style={[s.notice, TONES.danger]}>{error}</Text> : null}
-      <Pressable disabled={!grams || busy} onPress={submit} accessibilityRole="button" style={({ pressed }) => [s.primary, (!grams || busy) && s.disabled, pressed && { transform: [{ scale: 0.98 }] }]}>
-        <Text style={[s.primaryText, { fontSize: 16 }]}>{grams ? (drink ? `J’ai bu ${formatAmount(grams)} ml` : `Ajouter ${formatAmount(grams)} g au journal`) : drink ? "Indiquez la quantité bue" : "Indiquez la quantité mangée"}</Text>
+      <Pressable disabled={!ready} onPress={submit} accessibilityRole="button" style={({ pressed }) => [s.primary, !ready && s.disabled, pressed && { transform: [{ scale: 0.98 }] }]}>
+        <Text style={[s.primaryText, { fontSize: 16 }]}>{check.status === "loading" ? "Vérification du stock…" : grams ? (drink ? `J’ai bu ${formatAmount(grams)} ml` : `Ajouter ${formatAmount(grams)} g au journal`) : drink ? "Indiquez la quantité bue" : "Indiquez la quantité mangée"}</Text>
       </Pressable>
     </View>
   );

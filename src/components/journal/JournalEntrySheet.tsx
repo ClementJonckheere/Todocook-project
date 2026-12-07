@@ -1,11 +1,14 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useState } from "react";
 import { Check, Minus, Plus } from "lucide-react";
 import { apiUrl } from "@/lib/api";
 import { journalPantryMessage, MEAL_LABELS, type MealType, type PantryMovement } from "@/lib/food-journal";
 import { BottomSheet } from "@/components/ui/BottomSheet";
 import { chipClass } from "@/components/scanner/ScanStockForm";
+import { StockCheckAlert } from "@/components/journal/StockCheckAlert";
+import { usePantryStock } from "@/components/journal/usePantryStock";
+import { stockSettled, WITHOUT_DEDUCTION_NOTE } from "@/lib/pantry-stock";
 
 export interface JournalEntry {
   id: number;
@@ -40,23 +43,13 @@ function EntryForm({ entry, onClose, onChanged }: { entry: JournalEntry; onClose
   const [gramsText, setGramsText] = useState(String(entry.grams).replace(".", ","));
   const [meal, setMeal] = useState<MealType>(entry.meal_type);
   const [fromPantry, setFromPantry] = useState(entry.from_pantry);
-  const [inStock, setInStock] = useState(entry.from_pantry);
+  // La case « garde-manger » n'est proposée que si l'aliment y est (ou en avait déjà été retiré)
+  const { check, retry } = usePantryStock(entry.ingredient_id, !entry.from_pantry);
+  const inStock = entry.from_pantry || (check.status === "ready" && check.line !== null);
+  const [withoutDeduction, setWithoutDeduction] = useState(false);
   const [confirmDelete, setConfirmDelete] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
-
-  // La case « garde-manger » n'est proposée que si l'aliment y est (ou en avait déjà été retiré)
-  useEffect(() => {
-    if (entry.from_pantry || entry.ingredient_id === null) return;
-    let active = true;
-    fetch(apiUrl("/api/pantry"))
-      .then((res) => (res.ok ? res.json() : []))
-      .then((items: { ingredient_id: number; quantity: number; storage?: string }[]) => {
-        if (active && Array.isArray(items)) setInStock(items.some((item) => item.ingredient_id === entry.ingredient_id && (item.storage ?? "frais") === "frais" && Number(item.quantity) > 0));
-      })
-      .catch(() => undefined);
-    return () => { active = false; };
-  }, [entry.ingredient_id, entry.from_pantry]);
 
   const parsed = Number(gramsText.replace(",", "."));
   const grams = Number.isFinite(parsed) && parsed > 0 && parsed <= 10000 ? parsed : 0;
@@ -81,13 +74,14 @@ function EntryForm({ entry, onClose, onChanged }: { entry: JournalEntry; onClose
     }
   };
 
+  const settled = stockSettled(check, withoutDeduction);
   const save = () => run(
     () => fetch(apiUrl("/api/food-journal"), {
       method: "PATCH",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ id: entry.id, grams, meal_type: meal, ...(inStock ? { from_pantry: fromPantry } : {}) }),
     }),
-    (data) => ["Saisie mise à jour.", journalPantryMessage(data.pantry)].filter(Boolean).join(" ")
+    (data) => ["Saisie mise à jour.", journalPantryMessage(data.pantry), check.status === "error" ? WITHOUT_DEDUCTION_NOTE : ""].filter(Boolean).join(" ")
   );
   const remove = () => run(
     () => fetch(apiUrl(`/api/food-journal?id=${entry.id}`), { method: "DELETE" }),
@@ -125,8 +119,9 @@ function EntryForm({ entry, onClose, onChanged }: { entry: JournalEntry; onClose
           Pris dans mon garde-manger
         </button>
       )}
+      {check.status === "error" && <StockCheckAlert withoutDeduction={withoutDeduction} onToggle={() => setWithoutDeduction(!withoutDeduction)} onRetry={() => { setWithoutDeduction(false); retry(); }} />}
       {error && <p role="alert" className="rounded-2xl bg-red-50 px-3.5 py-2.5 text-sm text-red-800 dark:bg-red-950/50 dark:text-red-200">{error}</p>}
-      <button type="button" disabled={!changed || busy} onClick={save} className="h-14 rounded-full bg-primary-500 text-base font-semibold text-white disabled:opacity-50">Enregistrer</button>
+      <button type="button" disabled={!changed || busy || !settled} onClick={save} className="h-14 rounded-full bg-primary-500 text-base font-semibold text-white disabled:opacity-50">Enregistrer</button>
       {!confirmDelete ? (
         <button type="button" onClick={() => setConfirmDelete(true)} className="h-11 text-sm font-semibold text-red-700 dark:text-red-400">Supprimer la saisie</button>
       ) : (
