@@ -9,6 +9,7 @@ import { format, addDays, startOfWeek, addWeeks, subWeeks } from "date-fns";
 import { fr } from "date-fns/locale";
 import { apiUrl } from "@/lib/api";
 import { useToday } from "@/lib/use-today";
+import { quantityText } from "@/lib/units";
 import { extraQuantityLabel, type ShoppingExtra } from "@/lib/shopping-extras";
 import { isItemChecked, type ShoppingCheck } from "@/lib/shopping-checks";
 import { AddShoppingExtraSheet } from "@/components/shopping/AddShoppingExtraSheet";
@@ -317,10 +318,10 @@ export default function ListeCoursesPage() {
                             {item.name}
                           </p>
                           <p className="text-xs text-gray-500 dark:text-gray-400">
-                            {Math.round(item.to_buy)} {item.unit}
+                            {quantityText(item.to_buy, item.unit)}
                             {item.in_pantry > 0 && (
                               <span className="text-primary-600 dark:text-primary-400">
-                                {" "}(déjà {Math.round(item.in_pantry)} {item.unit} en stock)
+                                {" "}(déjà {quantityText(item.in_pantry, item.unit)} en stock)
                               </span>
                             )}
                             {item.to_check && (

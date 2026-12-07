@@ -7,7 +7,7 @@ import { addDays, format, parseISO, startOfWeek } from "date-fns";
 import { apiUrl } from "@/lib/api";
 import { useToday } from "@/lib/use-today";
 import { compareExpiry, freshness, type Freshness } from "@/lib/expiry";
-import { unitLabel } from "@/lib/units";
+import { quantityText } from "@/lib/units";
 import { extraQuantityLabel, type ShoppingExtra } from "@/lib/shopping-extras";
 import { isItemChecked, type ShoppingCheck } from "@/lib/shopping-checks";
 import { PantryItemSheet, type PantryLine, type PantryUpdate } from "@/components/pantry/PantryItemSheet";
@@ -23,7 +23,6 @@ interface ShoppingItem {
   to_check?: boolean;
 }
 
-const amount = (value: number, unit: string) => `${(Math.round(Number(value) * 1000) / 1000).toLocaleString("fr-FR")} ${unitLabel(unit, Number(value))}`;
 const normalize = (text: string) => text.normalize("NFD").replace(/[̀-ͯ]/g, "").toLowerCase();
 const groupBy = <T,>(items: T[], key: (item: T) => string) =>
   items.reduce((groups, item) => {
@@ -154,7 +153,7 @@ export default function GardeMangerPage() {
                 return (
                   <div key={item.id} className={`flex flex-col gap-2 ${index > 0 ? "border-t border-accent-200 pt-2.5 dark:border-accent-800" : ""}`}>
                     <div className="flex items-baseline justify-between gap-3 text-sm">
-                      <span>{item.name} · {amount(item.quantity, item.unit)}</span>
+                      <span>{item.name} · {quantityText(item.quantity, item.unit)}</span>
                       <span className={`shrink-0 font-semibold ${state.tone === "danger" ? "text-red-800 dark:text-red-300" : state.tone === "ok" ? "text-primary-700 dark:text-primary-200" : "text-accent-700 dark:text-accent-200"}`}>
                         {state.label}
                       </span>
@@ -244,7 +243,7 @@ export default function GardeMangerPage() {
                         <span className="text-[15px] font-semibold">{line.name}</span>
                         {line.to_check && <span className="text-xs font-semibold text-accent-700 dark:text-accent-200">Date dépassée au garde-manger · à vérifier</span>}
                       </span>
-                      <span className="font-numeric text-[15px] font-semibold">{amount(line.to_buy, line.unit)}</span>
+                      <span className="font-numeric text-[15px] font-semibold">{quantityText(line.to_buy, line.unit)}</span>
                     </li>
                   ))}
                 </ul>
@@ -282,7 +281,7 @@ function PantryRow({ item, today, onOpen }: { item: PantryLine; today: string; o
           <span className="truncate text-[15px] font-semibold">{item.name}</span>
           {subtitle && <span className={`text-xs ${tone}`}>{subtitle}</span>}
         </span>
-        <span className="font-numeric shrink-0 text-[15px] font-semibold">{amount(item.quantity, item.unit)}</span>
+        <span className="font-numeric shrink-0 text-[15px] font-semibold">{quantityText(item.quantity, item.unit)}</span>
       </button>
     </li>
   );
