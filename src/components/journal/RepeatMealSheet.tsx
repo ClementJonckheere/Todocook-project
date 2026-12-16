@@ -85,7 +85,7 @@ function RepeatForm({ meal, day, onDone }: { meal: LastMeal; day: string; onDone
           const delta = line.unit === "ml" ? 50 : 10;
           const value = lineAmount(line);
           return (
-            <li key={line.ingredient_id} className="flex items-center gap-3 px-3 py-2.5">
+            <li key={line.line} className="flex items-center gap-3 px-3 py-2.5">
               <button type="button" role="checkbox" aria-checked={line.included} aria-label={`Inclure ${line.name}`} disabled={fieldsLocked}
                 onClick={() => update(index, { included: !line.included })} className="flex h-11 w-8 items-center justify-center">
                 <span className={checkbox(line.included)}>{line.included && <Check size={14} strokeWidth={3} aria-hidden="true" />}</span>

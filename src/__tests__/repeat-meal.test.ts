@@ -1,3 +1,4 @@
+import * as mobile from "../../mobile/src/lib/repeat-meal";
 import { lastMealSummary, lastMealTitle, repeatDoneMessage, repeatButtonLabel, repeatItems, repeatSelection, repeatTitle, toRepeatLines, type LastMealItem } from "@/lib/repeat-meal";
 
 const item = (name: string, grams: number, unit: "g" | "ml" = "g", calories = 100): LastMealItem =>
@@ -38,6 +39,22 @@ describe("reprendre mon dernier repas", () => {
     const changed = repeatItems(lines, keys, () => `k${++n}`);
     expect(changed[0]).toMatchObject({ grams: 75, entry_key: "k3" });
     expect(changed[1].entry_key).toBe(first[1].entry_key);
+  });
+});
+
+describe("même aliment deux fois dans le repas", () => {
+  it("donne une clé par ligne (deux tranches de pain de 30 g = deux saisies)", () => {
+    let n = 0;
+    const keys = new Map<string, string>();
+    const lines = toRepeatLines([item("Pain", 30), item("Pain", 30), item("Beurre", 10)]);
+    const sent = repeatItems(lines, keys, () => `k${++n}`);
+    expect(new Set(sent.map((line) => line.entry_key)).size).toBe(3);
+    // Renvoi après une coupure : mêmes clés
+    expect(repeatItems(lines, keys, () => `k${++n}`)).toEqual(sent);
+    // Même règle dans l'app mobile
+    let m = 0;
+    const mobileSent = mobile.repeatItems(mobile.toRepeatLines([item("Pain", 30), item("Pain", 30)]), new Map(), () => `m${++m}`);
+    expect(new Set(mobileSent.map((line) => line.entry_key)).size).toBe(2);
   });
 });
 

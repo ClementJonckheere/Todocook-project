@@ -156,11 +156,12 @@ export function AddPantrySheet({ open, today, onClose, onAdded }: {
                 autoComplete="off"
                 value={amount}
                 onChange={(event) => setAmount(event.target.value.replace(/[^0-9.,]/g, "").slice(0, 8))}
+                disabled={unsure}
                 placeholder="500"
                 className="h-12 w-24 rounded-[14px] bg-white px-3 text-right text-base font-semibold outline-none ring-2 ring-inset ring-primary-500 font-numeric dark:bg-gray-900"
               />
               {unitsFor(selected).map((value) => (
-                <button key={value} type="button" aria-pressed={unit === value} onClick={() => setUnit(value)} className={chip(unit === value)}>
+                <button key={value} type="button" aria-pressed={unit === value} disabled={unsure} onClick={() => setUnit(value)} className={`${chip(unit === value)} disabled:opacity-60`}>
                   {unitLabel(value, quantity || 0)}
                 </button>
               ))}
@@ -168,10 +169,10 @@ export function AddPantrySheet({ open, today, onClose, onAdded }: {
           </div>
           <div className="flex flex-col gap-2">
             <label htmlFor="add-date" className="text-[15px] font-semibold">Date sur l’emballage <span className="font-normal text-muted">(facultatif)</span></label>
-            <input id="add-date" type="date" value={expiresAt} onChange={(event) => setExpiresAt(event.target.value)} className="h-12 rounded-[14px] bg-white px-3.5 text-base ring-[1.5px] ring-inset ring-warm-400 dark:bg-gray-900 dark:ring-gray-600" />
+            <input id="add-date" type="date" value={expiresAt} disabled={unsure} onChange={(event) => setExpiresAt(event.target.value)} className="h-12 rounded-[14px] bg-white px-3.5 text-base ring-[1.5px] ring-inset ring-warm-400 dark:bg-gray-900 dark:ring-gray-600" />
             <div className="flex flex-wrap gap-2">
               {expiryShortcuts(today).map((shortcut) => (
-                <button key={shortcut.label} type="button" aria-pressed={expiresAt === shortcut.date} onClick={() => setExpiresAt(shortcut.date)} className={chip(expiresAt === shortcut.date)}>
+                <button key={shortcut.label} type="button" aria-pressed={expiresAt === shortcut.date} disabled={unsure} onClick={() => setExpiresAt(shortcut.date)} className={`${chip(expiresAt === shortcut.date)} disabled:opacity-60`}>
                   {shortcut.label}
                 </button>
               ))}
@@ -180,9 +181,10 @@ export function AddPantrySheet({ open, today, onClose, onAdded }: {
           {error && <p role="alert" className="rounded-2xl bg-red-50 px-3.5 py-2.5 text-sm text-red-800 dark:bg-red-950/50 dark:text-red-200">{error}</p>}
           <div className="flex gap-2.5">
             <button type="button" disabled={!valid || busy} onClick={submit} className="h-12 flex-1 rounded-full bg-primary-500 text-[15px] font-semibold text-white disabled:opacity-50">
-              {valid ? `Ajouter ${quantity.toLocaleString("fr-FR")} ${unitLabel(unit, quantity)}` : "Ajouter au garde-manger"}
+              {busy && unsure ? "Vérification…" : unsure ? "Vérifier l’ajout" : valid ? `Ajouter ${quantity.toLocaleString("fr-FR")} ${unitLabel(unit, quantity)}` : "Ajouter au garde-manger"}
             </button>
-            <button type="button" onClick={() => setSelected(null)} className="h-12 rounded-full px-4 text-[15px] font-semibold">Retour</button>
+            {/* Ajout peut-être déjà enregistré : rien ne change avant sa vérification (même identifiant renvoyé) */}
+            {!unsure && <button type="button" onClick={() => setSelected(null)} className="h-12 rounded-full px-4 text-[15px] font-semibold">Retour</button>}
           </div>
         </div>
       )}

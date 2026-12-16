@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { View, Text, TextInput, Pressable, ScrollView, StyleSheet, RefreshControl, AppState } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
 import { useFocusEffect, useLocalSearchParams, useRouter } from "expo-router";
@@ -110,6 +110,9 @@ export default function GardeMangerScreen() {
   // Semaine de la liste affichée, et hors connexion la date de la liste enregistrée sur le téléphone
   const [listWeek, setListWeek] = useState<string | null>(null);
   const [offlineSavedAt, setOfflineSavedAt] = useState<string | null>(null);
+  // Semaine affichée, lue par le chargement sans en dépendre (un échec ne relance pas le chargement)
+  const listWeekRef = useRef<string | null>(null);
+  useEffect(() => { listWeekRef.current = listWeek; }, [listWeek]);
   // Coches de la semaine faites sans réseau, pas encore envoyées
   const [queued, setQueued] = useState(0);
   const refreshQueued = useCallback(async () => setQueued(pendingCount(await readPending(), weekStart)), [weekStart]);
@@ -149,7 +152,14 @@ export default function GardeMangerScreen() {
         if (!active) return;
         setShoppingError(true);
         const snap = store[weekStart];
-        if (!snap) return;
+        if (!snap) {
+          // Aucune liste enregistrée pour cette semaine (nouvelle semaine sans réseau) : jamais la liste
+          // d'une autre semaine présentée comme celle-ci, ni des coches envoyées sur la mauvaise semaine
+          if (listWeekRef.current !== weekStart) {
+            setShopping(null); setExtras([]); setChecks([]); setListWeek(null); setOfflineSavedAt(null);
+          }
+          return;
+        }
         const shown = applyPending(weekStart, snap.checks as ShoppingCheck[], snap.extras as ShoppingExtra[], pending);
         setShopping(snap.items as ShoppingItem[]); setExtras(shown.extras); setChecks(shown.checks);
         setListWeek(weekStart); setOfflineSavedAt(snap.savedAt);
