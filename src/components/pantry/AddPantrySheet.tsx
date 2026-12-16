@@ -7,6 +7,7 @@ import { apiUrl } from "@/lib/api";
 import { expiryShortcuts } from "@/lib/expiry";
 import { unitLabel } from "@/lib/units";
 import { isUnsureStatus, requestFor, type PendingRequest } from "@/lib/request-id";
+import { clearUnsure, pantryScope, readUnsure, saveUnsure, type PantryWrite } from "@/lib/unsure-writes";
 import { BottomSheet } from "@/components/ui/BottomSheet";
 
 interface Ingredient {
@@ -77,17 +78,35 @@ export function AddPantrySheet({ open, today, onClose, onAdded }: {
 
   const pick = (ingredient: Ingredient) => {
     setSelected(ingredient);
+    setError("");
+    // Un ajout de cet aliment attend encore sa réponse (fiche fermée, scanner…) : on propose de le
+    // vérifier, avec le même identifiant, avant tout nouvel ajout
+    const previous = readUnsure<PantryWrite>(pantryScope(ingredient.id));
+    const body = previous?.data.body;
+    if (previous && body) {
+      setUnit(String(body.unit ?? unitsFor(ingredient)[0]));
+      setAmount(String(body.quantity ?? "").replace(".", ","));
+      setExpiresAt(typeof body.expires_at === "string" ? body.expires_at : "");
+      setPending({ id: previous.id, key: JSON.stringify(body) });
+      setUnsure(true);
+      setError(`Un ajout de ${previous.data.label} n’a pas reçu de réponse : il a peut-être déjà été enregistré. Vérifiez l’ajout : il ne sera pas compté deux fois.`);
+      return;
+    }
     setUnit(unitsFor(ingredient)[0]);
     setAmount("");
     setExpiresAt("");
-    setError("");
   };
 
   const submit = async () => {
     if (!valid || !selected) return;
-    const body = { ingredient_id: selected.id, quantity, unit, ...(expiresAt ? { expires_at: expiresAt } : {}) };
+    const body = pending && unsure ? JSON.parse(pending.key) as Record<string, unknown>
+      : { ingredient_id: selected.id, quantity, unit, ...(expiresAt ? { expires_at: expiresAt } : {}) };
     const attempt = requestFor(pending, body);
+    const scope = pantryScope(selected.id);
+    const label = `${Number(body.quantity).toLocaleString("fr-FR")} ${unitLabel(String(body.unit), Number(body.quantity))}`;
     setPending(attempt);
+    // Gardé sur l'appareil avant l'envoi : si la réponse se perd, rouvrir la fiche proposera de le vérifier
+    saveUnsure<PantryWrite>(scope, attempt.id, { body, label });
     setBusy(true);
     setError("");
     try {
@@ -102,8 +121,9 @@ export function AddPantrySheet({ open, today, onClose, onAdded }: {
         setError("Connexion coupée avant la réponse : l’aliment a peut-être déjà été ajouté. Réessayez : il ne sera pas compté deux fois.");
         return;
       }
+      clearUnsure(scope, attempt.id);
       if (!res.ok) throw new Error(data?.error || data?.errors?.[0]?.message || "Ajout impossible.");
-      onAdded(`${quantity.toLocaleString("fr-FR")} ${unitLabel(unit, quantity)} de ${selected.name} ajoutés.`);
+      onAdded(`${label} de ${selected.name} ajoutés.`);
       reset();
       onClose();
     } catch (err) {

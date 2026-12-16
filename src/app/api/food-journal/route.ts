@@ -64,9 +64,11 @@ export async function POST(request: Request) {
   });
   if (created) return NextResponse.json(created, { status: 201 });
 
-  // Renvoi de la même saisie (coupure réseau) : rien n'est retiré une seconde fois
+  // Renvoi de la même saisie (coupure réseau) : rien n'est retiré une seconde fois. Le choix « retirer du
+  // garde-manger » doit être le même : sinon on confirmerait « sans retrait » alors que le stock a baissé
   const previous = await query(
-    "SELECT id FROM food_journal WHERE user_id=$1 AND entry_key=$2 AND date=$3 AND meal_type=$4 AND grams=$5 AND ingredient_id=$6 AND unit=$7", params
+    `SELECT id FROM food_journal WHERE user_id=$1 AND entry_key=$2 AND date=$3 AND meal_type=$4 AND grams=$5 AND ingredient_id=$6
+       AND unit=$7 AND from_pantry=$8`, [...params, body.from_pantry ?? false]
   );
   if (previous.rowCount) return NextResponse.json(previous.rows[0]);
   const { rows: food } = await query("SELECT calories, protein, carbs, fat, package_unit FROM ingredients WHERE id = $1", [body.ingredient_id]);

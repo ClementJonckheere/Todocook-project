@@ -47,6 +47,9 @@ describeDb("journal alimentaire et garde-manger", () => {
     expect((await post(entry)).status).toBe(201);
     expect((await post(entry)).status).toBe(200);
     expect(await stock(pomme.id)).toBe(850);
+    // Renvoi de la même saisie « sans retrait » : refusé, le stock a déjà baissé
+    expect((await post({ ...entry, from_pantry: false })).status).toBe(409);
+    expect(await stock(pomme.id)).toBe(850);
   });
 
   it("ne descend pas sous zéro, convertit les unités et signale l'inconvertible", async () => {

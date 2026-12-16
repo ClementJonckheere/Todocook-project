@@ -7,6 +7,7 @@ import { expiryShortcuts } from "@/lib/expiry";
 import { describePackage, formatAmount, pantryAddition, parseAmount, type PackagedProduct } from "@/lib/package-size";
 import { unitLabel } from "@/lib/units";
 import { isUnsureStatus, requestFor, type PendingRequest } from "@/lib/request-id";
+import { clearUnsure, pantryScope, readUnsure, saveUnsure, type PantryWrite } from "@/lib/unsure-writes";
 
 export const chipClass = (on: boolean) =>
   `h-10 rounded-full px-4 text-sm font-semibold transition ${on
@@ -29,15 +30,22 @@ export function ScanStockForm({ product, today, onDone }: {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   // Ajout envoyé sans réponse sûre : renvoyé avec le même identifiant, il n'est jamais compté deux fois
-  const [pending, setPending] = useState<(PendingRequest & { body: Record<string, unknown>; label: string }) | null>(null);
-  const [unsure, setUnsure] = useState(false);
+  // Un ajout de ce produit attend encore sa réponse (fiche fermée, nouveau scan…) : on le propose à la
+  // vérification, avec le même identifiant, avant tout nouvel ajout volontaire
+  const [restored] = useState(() => readUnsure<PantryWrite>(pantryScope(product.id)));
+  const [pending, setPending] = useState<(PendingRequest & PantryWrite) | null>(() =>
+    restored ? { id: restored.id, key: JSON.stringify(restored.data.body), ...restored.data } : null);
+  const [unsure, setUnsure] = useState(restored !== null);
   const count = parseAmount(amount);
   const addition = pantryAddition(product, count, fallbackUnit);
   const step = (delta: number) => setAmount(String(Math.min(20, Math.max(1, (Number.isFinite(count) ? Math.round(count) : 0) + delta))));
 
   const send = async (body: Record<string, unknown>, label: string) => {
     const attempt = { ...requestFor(pending, body), body, label };
+    const scope = pantryScope(product.id);
     setPending(attempt);
+    // Gardé sur l'appareil avant l'envoi : si la réponse se perd, rescanner proposera de le vérifier
+    saveUnsure<PantryWrite>(scope, attempt.id, { body, label });
     setBusy(true);
     setError("");
     try {
@@ -50,9 +58,11 @@ export function ScanStockForm({ product, today, onDone }: {
       if (isUnsureStatus(res.status) || (res.ok && !data?.item)) {
         setUnsure(true);
       } else if (!res.ok) {
+        clearUnsure(scope, attempt.id);
         setUnsure(false);
         setError(data?.error || data?.errors?.[0]?.message || "Ajout impossible.");
       } else {
+        clearUnsure(scope, attempt.id);
         setPending(null);
         setUnsure(false);
         onDone(`${label} ajoutés · ${formatAmount(Number(data.item.quantity))} ${unitLabel(data.item.unit, Number(data.item.quantity))} en stock`);

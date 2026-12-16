@@ -20,7 +20,7 @@ import { extraQuantityLabel, type ShoppingExtra } from "../../src/lib/shopping-e
 import { isItemChecked, type ShoppingCheck } from "../../src/lib/shopping-checks";
 import { readShoppingStore, saveShoppingSnapshot } from "../../src/lib/offline-shopping";
 import {
-  applyPending, dropPending, flushPendingChecks, pendingCount, queueCheck, readPending, shouldRetry, type PendingCheckInput,
+  applyPending, dropPending, dropPutAway, flushPendingChecks, pendingCount, queueCheck, readPending, shouldRetry, type PendingCheckInput,
 } from "../../src/lib/offline-checks";
 import { Toast } from "../../src/components/ui/Toast";
 import { colors } from "../../src/theme/colors";
@@ -115,6 +115,9 @@ export default function GardeMangerScreen() {
   useEffect(() => { listWeekRef.current = listWeek; }, [listWeek]);
   // Coches de la semaine faites sans réseau, pas encore envoyées
   const [queued, setQueued] = useState(0);
+  // Coches envoyées sans réponse encore : comme les coches en attente, elles empêchent de ranger
+  // (une réponse perdue recréerait la coche après le rangement)
+  const [sending, setSending] = useState(0);
   const refreshQueued = useCallback(async () => setQueued(pendingCount(await readPending(), weekStart)), [weekStart]);
   useEffect(() => {
     let active = true;
@@ -220,10 +223,13 @@ export default function GardeMangerScreen() {
       return true;
     }
     let status: number | null;
+    setSending((n) => n + 1);
     try {
       status = (await apiRequest(apiUrl(path), init)).status;
     } catch {
       status = null;
+    } finally {
+      setSending((n) => n - 1);
     }
     if (status !== null && status >= 200 && status < 300) {
       await dropPending(input);
@@ -423,7 +429,7 @@ export default function GardeMangerScreen() {
               </View>
             ) : queued > 0 ? (
               <View style={s.refreshError} accessibilityRole="alert">
-                <Text style={s.refreshErrorText}>{queued} coche{queued > 1 ? "s" : ""} en attente d’envoi</Text>
+                <Text style={s.refreshErrorText}>{queued} coche{queued > 1 ? "s" : ""} en attente d’envoi{toPutAway.length > 0 ? " : envoyez-les avant de ranger vos courses" : ""}</Text>
                 <Pressable onPress={reload} accessibilityRole="button" style={s.refreshErrorButton}>
                   <Text style={s.priorityActionText}>Envoyer</Text>
                 </Pressable>
@@ -435,7 +441,7 @@ export default function GardeMangerScreen() {
                 <Text style={s.addExtraText}>Ajouter un article</Text>
               </Pressable>
             )}
-            {toPutAway.length > 0 && !offline ? (
+            {toPutAway.length > 0 && !offline && queued === 0 && sending === 0 ? (
               <Pressable onPress={() => setPuttingAway(true)} accessibilityRole="button" style={s.putAway}>
                 <Ionicons name="bag-check-outline" size={22} color={colors.primary[700]} />
                 <View style={{ flex: 1 }}>
@@ -543,7 +549,14 @@ export default function GardeMangerScreen() {
       <AddPantrySheet open={adding} today={today} onClose={() => setAdding(false)} onAdded={changed} />
       <AddShoppingExtraSheet open={addingExtra} week={weekStart} onClose={() => setAddingExtra(false)} onAdded={extraAdded} onUnsure={reload} />
       <PutAwaySheet open={puttingAway} week={weekStart} today={today} candidates={toPutAway} onClose={() => setPuttingAway(false)}
-        onDone={(message) => { setPuttingAway(false); setToast(message); reload(); }} />
+        onDone={async (message, refs) => {
+          setPuttingAway(false);
+          setToast(message);
+          // Coches de ces articles encore gardées sur le téléphone : obsolètes, le rangement a effacé la coche
+          await dropPutAway(weekStart, refs);
+          await refreshQueued();
+          reload();
+        }} />
       <EditShoppingExtraSheet extra={editingExtra} onClose={() => setEditingExtra(null)} onSaved={extraAdded} />
       <Toast message={toast} onDismiss={dismissToast} />
     </SafeAreaView>

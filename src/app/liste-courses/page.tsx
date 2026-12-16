@@ -18,7 +18,7 @@ import { PutAwaySheet } from "@/components/shopping/PutAwaySheet";
 import { putAwayCandidates } from "@/lib/put-away";
 import { keepPageOffline, latestSnapshot, readShoppingStore, saveShoppingSnapshot, type ShoppingSnapshot } from "@/lib/offline-shopping";
 import {
-  applyPending, dropPending, flushPendingChecks, pendingCount, queueCheck, readPending, shouldRetry, type PendingCheckInput,
+  applyPending, dropPending, dropPutAway, flushPendingChecks, pendingCount, queueCheck, readPending, shouldRetry, type PendingCheckInput,
 } from "@/lib/offline-checks";
 
 type Snapshot = ShoppingSnapshot<ShoppingItem, ShoppingExtra, ShoppingCheck>;
@@ -53,6 +53,9 @@ export default function ListeCoursesPage() {
   const [attempt, setAttempt] = useState(0);
   // Coches de la semaine affichée faites sans réseau, pas encore envoyées
   const [queued, setQueued] = useState(0);
+  // Coches envoyées dont la réponse n'est pas encore arrivée : comme les coches en attente, elles
+  // empêchent de ranger (une réponse perdue recréerait la coche après le rangement)
+  const [sending, setSending] = useState(0);
 
   const week = format(currentWeek, "yyyy-MM-dd");
   const loading = list?.week !== week;
@@ -163,10 +166,13 @@ export default function ListeCoursesPage() {
       return true;
     }
     let status: number | null = null;
+    setSending((n) => n + 1);
     try {
       status = (await fetch(apiUrl(path), init)).status;
     } catch {
       status = null;
+    } finally {
+      setSending((n) => n - 1);
     }
     if (status !== null && status >= 200 && status < 300) {
       dropPending(input);
@@ -364,7 +370,7 @@ export default function ListeCoursesPage() {
               </div>
             )}
 
-            {toPutAway.length > 0 && !readOnly && (
+            {toPutAway.length > 0 && !readOnly && queued === 0 && sending === 0 && (
               <button type="button" onClick={() => { setNotice(""); setPuttingAway(true); }}
                 className="flex w-full items-center gap-3 rounded-xl bg-primary-50 p-3 text-left ring-[1.5px] ring-inset ring-primary-200 dark:bg-primary-900/30 dark:ring-primary-800">
                 <PackageCheck size={22} className="shrink-0 text-primary-600 dark:text-primary-300" aria-hidden="true" />
@@ -381,7 +387,9 @@ export default function ListeCoursesPage() {
             {!readOnly && queued > 0 && (
               <div role="status" className="flex items-center gap-3 rounded-xl bg-accent-100 px-3.5 py-2.5 text-sm text-accent-800 dark:bg-accent-900/40 dark:text-accent-100">
                 <CloudOff size={18} className="shrink-0" aria-hidden="true" />
-                <p className="flex-1">{queued} coche{queued > 1 ? "s" : ""} en attente d’envoi.</p>
+                <p className="flex-1">
+                  {queued} coche{queued > 1 ? "s" : ""} en attente d’envoi.{toPutAway.length > 0 ? " Envoyez-les avant de ranger vos courses." : ""}
+                </p>
                 <button type="button" onClick={() => setAttempt((n) => n + 1)} className="font-semibold underline underline-offset-2">Envoyer</button>
               </div>
             )}
@@ -494,7 +502,14 @@ export default function ListeCoursesPage() {
 
       <AddShoppingExtraSheet open={adding} week={week} onClose={() => setAdding(false)} onAdded={added} onUnsure={() => setAttempt((n) => n + 1)} />
       <PutAwaySheet open={puttingAway} week={week} today={today} candidates={toPutAway} onClose={() => setPuttingAway(false)}
-        onDone={(message) => { setPuttingAway(false); setNotice(message); setAttempt((n) => n + 1); }} />
+        onDone={(message, refs) => {
+          // Coches de ces articles encore gardées sur l'appareil : obsolètes, le rangement a effacé la coche
+          dropPutAway(week, refs);
+          refreshQueued();
+          setPuttingAway(false);
+          setNotice(message);
+          setAttempt((n) => n + 1);
+        }} />
       <EditShoppingExtraSheet extra={editing} onClose={() => setEditing(null)} onSaved={added} />
     </div>
   );
