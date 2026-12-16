@@ -5,6 +5,8 @@ import { Ionicons } from "@expo/vector-icons";
 import * as Haptics from "expo-haptics";
 import { apiRequest, apiUrl } from "../../lib/api";
 import { pantryNotice } from "../../lib/pantry-notice";
+import { readAdaptDay, writeAdaptDay } from "../../lib/adapt-day";
+import { adaptParams, dinnerTargetShort, type DinnerTargetInfo } from "../../lib/dinner-target";
 import { colors } from "../../theme/colors";
 import { fonts } from "../../theme/typography";
 
@@ -66,7 +68,15 @@ export function TonightCard({ dinner, today, loading, onChanged, onOpenRecipe }:
   const [adjusting, setAdjusting] = useState<{ id: number; portions: number } | null>(null);
   const [busy, setBusy] = useState(false);
   const [notice, setNotice] = useState("");
-  const [suggestion, setSuggestion] = useState<{ day: string; recipe: Suggestion | null } | null>(null);
+  const [suggestion, setSuggestion] = useState<{ day: string; adapt: boolean; recipe: Suggestion | null; target: DinnerTargetInfo | null } | null>(null);
+  // « Adapter à ma journée » : proposé quand des repas sont déjà notés, retenu pour la journée
+  const [adapt, setAdapt] = useState(() => ({ day: today, on: readAdaptDay(today) }));
+  const adaptOn = adapt.day === today ? adapt.on : readAdaptDay(today);
+  const toggleAdapt = () => {
+    Haptics.selectionAsync().catch(() => undefined);
+    writeAdaptDay(today, !adaptOn);
+    setAdapt({ day: today, on: !adaptOn });
+  };
 
   const consumed = dinner ? (optimistic?.id === dinner.id ? optimistic.portions : dinner.consumed_portions) : 0;
   const editing = dinner && adjusting?.id === dinner.id ? adjusting : null;
@@ -74,12 +84,13 @@ export function TonightCard({ dinner, today, loading, onChanged, onOpenRecipe }:
   useEffect(() => {
     if (loading || dinner) return;
     let active = true;
-    apiRequest(apiUrl(`/api/suggestions?personalize=dinner&maxMissing=0&today=${today}`))
+    const params = new URLSearchParams({ personalize: "dinner", maxMissing: "0", today, ...adaptParams(adaptOn, new Date()) });
+    apiRequest(apiUrl(`/api/suggestions?${params}`))
       .then((res) => (res.ok ? res.json() : null))
-      .then((data) => { if (active) setSuggestion({ day: today, recipe: data?.recipes?.[0] ?? null }); })
-      .catch(() => { if (active) setSuggestion({ day: today, recipe: null }); });
+      .then((data) => { if (active) setSuggestion({ day: today, adapt: adaptOn, recipe: data?.recipes?.[0] ?? null, target: data?.dinner_target ?? null }); })
+      .catch(() => { if (active) setSuggestion({ day: today, adapt: adaptOn, recipe: null, target: null }); });
     return () => { active = false; };
-  }, [loading, dinner, today]);
+  }, [loading, dinner, today, adaptOn]);
 
   const saveConsumption = async (portions: number) => {
     if (!dinner) return;
@@ -119,7 +130,7 @@ export function TonightCard({ dinner, today, loading, onChanged, onOpenRecipe }:
     }
   };
 
-  if (loading || (!dinner && suggestion?.day !== today)) {
+  if (loading || (!dinner && (suggestion?.day !== today || suggestion.adapt !== adaptOn))) {
     return <View style={[s.card, { height: 188, opacity: 0.6 }]} accessibilityLabel="Chargement du dîner" />;
   }
   const status = notice ? <Text style={s.notice} accessibilityLiveRegion="polite">{notice}</Text> : null;
@@ -148,6 +159,15 @@ export function TonightCard({ dinner, today, loading, onChanged, onOpenRecipe }:
             </View>
           </Pressable>
         )}
+        {suggestion?.target?.can_adapt ? (
+          <View style={s.adaptRow}>
+            <Text style={[s.meta, { flex: 1, fontSize: 12 }]}>{dinnerTargetShort(suggestion.target)}</Text>
+            <Pressable onPress={toggleAdapt} accessibilityRole="button" accessibilityState={{ selected: adaptOn }} aria-pressed={adaptOn} style={[s.adapt, adaptOn && s.adaptOn]}>
+              {adaptOn ? <Ionicons name="checkmark" size={14} color={colors.primary[700]} /> : null}
+              <Text style={s.adaptText}>Adapter à ma journée</Text>
+            </Pressable>
+          </View>
+        ) : null}
         <View style={s.actions}>
           {recipe ? (
             <>
@@ -225,6 +245,10 @@ const s = StyleSheet.create({
   meta: { fontFamily: fonts.regular, fontSize: 13, color: colors.muted },
   expiring: { alignSelf: "flex-start", fontFamily: fonts.semibold, fontSize: 12, color: colors.accent[700], backgroundColor: colors.accent[100], borderRadius: 999, paddingHorizontal: 8, paddingVertical: 2, overflow: "hidden" },
   actions: { flexDirection: "row", gap: 10 },
+  adaptRow: { flexDirection: "row", alignItems: "center", gap: 8 },
+  adapt: { height: 36, borderRadius: 999, paddingHorizontal: 14, flexDirection: "row", alignItems: "center", gap: 6, backgroundColor: colors.warm[50], borderWidth: 1.5, borderColor: colors.warm[300] },
+  adaptOn: { backgroundColor: colors.primary[100], borderColor: colors.primary[500] },
+  adaptText: { fontFamily: fonts.semibold, fontSize: 13, color: colors.ink },
   primary: { height: 48, borderRadius: 999, backgroundColor: colors.primary[500], alignItems: "center", justifyContent: "center", paddingHorizontal: 16 },
   primaryText: { fontFamily: fonts.semibold, fontSize: 15, color: colors.white },
   secondary: { height: 48, borderRadius: 999, borderWidth: 1.5, borderColor: colors.warm[400], backgroundColor: colors.white, alignItems: "center", justifyContent: "center", paddingHorizontal: 16 },

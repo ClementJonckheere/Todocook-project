@@ -12,6 +12,8 @@ import { useRouter, useLocalSearchParams } from "expo-router";
 import { Ionicons } from "@expo/vector-icons";
 import { format } from "date-fns";
 import { apiUrl, apiRequest } from "../src/lib/api";
+import { readAdaptDay, writeAdaptDay } from "../src/lib/adapt-day";
+import { adaptParams, dinnerTargetText, type DinnerTargetInfo } from "../src/lib/dinner-target";
 import { formatNumber, parseDecimal, validPortions } from "../src/lib/food-journal";
 import { PortionStepper } from "../src/components/PortionStepper";
 import { DinnerExclusions } from "../src/components/DinnerExclusions";
@@ -47,11 +49,7 @@ const GOAL_LABELS: Record<NutritionGoal, string> = {
   perte_poids: "Perte de poids",
 };
 
-interface DinnerTarget {
-  goal: NutritionGoal;
-  calories: number;
-  protein: number;
-}
+type DinnerTarget = DinnerTargetInfo & { goal: NutritionGoal };
 
 const TIME_LIMITS = [15, 30, 45, 60];
 
@@ -67,6 +65,13 @@ export default function SuggestionsRecettesScreen() {
 
   const [recipes, setRecipes] = useState<SuggestedRecipe[]>([]);
   const [target, setTarget] = useState<DinnerTarget | null>(null);
+  // « Adapter à ma journée » : choix retenu pour la journée (aussi utilisé par la carte « Ce soir »)
+  const [adapt, setAdapt] = useState(() => readAdaptDay(format(new Date(), "yyyy-MM-dd")));
+  const toggleAdapt = () => {
+    writeAdaptDay(format(new Date(), "yyyy-MM-dd"), !adapt);
+    setAdapt(!adapt);
+    setOffset(0);
+  };
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
   const [offset, setOffset] = useState(0);
@@ -95,6 +100,7 @@ export default function SuggestionsRecettesScreen() {
         });
         if (minutes) query.set("maxMinutes", String(minutes));
         if (aliment) query.set("ingredient", aliment);
+        Object.entries(adaptParams(adapt, new Date())).forEach(([key, value]) => query.set(key, value));
         const res = await apiRequest(apiUrl(`/api/suggestions?${query}`));
         if (!res.ok) throw new Error();
         const data = await res.json();
@@ -117,7 +123,7 @@ export default function SuggestionsRecettesScreen() {
       }
     })();
     return () => { cancelled = true; };
-  }, [filter, minutes, offset, retry, aliment]);
+  }, [filter, minutes, offset, retry, aliment, adapt]);
 
   const changeFilter = (next: () => void) => {
     next();
@@ -178,10 +184,17 @@ export default function SuggestionsRecettesScreen() {
         <View style={s.targetCard}>
           <Ionicons name={target ? "flag-outline" : "information-circle-outline"} size={18} color={colors.primary[600]} />
           {target ? (
-            <Text style={s.targetText}>
-              <Text style={s.targetBold}>{GOAL_LABELS[target.goal]}</Text> · Portions conseillées pour environ{" "}
-              {target.calories} kcal et {target.protein} g de protéines, soit un tiers de vos cibles journalières.
-            </Text>
+            <View style={{ flex: 1, gap: 8 }}>
+              <Text style={[s.targetText, { flex: 0 }]} accessibilityLiveRegion="polite">
+                <Text style={s.targetBold}>{GOAL_LABELS[target.goal]}</Text> · {dinnerTargetText(target)}
+              </Text>
+              {target.can_adapt ? (
+                <TouchableOpacity onPress={toggleAdapt} accessibilityRole="button" accessibilityState={{ selected: adapt }} aria-pressed={adapt} style={[s.adapt, adapt && s.adaptOn]}>
+                  <Ionicons name={adapt ? "checkmark" : "options-outline"} size={15} color={colors.primary[700]} />
+                  <Text style={s.adaptText}>Adapter à ma journée</Text>
+                </TouchableOpacity>
+              ) : null}
+            </View>
           ) : (
             <Text style={s.targetText}>
               Complétez votre profil (âge et objectifs) pour obtenir des portions adaptées. En attendant, 1 portion est proposée.
@@ -426,6 +439,9 @@ const s = StyleSheet.create({
   reloadText: { fontSize: 15, fontWeight: "600", color: colors.gray[700] },
   targetCard: { marginHorizontal: 20, marginTop: 8, flexDirection: "row", gap: 8, backgroundColor: colors.primary[50], borderRadius: 14, padding: 12 },
   targetText: { flex: 1, fontSize: 12, lineHeight: 17, color: colors.gray[700] },
+  adapt: { alignSelf: "flex-start", flexDirection: "row", alignItems: "center", gap: 6, height: 36, borderRadius: 999, paddingHorizontal: 14, backgroundColor: colors.white, borderWidth: 1.5, borderColor: colors.gray[300] },
+  adaptOn: { backgroundColor: colors.primary[100], borderColor: colors.primary[500] },
+  adaptText: { fontSize: 13, fontWeight: "600", color: colors.primary[700] },
   targetBold: { fontWeight: "700", color: colors.primary[700] },
   errorBox: { marginHorizontal: 20, marginTop: 12, flexDirection: "row", justifyContent: "space-between", alignItems: "center", backgroundColor: colors.red[50], borderRadius: 12, padding: 12 },
   errorText: { fontSize: 13, color: colors.red[600], flex: 1 },

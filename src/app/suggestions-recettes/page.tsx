@@ -2,11 +2,13 @@
 
 import { useState, useEffect, Suspense } from "react";
 import { useRouter, useSearchParams } from "next/navigation";
-import { ArrowLeft, RefreshCw, AlertTriangle, ChefHat, Clock, Users, Flame } from "lucide-react";
+import { ArrowLeft, RefreshCw, AlertTriangle, ChefHat, Clock, Users, Flame, SlidersHorizontal, Check } from "lucide-react";
 import { format } from "date-fns";
 import { GOAL_LABELS, type NutritionGoal } from "@/lib/nutrition";
 import { DinnerExclusions } from "@/components/DinnerExclusions";
 import { apiUrl } from "@/lib/api";
+import { readAdaptDay, writeAdaptDay } from "@/lib/adapt-day";
+import { adaptParams, dinnerTargetText, type DinnerTargetInfo } from "@/lib/dinner-target";
 
 interface SuggestedRecipe {
   id: number;
@@ -50,7 +52,19 @@ function SuggestionsContent() {
   const [offset, setOffset] = useState(0);
   const [hasMore, setHasMore] = useState(false);
   const [total, setTotal] = useState(0);
-  const [target, setTarget] = useState<{ goal: NutritionGoal; calories: number; protein: number } | null>(null);
+  const [target, setTarget] = useState<(DinnerTargetInfo & { goal: NutritionGoal }) | null>(null);
+  // « Adapter à ma journée » : choix retenu pour la journée (aussi utilisé par la carte « Ce soir »)
+  const [adapt, setAdapt] = useState(false);
+  useEffect(() => {
+    const timer = setTimeout(() => setAdapt(readAdaptDay(format(new Date(), "yyyy-MM-dd"))), 0);
+    return () => clearTimeout(timer);
+  }, []);
+  const toggleAdapt = () => {
+    const next = !adapt;
+    writeAdaptDay(format(new Date(), "yyyy-MM-dd"), next);
+    setAdapt(next);
+    setOffset(0);
+  };
   const [minutes, setMinutes] = useState("");
   const [filter, setFilter] = useState(maxMissing);
 
@@ -68,6 +82,7 @@ function SuggestionsContent() {
         const params = new URLSearchParams({ personalize: "dinner", maxMissing: filter < 0 ? "all" : String(filter), offset: String(offset), today: format(new Date(), "yyyy-MM-dd") });
         if (minutes) params.set("maxMinutes", minutes);
         if (aliment) params.set("ingredient", aliment);
+        Object.entries(adaptParams(adapt, new Date())).forEach(([key, value]) => params.set(key, value));
         const response = await fetch(apiUrl(`/api/suggestions?${params}`), { signal: controller.signal });
         if (!response.ok) throw new Error();
         const data = await response.json();
@@ -85,7 +100,7 @@ function SuggestionsContent() {
     }
     loadRecipes();
     return () => controller.abort();
-  }, [filter, minutes, offset, retry, aliment]);
+  }, [filter, minutes, offset, retry, aliment, adapt]);
 
   const planDinner = async (recipe: SuggestedRecipe) => {
     setSaving(true);
@@ -128,7 +143,18 @@ function SuggestionsContent() {
             </button>
           </div>
         )}
-        {target && <p className="mb-3 text-sm text-gray-600">{GOAL_LABELS[target.goal]} · Pour classer les dîners, TodoCook utilise un tiers de vos cibles journalières, soit environ {target.calories} kcal et {target.protein} g de protéines.</p>}
+        {target && (
+          <div className="mb-3 flex flex-col gap-2">
+            {target.can_adapt && (
+              <button type="button" aria-pressed={adapt} onClick={toggleAdapt}
+                className={`inline-flex h-10 items-center gap-2 self-start rounded-full px-4 text-sm font-semibold transition ${adapt ? "bg-primary-100 text-primary-700 ring-[1.5px] ring-inset ring-primary-500" : "bg-white text-gray-700 ring-[1.5px] ring-inset ring-gray-300"}`}>
+                {adapt ? <Check size={16} strokeWidth={3} aria-hidden="true" /> : <SlidersHorizontal size={16} aria-hidden="true" />}
+                Adapter à ma journée
+              </button>
+            )}
+            <p className="text-sm text-gray-600" aria-live="polite">{GOAL_LABELS[target.goal]} · {dinnerTargetText(target)}</p>
+          </div>
+        )}
         <label className="mt-4 block text-xs font-medium text-gray-600">Temps total disponible
           <select value={minutes} onChange={event => { setMinutes(event.target.value); setOffset(0); }}
             className="ml-2 rounded-lg border px-3 py-2 text-sm">
