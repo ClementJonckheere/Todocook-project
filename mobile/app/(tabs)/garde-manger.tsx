@@ -1,10 +1,11 @@
 import { useCallback, useEffect, useState } from "react";
-import { View, Text, TextInput, Pressable, ScrollView, StyleSheet, RefreshControl } from "react-native";
+import { View, Text, TextInput, Pressable, ScrollView, StyleSheet, RefreshControl, AppState } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
 import { useFocusEffect, useLocalSearchParams, useRouter } from "expo-router";
 import { Ionicons } from "@expo/vector-icons";
 import * as Haptics from "expo-haptics";
 import { addDays, format, parseISO, startOfWeek } from "date-fns";
+import { fr } from "date-fns/locale";
 import { apiRequest, apiUrl } from "../../src/lib/api";
 import { useToday } from "../../src/lib/use-today";
 import { compareExpiry, freshness, type Freshness } from "../../src/lib/expiry";
@@ -17,6 +18,10 @@ import { PutAwaySheet } from "../../src/components/shopping/PutAwaySheet";
 import { putAwayCandidates } from "../../src/lib/put-away";
 import { extraQuantityLabel, type ShoppingExtra } from "../../src/lib/shopping-extras";
 import { isItemChecked, type ShoppingCheck } from "../../src/lib/shopping-checks";
+import { readShoppingStore, saveShoppingSnapshot } from "../../src/lib/offline-shopping";
+import {
+  applyPending, dropPending, flushPendingChecks, pendingCount, queueCheck, readPending, shouldRetry, type PendingCheckInput,
+} from "../../src/lib/offline-checks";
 import { Toast } from "../../src/components/ui/Toast";
 import { colors } from "../../src/theme/colors";
 import { fonts, numeric } from "../../src/theme/typography";
@@ -102,24 +107,79 @@ export default function GardeMangerScreen() {
   // Erreur ou coupure : on garde le dernier stock affiché (jamais un faux garde-manger vide) et on le signale
   const [stockError, setStockError] = useState(false);
   const [shoppingError, setShoppingError] = useState(false);
+  // Semaine de la liste affichée, et hors connexion la date de la liste enregistrée sur le téléphone
+  const [listWeek, setListWeek] = useState<string | null>(null);
+  const [offlineSavedAt, setOfflineSavedAt] = useState<string | null>(null);
+  // Coches de la semaine faites sans réseau, pas encore envoyées
+  const [queued, setQueued] = useState(0);
+  const refreshQueued = useCallback(async () => setQueued(pendingCount(await readPending(), weekStart)), [weekStart]);
   useEffect(() => {
     let active = true;
     const pantry = fetchList<PantryLine>(apiUrl("/api/pantry"))
       .then((data) => { if (active) { setItems(data); setStockError(false); } })
       .catch(() => { if (active) setStockError(true); });
-    const list = Promise.all([
-      fetchList<ShoppingItem>(apiUrl(`/api/shopping-list?startDate=${weekStart}&endDate=${weekEnd}&today=${today}`)),
-      fetchList<ShoppingExtra>(apiUrl(`/api/shopping-list/extras?week=${weekStart}`)),
-      fetchList<ShoppingCheck>(apiUrl(`/api/shopping-list/checks?week=${weekStart}`)),
-    ])
-      .then(([data, added, saved]) => { if (active) { setShopping(data); setExtras(added); setChecks(saved); setShoppingError(false); } })
-      .catch(() => { if (active) setShoppingError(true); });
+    // Les coches faites hors connexion partent d'abord : la liste rechargée les contient déjà
+    const list = flushPendingChecks((path, init) => apiRequest(apiUrl(path), init))
+      .then((flushed) => Promise.all([
+        fetchList<ShoppingItem>(apiUrl(`/api/shopping-list?startDate=${weekStart}&endDate=${weekEnd}&today=${today}`)),
+        fetchList<ShoppingExtra>(apiUrl(`/api/shopping-list/extras?week=${weekStart}`)),
+        fetchList<ShoppingCheck>(apiUrl(`/api/shopping-list/checks?week=${weekStart}`)),
+        readPending(),
+        flushed,
+      ]))
+      .then(([data, added, saved, pending, flushed]) => {
+        if (!active) return;
+        // Une coche encore en attente (réseau retombé pendant l'envoi) reste visible
+        const shown = applyPending(weekStart, saved, added, pending);
+        setShopping(data); setExtras(shown.extras); setChecks(shown.checks);
+        setListWeek(weekStart); setOfflineSavedAt(null); setShoppingError(false);
+        saveShoppingSnapshot({ week: weekStart, savedAt: new Date().toISOString(), items: data, extras: added, checks: saved });
+        if (flushed.sent.length > 0) {
+          const n = flushed.sent.length;
+          setToast(`${n} coche${n > 1 ? "s" : ""} faite${n > 1 ? "s" : ""} hors connexion enregistrée${n > 1 ? "s" : ""}`);
+        }
+        if (flushed.rejected.length > 0) {
+          const names = flushed.rejected.map((check) => `« ${check.name} »`).join(", ");
+          setExtraError(`${names} : coche faite hors connexion non enregistrée, l’article n’est plus sur la liste.`);
+        }
+      })
+      .catch(async () => {
+        // Sans réseau : la liste enregistrée sur le téléphone, avec les coches faites depuis
+        const [store, pending] = await Promise.all([readShoppingStore(), readPending()]);
+        if (!active) return;
+        setShoppingError(true);
+        const snap = store[weekStart];
+        if (!snap) return;
+        const shown = applyPending(weekStart, snap.checks as ShoppingCheck[], snap.extras as ShoppingExtra[], pending);
+        setShopping(snap.items as ShoppingItem[]); setExtras(shown.extras); setChecks(shown.checks);
+        setListWeek(weekStart); setOfflineSavedAt(snap.savedAt);
+      })
+      .finally(() => { if (active) refreshQueued(); });
     Promise.all([pantry, list]).finally(() => { if (active) setRefreshing(false); });
     return () => { active = false; };
-  }, [revision, weekStart, weekEnd, today]);
+  }, [revision, weekStart, weekEnd, today, refreshQueued]);
+
+  const offline = offlineSavedAt !== null;
+  // Hors connexion, la liste enregistrée reçoit les coches faites en magasin (elle garde sa date)
+  useEffect(() => {
+    if (offlineSavedAt === null || shopping === null || listWeek === null) return;
+    saveShoppingSnapshot({ week: listWeek, savedAt: offlineSavedAt, items: shopping, extras, checks });
+  }, [offlineSavedAt, listWeek, shopping, extras, checks]);
 
   // Recharge en revenant sur l'onglet (repas mangé, produit scanné…)
   useFocusEffect(reload);
+
+  // Pas d'événement « réseau revenu » sur le téléphone : on réessaie au retour dans l'application,
+  // et toutes les 30 s tant que la liste est hors connexion ou que des coches attendent
+  useEffect(() => {
+    const subscription = AppState.addEventListener("change", (state) => { if (state === "active") reload(); });
+    return () => subscription.remove();
+  }, [reload]);
+  useEffect(() => {
+    if (!offline && queued === 0) return;
+    const timer = setInterval(reload, 30000);
+    return () => clearInterval(timer);
+  }, [offline, queued, reload]);
 
   const term = normalize(search.trim());
   const visible = (items ?? []).filter((item) => !term || normalize(item.name).includes(term));
@@ -139,6 +199,34 @@ export default function GardeMangerScreen() {
   const toPutAway = putAwayCandidates(shopping ?? [], checks, extras);
   const toBuyCount = (shopping ?? []).filter((line) => !isItemChecked(line, checks)).length + toBuyExtras.length;
 
+  /**
+   * Envoie une coche. Sans réseau (ou serveur en panne), elle est gardée sur le téléphone et partira
+   * au retour de la connexion ; elle n'est annulée que si le serveur la refuse.
+   */
+  const sendCheck = async (input: PendingCheckInput, path: string, init: RequestInit): Promise<boolean> => {
+    if (offline) {
+      await queueCheck(input);
+      await refreshQueued();
+      return true;
+    }
+    let status: number | null;
+    try {
+      status = (await apiRequest(apiUrl(path), init)).status;
+    } catch {
+      status = null;
+    }
+    if (status !== null && status >= 200 && status < 300) {
+      await dropPending(input);
+      await refreshQueued();
+      return true;
+    }
+    if (!shouldRetry(status)) return false;
+    await queueCheck(input);
+    await refreshQueued();
+    setToast(`Pas de réseau : « ${input.name} » est ${input.checked ? "coché" : "décoché"} sur le téléphone`);
+    return true;
+  };
+
   // Coche enregistrée tout de suite à l'écran, annulée si le serveur refuse
   const toggleLine = async (line: ShoppingItem) => {
     setExtraError("");
@@ -147,13 +235,9 @@ export default function GardeMangerScreen() {
     const others = (current: ShoppingCheck[]) => current.filter((check) => check.ingredient_id !== line.id || check.unit !== line.unit);
     const previous = checks.find((check) => check.ingredient_id === line.id && check.unit === line.unit);
     setChecks((current) => (wasChecked ? others(current) : [...others(current), { ingredient_id: line.id, unit: line.unit, quantity: line.to_buy }]));
-    try {
-      const res = await apiRequest(apiUrl("/api/shopping-list/checks"), {
-        method: "PUT",
-        body: JSON.stringify({ week: weekStart, ingredient_id: line.id, unit: line.unit, quantity: line.to_buy, checked: !wasChecked }),
-      });
-      if (!res.ok) throw new Error();
-    } catch {
+    const body = { week: weekStart, ingredient_id: line.id, unit: line.unit, quantity: line.to_buy, checked: !wasChecked };
+    const kept = await sendCheck({ kind: "item", ...body, name: line.name }, "/api/shopping-list/checks", { method: "PUT", body: JSON.stringify(body) });
+    if (!kept) {
       setChecks((current) => (previous ? [...others(current), previous] : others(current)));
       setExtraError(`« ${line.name} » n’a pas pu être ${wasChecked ? "décoché" : "coché"}. Réessayez.`);
     }
@@ -170,10 +254,12 @@ export default function GardeMangerScreen() {
     Haptics.selectionAsync().catch(() => undefined);
     const flip = (checked: boolean) => setExtras((current) => current.map((other) => (other.id === extra.id ? { ...other, checked } : other)));
     flip(!extra.checked);
-    try {
-      const res = await apiRequest(apiUrl(`/api/shopping-list/extras/${extra.id}`), { method: "PATCH", body: JSON.stringify({ checked: !extra.checked }) });
-      if (!res.ok) throw new Error();
-    } catch {
+    const kept = await sendCheck(
+      { kind: "extra", week: weekStart, id: extra.id, name: extra.name, checked: !extra.checked },
+      `/api/shopping-list/extras/${extra.id}`,
+      { method: "PATCH", body: JSON.stringify({ checked: !extra.checked }) },
+    );
+    if (!kept) {
       flip(extra.checked);
       setExtraError(`« ${extra.name} » n’a pas pu être ${extra.checked ? "décoché" : "coché"}. Réessayez.`);
     }
@@ -228,7 +314,7 @@ export default function GardeMangerScreen() {
         </View>
 
         {tab === "stock" && stockError && items !== null && <RefreshError label="Stock impossible à actualiser" onRetry={reload} />}
-        {tab === "courses" && shoppingError && shopping !== null && <RefreshError label="Liste de courses impossible à actualiser" onRetry={reload} />}
+        {tab === "courses" && shoppingError && shopping !== null && !offline && <RefreshError label="Liste de courses impossible à actualiser" onRetry={reload} />}
 
         {tab === "stock" ? (
           <>
@@ -312,13 +398,34 @@ export default function GardeMangerScreen() {
             <Text style={[s.subtitle, { paddingHorizontal: 4 }]}>
               Pour les repas encore à manger cette semaine, une fois le garde-manger (frais et congelé) déduit, et les articles que vous ajoutez.
             </Text>
-            {shopping !== null && (
+            {offline && offlineSavedAt ? (
+              <View style={s.offline} accessibilityRole="alert">
+                <Ionicons name="cloud-offline-outline" size={20} color={colors.accent[800]} />
+                <View style={{ flex: 1, gap: 8 }}>
+                  <Text style={s.offlineText}>
+                    <Text style={{ fontFamily: fonts.semibold }}>Hors connexion. </Text>
+                    Liste enregistrée le {format(new Date(offlineSavedAt), "EEEE d MMMM 'à' HH:mm", { locale: fr })}. Vos coches sont gardées sur le téléphone et enregistrées au retour de la connexion{queued > 0 ? ` (${queued} en attente)` : ""}. Les ajouts reviendront avec la connexion.
+                  </Text>
+                  <Pressable onPress={reload} accessibilityRole="button" style={[s.refreshErrorButton, { alignSelf: "flex-start" }]}>
+                    <Text style={s.priorityActionText}>Réessayer</Text>
+                  </Pressable>
+                </View>
+              </View>
+            ) : queued > 0 ? (
+              <View style={s.refreshError} accessibilityRole="alert">
+                <Text style={s.refreshErrorText}>{queued} coche{queued > 1 ? "s" : ""} en attente d’envoi</Text>
+                <Pressable onPress={reload} accessibilityRole="button" style={s.refreshErrorButton}>
+                  <Text style={s.priorityActionText}>Envoyer</Text>
+                </Pressable>
+              </View>
+            ) : null}
+            {shopping !== null && !offline && (
               <Pressable onPress={() => setAddingExtra(true)} accessibilityRole="button" style={s.addExtra}>
                 <Ionicons name="add" size={20} color={colors.primary[700]} />
                 <Text style={s.addExtraText}>Ajouter un article</Text>
               </Pressable>
             )}
-            {toPutAway.length > 0 ? (
+            {toPutAway.length > 0 && !offline ? (
               <Pressable onPress={() => setPuttingAway(true)} accessibilityRole="button" style={s.putAway}>
                 <Ionicons name="bag-check-outline" size={22} color={colors.primary[700]} />
                 <View style={{ flex: 1 }}>
@@ -362,6 +469,7 @@ export default function GardeMangerScreen() {
                               {extra.stored ? <Text style={[s.rowMeta, { color: colors.primary[700] }]}>Rangé au garde-manger</Text> : null}
                             </View>
                           </Pressable>
+                          {!offline && <>
                           <Pressable
                             onPress={() => setEditingExtra(extra)}
                             accessibilityRole="button"
@@ -374,6 +482,7 @@ export default function GardeMangerScreen() {
                           <Pressable onPress={() => removeExtra(extra)} accessibilityRole="button" accessibilityLabel={`Retirer ${extra.name}`} hitSlop={6} style={s.extraRemove}>
                             <Ionicons name="close" size={18} color={colors.muted} />
                           </Pressable>
+                          </>}
                         </View>
                       );
                     })}
@@ -491,6 +600,8 @@ function LoadError({ title, onRetry }: { title: string; onRetry: () => void }) {
 }
 
 const s = StyleSheet.create({
+  offline: { flexDirection: "row", alignItems: "flex-start", gap: 10, borderRadius: 20, backgroundColor: colors.accent[100], padding: 14 },
+  offlineText: { fontFamily: fonts.regular, fontSize: 13, lineHeight: 19, color: colors.accent[800] },
   refreshError: { flexDirection: "row", alignItems: "center", justifyContent: "space-between", gap: 12, borderRadius: 16, backgroundColor: colors.accent[100], paddingLeft: 16, paddingRight: 8, paddingVertical: 8 },
   refreshErrorText: { flex: 1, fontFamily: fonts.medium, fontSize: 13, color: colors.accent[800] },
   refreshErrorButton: { height: 36, borderRadius: 999, backgroundColor: colors.white, paddingHorizontal: 14, justifyContent: "center" },

@@ -1,6 +1,8 @@
 import Constants from "expo-constants";
 import { Platform } from "react-native";
 import * as SecureStore from "expo-secure-store";
+import "./device-store"; // installe le stockage de l'appareil (liste de courses hors connexion)
+import { clearOfflineShopping } from "./offline-shopping";
 
 const TOKEN_KEY = "todocook-session-token";
 const API_PORT = 3000;
@@ -43,13 +45,17 @@ export async function loadSession(): Promise<boolean> {
   return sessionToken !== null;
 }
 
+// La liste de courses gardée hors connexion (et ses coches en attente) appartient à la session :
+// effacée à chaque connexion, déconnexion ou expiration, jamais montrée à un autre compte.
 export async function saveSession(token: string): Promise<void> {
   sessionToken = token;
+  await clearOfflineShopping();
   await tokenStore.setItemAsync(TOKEN_KEY, token);
 }
 
 export async function clearSession(): Promise<void> {
   sessionToken = null;
+  await clearOfflineShopping();
   await tokenStore.deleteItemAsync(TOKEN_KEY);
 }
 
