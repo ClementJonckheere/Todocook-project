@@ -5,6 +5,8 @@ import Link from "next/link";
 import { Check, Minus, Plus } from "lucide-react";
 import { apiUrl } from "@/lib/api";
 import { pantryNotice } from "@/components/MealConsumption";
+import { readAdaptDay, writeAdaptDay } from "@/lib/adapt-day";
+import { adaptParams, dinnerTargetShort, type DinnerTargetInfo } from "@/lib/dinner-target";
 
 export interface DinnerPlan {
   id: number;
@@ -54,21 +56,33 @@ export function TonightCard({ dinner, today, loading, onChanged, onOpenRecipe }:
   const [adjusting, setAdjusting] = useState<{ id: number; portions: number } | null>(null);
   const [busy, setBusy] = useState(false);
   const [notice, setNotice] = useState("");
-  const [suggestion, setSuggestion] = useState<{ day: string; recipe: Suggestion | null } | null>(null);
+  const [suggestion, setSuggestion] = useState<{ day: string; adapt: boolean; recipe: Suggestion | null; target: DinnerTargetInfo | null } | null>(null);
+  // « Adapter à ma journée » : proposé quand des repas sont déjà notés, retenu pour la journée
+  const [adapt, setAdapt] = useState<{ day: string; on: boolean } | null>(null);
+  useEffect(() => {
+    const timer = setTimeout(() => setAdapt({ day: today, on: readAdaptDay(today) }), 0);
+    return () => clearTimeout(timer);
+  }, [today]);
+  const adaptOn = adapt?.day === today && adapt.on;
+  const toggleAdapt = () => {
+    writeAdaptDay(today, !adaptOn);
+    setAdapt({ day: today, on: !adaptOn });
+  };
 
   const consumed = dinner ? (optimistic?.id === dinner.id ? optimistic.portions : dinner.consumed_portions) : 0;
   const editing = dinner && adjusting?.id === dinner.id ? adjusting : null;
 
   // Suggestion pour ce soir, seulement quand rien n'est prévu
   useEffect(() => {
-    if (loading || dinner) return;
+    if (loading || dinner || adapt?.day !== today) return;
     let active = true;
-    fetch(apiUrl(`/api/suggestions?personalize=dinner&maxMissing=0&today=${today}`))
+    const params = new URLSearchParams({ personalize: "dinner", maxMissing: "0", today, ...adaptParams(adaptOn, new Date()) });
+    fetch(apiUrl(`/api/suggestions?${params}`))
       .then((res) => (res.ok ? res.json() : null))
-      .then((data) => { if (active) setSuggestion({ day: today, recipe: data?.recipes?.[0] ?? null }); })
-      .catch(() => { if (active) setSuggestion({ day: today, recipe: null }); });
+      .then((data) => { if (active) setSuggestion({ day: today, adapt: adaptOn, recipe: data?.recipes?.[0] ?? null, target: data?.dinner_target ?? null }); })
+      .catch(() => { if (active) setSuggestion({ day: today, adapt: adaptOn, recipe: null, target: null }); });
     return () => { active = false; };
-  }, [loading, dinner, today]);
+  }, [loading, dinner, today, adapt?.day, adaptOn]);
 
   const saveConsumption = async (portions: number) => {
     if (!dinner) return;
@@ -112,7 +126,7 @@ export function TonightCard({ dinner, today, loading, onChanged, onOpenRecipe }:
     }
   };
 
-  if (loading || (!dinner && suggestion?.day !== today)) {
+  if (loading || (!dinner && (suggestion?.day !== today || suggestion.adapt !== adaptOn))) {
     return <div aria-busy="true" aria-label="Chargement du dîner" className="h-[188px] animate-shimmer rounded-card bg-white dark:bg-gray-900" />;
   }
 
@@ -150,6 +164,16 @@ export function TonightCard({ dinner, today, loading, onChanged, onOpenRecipe }:
             </button>
           )}
         </div>
+        {suggestion?.target?.can_adapt && (
+          <div className="flex flex-wrap items-center justify-between gap-2 px-3">
+            <span className="text-xs text-muted dark:text-gray-400">{dinnerTargetShort(suggestion.target)}</span>
+            <button type="button" aria-pressed={adaptOn} onClick={toggleAdapt}
+              className={`inline-flex h-9 items-center gap-1.5 rounded-full px-3.5 text-[13px] font-semibold transition ${adaptOn ? "bg-primary-100 text-primary-700 ring-[1.5px] ring-inset ring-primary-500 dark:bg-primary-900/40 dark:text-primary-100" : "bg-warm-50 text-ink ring-[1.5px] ring-inset ring-warm-300 dark:bg-gray-800 dark:text-white dark:ring-gray-700"}`}>
+              {adaptOn && <Check size={14} strokeWidth={3} aria-hidden="true" />}
+              Adapter à ma journée
+            </button>
+          </div>
+        )}
         <div className="flex gap-2.5 px-3 pb-3">
           {recipe ? (
             <>

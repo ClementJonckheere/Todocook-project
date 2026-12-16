@@ -1,7 +1,8 @@
 import { NextRequest, NextResponse } from "next/server";
 import { addDays, format, parseISO } from "date-fns";
 import { isMissing, stockSql, type StockCheck } from "@/lib/recipe-stock";
-import { dinnerSuggestion } from "@/lib/dinner-suggestion";
+import { adaptedDinnerTarget, canAdaptToDay, dinnerSuggestionFor, type DaySoFar } from "@/lib/dinner-suggestion";
+import type { MealType } from "@/lib/food-journal";
 import { query } from "@/lib/db";
 import { getAuthUser, UNAUTHENTICATED_RESPONSE } from "@/lib/auth";
 import { journalDate } from "@/lib/food-journal";
@@ -41,6 +42,35 @@ export async function GET(request: NextRequest) {
       ? (await query("SELECT age, nutrition_goal, daily_calorie_goal, daily_protein_goal FROM users WHERE id = $1", [userId])).rows[0]
       : null;
     const personalized = profile?.age >= 18 && profile.daily_calorie_goal > 0 && profile.daily_protein_goal > 0;
+    // « Adapter à ma journée » : le dîner part de ce qui reste après les repas déjà notés aujourd'hui
+    const adapt = searchParams.get("adapt") === "day";
+    const rawHour = searchParams.get("hour");
+    const hour = rawHour === null ? null : Number(rawHour);
+    if (hour !== null && (!Number.isInteger(hour) || hour < 0 || hour > 23)) {
+      return NextResponse.json({ error: "Heure invalide." }, { status: 400 });
+    }
+    let daySoFar: DaySoFar | null = null;
+    if (personalized) {
+      const [totals, meals] = await Promise.all([
+        query<{ calories: number | null; protein: number | null }>("SELECT calories, protein FROM consumed_daily_totals WHERE user_id = $1 AND date = $2", [userId, today]),
+        query<{ meal_type: MealType }>(
+          `SELECT meal_type FROM food_journal WHERE user_id = $1 AND date = $2
+           UNION SELECT meal_type FROM meal_plans WHERE user_id = $1 AND date = $2 AND consumed_portions > 0`, [userId, today]
+        ),
+      ]);
+      daySoFar = {
+        calories: Number(totals.rows[0]?.calories ?? 0),
+        protein: Number(totals.rows[0]?.protein ?? 0),
+        meals: meals.rows.map((row) => row.meal_type),
+      };
+    }
+    const canAdapt = daySoFar !== null && canAdaptToDay(daySoFar);
+    const adapted = personalized && adapt && canAdapt && daySoFar
+      ? adaptedDinnerTarget(profile.daily_calorie_goal, profile.daily_protein_goal, daySoFar, hour)
+      : null;
+    const target = personalized
+      ? adapted ?? { calories: profile.daily_calorie_goal / 3, protein: profile.daily_protein_goal / 3 }
+      : null;
     // Lots du frais encore utilisables aujourd'hui : même calcul que les recommandations IA
     const stock = stockSql("$1", "$5");
     const { rows } = await query(
@@ -65,8 +95,8 @@ export async function GET(request: NextRequest) {
       // est signalé à part (« date à vérifier »)
       const ingredients = lines as StockCheck[];
       const servings = Math.max(1, recipe.servings || 1);
-      const suggestion = personalized
-        ? dinnerSuggestion(recipe.calories / servings, recipe.protein / servings, profile.daily_calorie_goal, profile.daily_protein_goal)
+      const suggestion = target
+        ? dinnerSuggestionFor(recipe.calories / servings, recipe.protein / servings, target)
         : { portions: 1, distance: 0 };
       const missing = ingredients.filter((food) => isMissing(food, suggestion.portions));
       // Aliments en stock à consommer bientôt (pas ceux déjà périmés : on ne pousse pas à les cuisiner)
@@ -90,8 +120,16 @@ export async function GET(request: NextRequest) {
     return NextResponse.json({
       ingredient,
       recipes: filtered.slice(offset, offset + limit).map(({ distance, ...recipe }) => recipe),
-      dinner_target: personalized ? { goal: profile.nutrition_goal, calories: Math.round(profile.daily_calorie_goal / 3),
-        protein: Math.round(profile.daily_protein_goal / 3) } : null,
+      dinner_target: target && daySoFar ? {
+        goal: profile.nutrition_goal,
+        calories: Math.round(target.calories),
+        protein: Math.round(target.protein),
+        /** « third » : un tiers des cibles du jour ; « day » : adapté aux repas déjà notés */
+        mode: adapted ? "day" : "third",
+        can_adapt: canAdapt,
+        day: { calories: Math.round(daySoFar.calories), protein: Math.round(daySoFar.protein), remaining: Math.round(profile.daily_calorie_goal - daySoFar.calories) },
+        ...(adapted ? { reserved_lunch: adapted.reserved_lunch, bounded: adapted.bounded } : {}),
+      } : null,
       total,
       hasMore: offset + limit < total,
     });
