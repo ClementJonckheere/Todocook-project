@@ -22,6 +22,8 @@ export interface LastMeal {
 
 /** Ligne de la fiche « Reprendre » : quantité modifiable, aliment décochable. */
 export interface RepeatLine extends LastMealItem {
+  /** Position dans le repas repris : identifie la ligne même si l'aliment y figure deux fois */
+  line: number;
   amountText: string;
   included: boolean;
 }
@@ -67,7 +69,7 @@ export function lastMealSummary(items: Pick<LastMealItem, "name" | "grams" | "un
 }
 
 export function toRepeatLines(items: LastMealItem[]): RepeatLine[] {
-  return items.map((item) => ({ ...item, amountText: amount(item.grams).replace(/\s/g, ""), included: true }));
+  return items.map((item, line) => ({ ...item, line, amountText: amount(item.grams).replace(/\s/g, ""), included: true }));
 }
 
 /** Quantité saisie valide (0 < q ≤ 10 000), sinon 0. */
@@ -98,7 +100,8 @@ export function repeatButtonLabel(chosen: Pick<RepeatLine, "name">[], meal: Meal
 export function repeatItems(chosen: RepeatLine[], keys: Map<string, string>, newKey: () => string) {
   return chosen.map((line) => {
     const grams = lineAmount(line);
-    const id = `${line.ingredient_id}:${grams}:${line.unit}`;
+    // Par ligne du repas : le même aliment noté deux fois (2 × 30 g de pain) donne deux saisies distinctes
+    const id = `${line.line}:${line.ingredient_id}:${grams}:${line.unit}`;
     if (!keys.has(id)) keys.set(id, newKey());
     return { ingredient_id: line.ingredient_id, grams, unit: line.unit, entry_key: keys.get(id) as string };
   });

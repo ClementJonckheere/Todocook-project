@@ -2,6 +2,7 @@ import { randomUUID } from "crypto";
 import { call, closeDb, createIngredient, createUser, describeDb, query, type TestUser } from "../support/api-harness";
 import * as repeat from "@/app/api/food-journal/repeat/route";
 import * as foodJournal from "@/app/api/food-journal/route";
+import { repeatItems, toRepeatLines, type LastMeal } from "@/lib/repeat-meal";
 
 describeDb("Reprendre mon dernier repas", () => {
   let user: TestUser;
@@ -34,6 +35,20 @@ describeDb("Reprendre mon dernier repas", () => {
       .toEqual([["Muesli test", 60, "g"], ["Lait test", 200, "ml"]]);
 
     expect((await last("collation", "2026-05-04")).body).toBeNull();
+  });
+
+  it("reprend un repas où le même aliment figure deux fois (2 × 30 g de pain)", async () => {
+    const pain = await createIngredient({ name: "Pain repris" });
+    await entry({ date: "2026-06-01", meal_type: "petit-dejeuner", ingredient_id: pain.id, grams: 30 });
+    await entry({ date: "2026-06-01", meal_type: "petit-dejeuner", ingredient_id: pain.id, grams: 30 });
+    const meal = (await last("petit-dejeuner", "2026-06-02")).body as LastMeal;
+    expect(meal.items).toHaveLength(2);
+    const items = repeatItems(toRepeatLines(meal.items), new Map(), randomUUID);
+    const res = await add({ date: "2026-06-02", meal_type: "petit-dejeuner", from_pantry: false, items });
+    expect(res.status).toBe(201);
+    expect(res.body.ids).toHaveLength(2);
+    // Renvoi après une coupure : rien de plus
+    expect((await add({ date: "2026-06-02", meal_type: "petit-dejeuner", from_pantry: false, items })).body.ids).toEqual([]);
   });
 
   it("ajoute tout en une fois, retire du garde-manger seulement ce qui y est, sans doublon au renvoi", async () => {

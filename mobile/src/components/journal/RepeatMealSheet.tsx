@@ -91,7 +91,7 @@ function RepeatForm({ meal, day, onDone }: { meal: LastMeal; day: string; onDone
           const value = lineAmount(line);
           const off = !line.included;
           return (
-            <View key={line.ingredient_id} style={[s.line, index > 0 && s.lineBorder]}>
+            <View key={line.line} style={[s.line, index > 0 && s.lineBorder]}>
               <Pressable onPress={() => update(index, { included: !line.included })} disabled={locked} accessibilityRole="checkbox" accessibilityLabel={`Inclure ${line.name}`}
                 accessibilityState={{ checked: line.included, disabled: locked }} aria-checked={line.included} style={s.tick}>
                 <Box on={line.included} />

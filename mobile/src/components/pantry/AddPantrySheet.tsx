@@ -157,6 +157,7 @@ export function AddPantrySheet({ open, today, onClose, onAdded }: {
                   keyboardType="decimal-pad"
                   value={amount}
                   onChangeText={(text) => setAmount(decimalInput(text))}
+                  editable={!unsure}
                   placeholder="500"
                   placeholderTextColor={colors.warm[600]}
                   style={[s.input, { width: 64 }]}
@@ -166,7 +167,7 @@ export function AddPantrySheet({ open, today, onClose, onAdded }: {
               {unitsFor(selected).map((value) => {
                 const on = unit === value;
                 return (
-                  <Pressable key={value} onPress={() => setUnit(value)} accessibilityRole="button" accessibilityState={{ selected: on }} aria-selected={on} style={[s.chip, on && s.chipOn]}>
+                  <Pressable key={value} onPress={() => setUnit(value)} disabled={unsure} accessibilityRole="button" accessibilityState={{ selected: on, disabled: unsure }} aria-selected={on} style={[s.chip, on && s.chipOn]}>
                     <Text style={[s.chipText, on && { color: colors.primary[700] }]}>{unitLabel(value, quantity || 0)}</Text>
                   </Pressable>
                 );
@@ -184,6 +185,7 @@ export function AddPantrySheet({ open, today, onClose, onAdded }: {
                   placeholderTextColor={colors.warm[600]}
                   value={dateText}
                   onChangeText={(text) => setDateText(dateInput(text))}
+                  editable={!unsure}
                   style={[s.input, { width: 116, textAlign: "center" }]}
                 />
               </View>
@@ -192,7 +194,7 @@ export function AddPantrySheet({ open, today, onClose, onAdded }: {
               {expiryShortcuts(today).map((shortcut) => {
                 const on = expiresAt === shortcut.date;
                 return (
-                  <Pressable key={shortcut.label} onPress={() => setDateText(toDisplayDate(shortcut.date))} accessibilityRole="button" accessibilityState={{ selected: on }} aria-selected={on} style={[s.chip, on && s.chipOn]}>
+                  <Pressable key={shortcut.label} onPress={() => setDateText(toDisplayDate(shortcut.date))} disabled={unsure} accessibilityRole="button" accessibilityState={{ selected: on, disabled: unsure }} aria-selected={on} style={[s.chip, on && s.chipOn]}>
                     <Text style={[s.chipText, on && { color: colors.primary[700] }]}>{shortcut.label}</Text>
                   </Pressable>
                 );
@@ -202,11 +204,14 @@ export function AddPantrySheet({ open, today, onClose, onAdded }: {
           {error ? <Text accessibilityRole="alert" style={[s.notice, TONES.danger]}>{error}</Text> : null}
           <View style={{ flexDirection: "row", gap: 10 }}>
             <Pressable disabled={!valid || busy} onPress={submit} accessibilityRole="button" style={[s.primary, { flex: 1, height: 48 }, (!valid || busy) && s.disabled]}>
-              <Text style={[s.primaryText, { fontSize: 15 }]}>{valid ? `Ajouter ${quantity.toLocaleString("fr-FR")} ${unitLabel(unit, quantity)}` : "Ajouter au garde-manger"}</Text>
+              <Text style={[s.primaryText, { fontSize: 15 }]}>{busy && unsure ? "Vérification…" : unsure ? "Vérifier l’ajout" : valid ? `Ajouter ${quantity.toLocaleString("fr-FR")} ${unitLabel(unit, quantity)}` : "Ajouter au garde-manger"}</Text>
             </Pressable>
-            <Pressable onPress={() => setSelected(null)} accessibilityRole="button" style={[s.ghost, { height: 48 }]}>
-              <Text style={s.ghostText}>Retour</Text>
-            </Pressable>
+            {/* Ajout peut-être déjà enregistré : rien ne change avant sa vérification (même identifiant renvoyé) */}
+            {!unsure && (
+              <Pressable onPress={() => setSelected(null)} accessibilityRole="button" style={[s.ghost, { height: 48 }]}>
+                <Text style={s.ghostText}>Retour</Text>
+              </Pressable>
+            )}
           </View>
         </View>
       )}
