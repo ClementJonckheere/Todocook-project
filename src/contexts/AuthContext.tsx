@@ -3,6 +3,7 @@
 import { createContext, useContext, useState, useEffect, useCallback, ReactNode } from "react";
 import { apiUrl } from "@/lib/api";
 import { isPublicPage } from "@/lib/public-pages";
+import { clearOfflineShopping } from "@/lib/offline-shopping";
 
 interface User {
   id: number;
@@ -67,6 +68,8 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     setLoading(false);
     // Aucun utilisateur : 200 avec null (ou 401 d'un serveur plus ancien) ; une erreur réseau ou serveur ne déconnecte pas
     const signedOut = session.status === 401 || (session.status === 200 && session.user === null);
+    // La liste de courses gardée hors connexion appartient à la session qui se termine
+    if (signedOut) clearOfflineShopping();
     if (signedOut && !isPublicPage(window.location.pathname)) window.location.replace("/login");
   }, []);
 
@@ -88,6 +91,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         body: JSON.stringify({ email, password }),
       });
       if (res.ok) {
+        clearOfflineShopping();
         await refreshUser();
         return { success: true };
       }
@@ -106,6 +110,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         body: JSON.stringify(data),
       });
       if (res.ok) {
+        clearOfflineShopping();
         await refreshUser();
         return { success: true };
       }
@@ -118,6 +123,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   };
 
   const logout = async () => {
+    clearOfflineShopping();
     await fetch(apiUrl("/api/auth/logout"), { method: "POST" });
     setUser(null);
   };
