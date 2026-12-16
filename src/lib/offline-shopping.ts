@@ -1,8 +1,11 @@
 /**
  * Liste de courses hors connexion (PWA) : chaque liste chargée est enregistrée sur l'appareil,
- * pour la rouvrir en magasin sans réseau, en lecture seule, avec sa date de mise à jour.
+ * pour la rouvrir en magasin sans réseau, avec sa date de mise à jour. Les coches faites hors connexion
+ * sont gardées à part (offline-checks) et envoyées au retour du réseau.
  * Effacée à la connexion et à la déconnexion : la liste d'un compte ne s'affiche jamais pour un autre.
  */
+import { clearPendingChecks } from "./offline-checks";
+
 export const SHOPPING_SNAPSHOT_KEY = "todocook.shoppingList.v1";
 /** Cache du service worker qui garde la page « Liste de courses » (voir public/sw.js). */
 export const OFFLINE_PAGES_CACHE = "todocook-pages";
@@ -72,8 +75,9 @@ export function saveShoppingSnapshot(snapshot: ShoppingSnapshot): void {
   }
 }
 
-/** Efface la liste enregistrée et la page gardée par le service worker (connexion, déconnexion). */
+/** Efface la liste enregistrée, les coches en attente et la page gardée par le service worker (connexion, déconnexion). */
 export function clearOfflineShopping(): void {
+  clearPendingChecks();
   try {
     storage()?.removeItem(SHOPPING_SNAPSHOT_KEY);
   } catch {

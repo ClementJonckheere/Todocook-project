@@ -17,6 +17,9 @@ import { EditShoppingExtraSheet } from "@/components/shopping/EditShoppingExtraS
 import { PutAwaySheet } from "@/components/shopping/PutAwaySheet";
 import { putAwayCandidates } from "@/lib/put-away";
 import { keepPageOffline, latestSnapshot, readShoppingStore, saveShoppingSnapshot, type ShoppingSnapshot } from "@/lib/offline-shopping";
+import {
+  applyPending, dropPending, flushPendingChecks, pendingCount, queueCheck, readPending, shouldRetry, type PendingCheckInput,
+} from "@/lib/offline-checks";
 
 type Snapshot = ShoppingSnapshot<ShoppingItem, ShoppingExtra, ShoppingCheck>;
 
@@ -48,6 +51,8 @@ export default function ListeCoursesPage() {
   const [puttingAway, setPuttingAway] = useState(false);
   const [notice, setNotice] = useState("");
   const [attempt, setAttempt] = useState(0);
+  // Coches de la semaine affichée faites sans réseau, pas encore envoyées
+  const [queued, setQueued] = useState(0);
 
   const week = format(currentWeek, "yyyy-MM-dd");
   const loading = list?.week !== week;
@@ -63,6 +68,8 @@ export default function ListeCoursesPage() {
   // Articles cochés pas encore rangés au garde-manger
   const toPutAway = putAwayCandidates(items, checks, extras);
 
+  const refreshQueued = () => setQueued(pendingCount(readPending(), week));
+
   useEffect(() => {
     let active = true;
     const end = format(addDays(new Date(`${week}T00:00:00`), 6), "yyyy-MM-dd");
@@ -72,24 +79,48 @@ export default function ListeCoursesPage() {
       if (!res.ok || !Array.isArray(data)) throw new Error("Liste indisponible");
       return data as T[];
     };
-    Promise.all([
-      fetchArray<ShoppingItem>(`/api/shopping-list?startDate=${week}&endDate=${end}&today=${today}`),
-      fetchArray<ShoppingExtra>(`/api/shopping-list/extras?week=${week}`),
-      fetchArray<ShoppingCheck>(`/api/shopping-list/checks?week=${week}`),
-    ])
-      .then(([data, added, saved]) => { if (active) setList({ week, items: data, extras: added, checks: saved }); })
+    // Les coches faites hors connexion partent d'abord : la liste rechargée les contient déjà
+    flushPendingChecks((path, init) => fetch(apiUrl(path), init))
+      .then((flushed) => Promise.all([
+        fetchArray<ShoppingItem>(`/api/shopping-list?startDate=${week}&endDate=${end}&today=${today}`),
+        fetchArray<ShoppingExtra>(`/api/shopping-list/extras?week=${week}`),
+        fetchArray<ShoppingCheck>(`/api/shopping-list/checks?week=${week}`),
+        flushed,
+      ]))
+      .then(([data, added, saved, flushed]) => {
+        if (!active) return;
+        // Une coche encore en attente (réseau retombé pendant l'envoi) reste visible
+        const shown = applyPending(week, saved, added, readPending());
+        setList({ week, items: data, extras: shown.extras, checks: shown.checks });
+        if (flushed.sent.length > 0) {
+          const n = flushed.sent.length;
+          setNotice(`${n} coche${n > 1 ? "s" : ""} faite${n > 1 ? "s" : ""} hors connexion enregistrée${n > 1 ? "s" : ""}.`);
+        }
+        if (flushed.rejected.length > 0) {
+          const names = flushed.rejected.map((check) => `« ${check.name} »`).join(", ");
+          setExtraError(`${names} : coche faite hors connexion non enregistrée, l’article n’est plus sur la liste.`);
+        }
+      })
       .catch(() => {
         if (!active) return;
         const store = readShoppingStore();
-        setList({ week, items: null, extras: [], checks: [], offline: { here: (store[week] as Snapshot | undefined) ?? null, latest: latestSnapshot(store) as Snapshot | null } });
-      });
+        const pending = readPending();
+        const withLocal = (snap: Snapshot | null): Snapshot | null => (snap ? { ...snap, ...applyPending(snap.week, snap.checks, snap.extras, pending) } : null);
+        setList({ week, items: null, extras: [], checks: [], offline: { here: withLocal((store[week] as Snapshot | undefined) ?? null), latest: latestSnapshot(store) as Snapshot | null } });
+      })
+      .finally(() => { if (active) setQueued(pendingCount(readPending(), week)); });
     return () => { active = false; };
   }, [week, today, attempt]);
 
-  // Chaque liste chargée (coches comprises) est gardée sur l'appareil pour la consulter hors connexion
+  // Chaque liste chargée (coches comprises) est gardée sur l'appareil pour la consulter hors connexion.
+  // Hors connexion, la liste enregistrée garde sa date et reçoit les coches faites en magasin.
   useEffect(() => {
-    if (!list || list.items === null) return;
-    saveShoppingSnapshot({ week: list.week, savedAt: new Date().toISOString(), items: list.items, extras: list.extras, checks: list.checks });
+    if (!list) return;
+    if (list.items !== null) {
+      saveShoppingSnapshot({ week: list.week, savedAt: new Date().toISOString(), items: list.items, extras: list.extras, checks: list.checks });
+    } else if (list.offline?.here) {
+      saveShoppingSnapshot(list.offline.here);
+    }
   }, [list]);
 
   // La page elle-même est gardée par le service worker, une fois la liste chargée
@@ -98,17 +129,55 @@ export default function ListeCoursesPage() {
     if (listLoaded) keepPageOffline("/liste-courses");
   }, [listLoaded]);
 
-  // Retour du réseau : la liste à jour remplace la liste enregistrée
+  // Retour du réseau : les coches en attente partent, puis la liste à jour remplace la liste enregistrée
   useEffect(() => {
-    if (!readOnly && !failed) return;
+    if (!readOnly && !failed && queued === 0) return;
     const reload = () => setAttempt((n) => n + 1);
     window.addEventListener("online", reload);
     return () => window.removeEventListener("online", reload);
-  }, [readOnly, failed]);
+  }, [readOnly, failed, queued]);
+
+  /** Change les coches et articles ajoutés affichés : la liste chargée, ou hors connexion la liste enregistrée */
+  const updateView = (change: (view: { checks: ShoppingCheck[]; extras: ShoppingExtra[] }) => { checks: ShoppingCheck[]; extras: ShoppingExtra[] }) => {
+    setList((prev) => {
+      if (!prev || prev.week !== week) return prev;
+      if (prev.items) return { ...prev, ...change({ checks: prev.checks, extras: prev.extras }) };
+      const here = prev.offline?.here;
+      return here ? { ...prev, offline: { ...prev.offline!, here: { ...here, ...change({ checks: here.checks, extras: here.extras }) } } } : prev;
+    });
+  };
 
   /** Remplace (ou retire, avec null) un article ajouté de la semaine affichée */
   const updateExtras = (change: (current: ShoppingExtra[]) => ShoppingExtra[]) => {
-    setList((prev) => (prev && prev.week === week && prev.items ? { ...prev, extras: change(prev.extras) } : prev));
+    updateView((view) => ({ ...view, extras: change(view.extras) }));
+  };
+
+  /**
+   * Envoie une coche. Sans réseau (ou serveur en panne), elle est gardée sur l'appareil et partira
+   * au retour de la connexion ; elle n'est annulée que si le serveur la refuse.
+   */
+  const sendCheck = async (input: PendingCheckInput, path: string, init: RequestInit): Promise<boolean> => {
+    if (readOnly) {
+      queueCheck(input);
+      refreshQueued();
+      return true;
+    }
+    let status: number | null = null;
+    try {
+      status = (await fetch(apiUrl(path), init)).status;
+    } catch {
+      status = null;
+    }
+    if (status !== null && status >= 200 && status < 300) {
+      dropPending(input);
+      refreshQueued();
+      return true;
+    }
+    if (!shouldRetry(status)) return false;
+    queueCheck(input);
+    refreshQueued();
+    setNotice(`Pas de réseau : « ${input.name} » est ${input.checked ? "coché" : "décoché"} sur l’appareil et sera enregistré au retour de la connexion.`);
+    return true;
   };
 
   const added = (extra: ShoppingExtra) => {
@@ -120,15 +189,14 @@ export default function ListeCoursesPage() {
 
   const toggleExtra = async (extra: ShoppingExtra) => {
     setExtraError("");
+    setNotice("");
     updateExtras((current) => current.map((other) => (other.id === extra.id ? { ...other, checked: !extra.checked } : other)));
-    try {
-      const res = await fetch(apiUrl(`/api/shopping-list/extras/${extra.id}`), {
-        method: "PATCH",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ checked: !extra.checked }),
-      });
-      if (!res.ok) throw new Error();
-    } catch {
+    const kept = await sendCheck(
+      { kind: "extra", week, id: extra.id, name: extra.name, checked: !extra.checked },
+      `/api/shopping-list/extras/${extra.id}`,
+      { method: "PATCH", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ checked: !extra.checked }) },
+    );
+    if (!kept) {
       updateExtras((current) => current.map((other) => (other.id === extra.id ? { ...other, checked: extra.checked } : other)));
       setExtraError(`« ${extra.name} » n’a pas pu être ${extra.checked ? "décoché" : "coché"}. Réessayez.`);
     }
@@ -152,24 +220,24 @@ export default function ListeCoursesPage() {
 
   /** Remplace les coches enregistrées de la semaine affichée */
   const updateChecks = (change: (current: ShoppingCheck[]) => ShoppingCheck[]) => {
-    setList((prev) => (prev && prev.week === week && prev.items ? { ...prev, checks: change(prev.checks) } : prev));
+    updateView((view) => ({ ...view, checks: change(view.checks) }));
   };
 
   // Coche enregistrée tout de suite à l'écran, annulée si le serveur refuse
   const toggleItem = async (item: ShoppingItem) => {
     setExtraError("");
+    setNotice("");
     const wasChecked = isItemChecked(item, checks);
     const others = (current: ShoppingCheck[]) => current.filter((check) => check.ingredient_id !== item.id || check.unit !== item.unit);
     const previous = checks.find((check) => check.ingredient_id === item.id && check.unit === item.unit);
     updateChecks((current) => (wasChecked ? others(current) : [...others(current), { ingredient_id: item.id, unit: item.unit, quantity: item.to_buy }]));
-    try {
-      const res = await fetch(apiUrl("/api/shopping-list/checks"), {
-        method: "PUT",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ week, ingredient_id: item.id, unit: item.unit, quantity: item.to_buy, checked: !wasChecked }),
-      });
-      if (!res.ok) throw new Error();
-    } catch {
+    const body = { week, ingredient_id: item.id, unit: item.unit, quantity: item.to_buy, checked: !wasChecked };
+    const kept = await sendCheck(
+      { kind: "item", ...body, name: item.name },
+      "/api/shopping-list/checks",
+      { method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) },
+    );
+    if (!kept) {
       updateChecks((current) => (previous ? [...others(current), previous] : others(current)));
       setExtraError(`« ${item.name} » n’a pas pu être ${wasChecked ? "décoché" : "coché"}. Réessayez.`);
     }
@@ -278,7 +346,8 @@ export default function ListeCoursesPage() {
                 <CloudOff size={20} className="mt-0.5 shrink-0" aria-hidden="true" />
                 <p>
                   <span className="font-semibold">Hors connexion.</span> Liste enregistrée le {format(new Date(saved.savedAt), "EEEE d MMMM 'à' HH:mm", { locale: fr })}.
-                  {" "}Les coches et les ajouts reviendront avec la connexion.
+                  {" "}Vos coches sont gardées sur l’appareil et enregistrées au retour de la connexion
+                  {queued > 0 ? ` (${queued} en attente)` : ""}. Les ajouts reviendront avec la connexion.
                   <button type="button" onClick={retry} className="ml-1 font-semibold underline underline-offset-2">Réessayer</button>
                 </p>
               </div>
@@ -309,6 +378,14 @@ export default function ListeCoursesPage() {
               </button>
             )}
 
+            {!readOnly && queued > 0 && (
+              <div role="status" className="flex items-center gap-3 rounded-xl bg-accent-100 px-3.5 py-2.5 text-sm text-accent-800 dark:bg-accent-900/40 dark:text-accent-100">
+                <CloudOff size={18} className="shrink-0" aria-hidden="true" />
+                <p className="flex-1">{queued} coche{queued > 1 ? "s" : ""} en attente d’envoi.</p>
+                <button type="button" onClick={() => setAttempt((n) => n + 1)} className="font-semibold underline underline-offset-2">Envoyer</button>
+              </div>
+            )}
+
             {notice && (
               <p role="status" className="rounded-xl bg-primary-50 px-3.5 py-2.5 text-sm text-primary-800 dark:bg-primary-900/30 dark:text-primary-100">{notice}</p>
             )}
@@ -325,7 +402,7 @@ export default function ListeCoursesPage() {
                     const quantity = extraQuantityLabel(extra);
                     return (
                       <li key={extra.id} className={`flex items-center ${idx < extras.length - 1 ? "border-b border-gray-100 dark:border-gray-700" : ""} ${extra.checked ? "bg-gray-50 dark:bg-gray-750" : ""}`}>
-                        <button type="button" role="checkbox" aria-checked={extra.checked} onClick={() => toggleExtra(extra)} disabled={extra.stored || readOnly}
+                        <button type="button" role="checkbox" aria-checked={extra.checked} onClick={() => toggleExtra(extra)} disabled={extra.stored}
                           className="flex min-w-0 flex-1 items-center gap-3 p-3 text-left">
                           <div className={`w-6 h-6 rounded-full border-2 flex items-center justify-center flex-shrink-0 transition-colors ${
                             extra.checked ? "bg-primary-500 border-primary-500" : "border-gray-300 dark:border-gray-600"}`}>
@@ -370,7 +447,6 @@ export default function ListeCoursesPage() {
                         role="checkbox"
                         aria-checked={isChecked}
                         onClick={() => toggleItem(item)}
-                        disabled={readOnly}
                         className={`w-full flex items-center gap-3 p-3 text-left transition-colors ${
                           idx < categoryItems.length - 1 ? "border-b border-gray-100 dark:border-gray-700" : ""
                         } ${isChecked ? "bg-gray-50 dark:bg-gray-750" : ""}`}
