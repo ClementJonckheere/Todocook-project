@@ -11,6 +11,7 @@ import {
   Calculator, RefreshCw, BookOpen,
 } from "lucide-react";
 import { apiUrl } from "@/lib/api";
+import { clearOfflineShopping } from "@/lib/offline-shopping";
 import { format } from "date-fns";
 import { useTheme } from "@/contexts/ThemeContext";
 import {
@@ -212,6 +213,7 @@ export default function ProfilePage() {
   };
 
   const handleLogout = async () => {
+    clearOfflineShopping();
     await fetch(apiUrl("/api/auth/logout"), { method: "POST" });
     router.push("/login");
   };

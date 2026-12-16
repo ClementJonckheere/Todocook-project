@@ -3,9 +3,9 @@
 import { useState, useEffect } from "react";
 import { useRouter } from "next/navigation";
 import {
-  ArrowLeft, ShoppingCart, Check, ChevronLeft, ChevronRight, PackageCheck, Pencil, Plus, X,
+  ArrowLeft, ShoppingCart, Check, ChevronLeft, ChevronRight, CloudOff, PackageCheck, Pencil, Plus, X,
 } from "lucide-react";
-import { format, addDays, startOfWeek, addWeeks, subWeeks } from "date-fns";
+import { format, addDays, startOfWeek, addWeeks, subWeeks, parseISO } from "date-fns";
 import { fr } from "date-fns/locale";
 import { apiUrl } from "@/lib/api";
 import { useToday } from "@/lib/use-today";
@@ -16,6 +16,9 @@ import { AddShoppingExtraSheet } from "@/components/shopping/AddShoppingExtraShe
 import { EditShoppingExtraSheet } from "@/components/shopping/EditShoppingExtraSheet";
 import { PutAwaySheet } from "@/components/shopping/PutAwaySheet";
 import { putAwayCandidates } from "@/lib/put-away";
+import { keepPageOffline, latestSnapshot, readShoppingStore, saveShoppingSnapshot, type ShoppingSnapshot } from "@/lib/offline-shopping";
+
+type Snapshot = ShoppingSnapshot<ShoppingItem, ShoppingExtra, ShoppingCheck>;
 
 interface ShoppingItem {
   id: number;
@@ -37,7 +40,8 @@ export default function ListeCoursesPage() {
   // Une erreur n'est jamais une liste vide : « Rien à acheter » est réservé à une réponse réussie.
   // extras : articles ajoutés à la main pour cette semaine (enregistrés, coches comprises)
   // checks : coches enregistrées des ingrédients calculés de la semaine
-  const [list, setList] = useState<{ week: string; items: ShoppingItem[] | null; extras: ShoppingExtra[]; checks: ShoppingCheck[] } | null>(null);
+  // offline : liste enregistrée sur l'appareil, lue quand le chargement échoue (hors connexion en magasin)
+  const [list, setList] = useState<{ week: string; items: ShoppingItem[] | null; extras: ShoppingExtra[]; checks: ShoppingCheck[]; offline?: { here: Snapshot | null; latest: Snapshot | null } } | null>(null);
   const [adding, setAdding] = useState(false);
   const [editing, setEditing] = useState<ShoppingExtra | null>(null);
   const [extraError, setExtraError] = useState("");
@@ -47,10 +51,15 @@ export default function ListeCoursesPage() {
 
   const week = format(currentWeek, "yyyy-MM-dd");
   const loading = list?.week !== week;
-  const failed = !loading && list!.items === null;
-  const items = loading || failed ? [] : list!.items!;
-  const extras = loading || failed ? [] : list!.extras;
-  const checks = loading || failed ? [] : list!.checks;
+  const loadFailed = !loading && list!.items === null;
+  // Hors connexion : la liste enregistrée de cette semaine, en lecture seule
+  const saved = loadFailed ? list!.offline?.here ?? null : null;
+  const otherSaved = loadFailed && !saved ? list!.offline?.latest ?? null : null;
+  const readOnly = saved !== null;
+  const failed = loadFailed && !readOnly;
+  const items = saved ? saved.items : loading || failed ? [] : list!.items!;
+  const extras = saved ? saved.extras : loading || failed ? [] : list!.extras;
+  const checks = saved ? saved.checks : loading || failed ? [] : list!.checks;
   // Articles cochés pas encore rangés au garde-manger
   const toPutAway = putAwayCandidates(items, checks, extras);
 
@@ -69,9 +78,33 @@ export default function ListeCoursesPage() {
       fetchArray<ShoppingCheck>(`/api/shopping-list/checks?week=${week}`),
     ])
       .then(([data, added, saved]) => { if (active) setList({ week, items: data, extras: added, checks: saved }); })
-      .catch(() => { if (active) setList({ week, items: null, extras: [], checks: [] }); });
+      .catch(() => {
+        if (!active) return;
+        const store = readShoppingStore();
+        setList({ week, items: null, extras: [], checks: [], offline: { here: (store[week] as Snapshot | undefined) ?? null, latest: latestSnapshot(store) as Snapshot | null } });
+      });
     return () => { active = false; };
   }, [week, today, attempt]);
+
+  // Chaque liste chargée (coches comprises) est gardée sur l'appareil pour la consulter hors connexion
+  useEffect(() => {
+    if (!list || list.items === null) return;
+    saveShoppingSnapshot({ week: list.week, savedAt: new Date().toISOString(), items: list.items, extras: list.extras, checks: list.checks });
+  }, [list]);
+
+  // La page elle-même est gardée par le service worker, une fois la liste chargée
+  const listLoaded = !!list && list.items !== null;
+  useEffect(() => {
+    if (listLoaded) keepPageOffline("/liste-courses");
+  }, [listLoaded]);
+
+  // Retour du réseau : la liste à jour remplace la liste enregistrée
+  useEffect(() => {
+    if (!readOnly && !failed) return;
+    const reload = () => setAttempt((n) => n + 1);
+    window.addEventListener("online", reload);
+    return () => window.removeEventListener("online", reload);
+  }, [readOnly, failed]);
 
   /** Remplace (ou retire, avec null) un article ajouté de la semaine affichée */
   const updateExtras = (change: (current: ShoppingExtra[]) => ShoppingExtra[]) => {
@@ -168,10 +201,10 @@ export default function ListeCoursesPage() {
           <div className="flex-1">
             <h1 className="text-xl font-bold text-gray-900 dark:text-white">Liste de courses</h1>
             <p className="text-sm text-gray-500 dark:text-gray-400">
-              {loading ? "…" : failed ? "Liste indisponible" : `${checkedCount}/${totalItems} article${totalItems > 1 ? "s" : ""}`}
+              {loading ? "…" : failed ? "Liste indisponible" : `${checkedCount}/${totalItems} article${totalItems > 1 ? "s" : ""}${readOnly ? " · hors connexion" : ""}`}
             </p>
           </div>
-          {!loading && !failed && (
+          {!loading && !failed && !readOnly && (
             <button type="button" onClick={() => setAdding(true)}
               className="flex h-10 items-center gap-1.5 rounded-full bg-primary-500 px-4 text-sm font-semibold text-white">
               <Plus size={18} aria-hidden="true" /> Ajouter
@@ -217,8 +250,14 @@ export default function ListeCoursesPage() {
             <button type="button" onClick={retry} className="mt-4 h-10 rounded-full bg-primary-500 px-5 text-sm font-semibold text-white">
               Réessayer
             </button>
+            {otherSaved && (
+              <button type="button" onClick={() => setCurrentWeek(parseISO(otherSaved.week))}
+                className="mt-3 block w-full text-sm font-semibold text-primary-700 underline underline-offset-2 dark:text-primary-300">
+                Voir la liste enregistrée de la semaine du {format(parseISO(otherSaved.week), "d MMMM", { locale: fr })}
+              </button>
+            )}
           </div>
-        ) : totalItems === 0 ? (
+        ) : totalItems === 0 && !readOnly ? (
           <div className="bg-white dark:bg-gray-800 rounded-xl p-8 text-center">
             <ShoppingCart size={40} className="mx-auto text-gray-300 dark:text-gray-600" />
             <p className="font-medium text-gray-600 dark:text-gray-300 mt-3">
@@ -234,6 +273,16 @@ export default function ListeCoursesPage() {
           </div>
         ) : (
           <div className="space-y-4">
+            {saved && (
+              <div role="status" className="flex items-start gap-3 rounded-xl bg-accent-100 p-3 text-sm text-accent-800 dark:bg-accent-900/40 dark:text-accent-100">
+                <CloudOff size={20} className="mt-0.5 shrink-0" aria-hidden="true" />
+                <p>
+                  <span className="font-semibold">Hors connexion.</span> Liste enregistrée le {format(new Date(saved.savedAt), "EEEE d MMMM 'à' HH:mm", { locale: fr })}.
+                  {" "}Les coches et les ajouts reviendront avec la connexion.
+                  <button type="button" onClick={retry} className="ml-1 font-semibold underline underline-offset-2">Réessayer</button>
+                </p>
+              </div>
+            )}
             {/* Progress bar */}
             {totalItems > 0 && (
               <div className="bg-white dark:bg-gray-800 rounded-xl p-3">
@@ -246,7 +295,7 @@ export default function ListeCoursesPage() {
               </div>
             )}
 
-            {toPutAway.length > 0 && (
+            {toPutAway.length > 0 && !readOnly && (
               <button type="button" onClick={() => { setNotice(""); setPuttingAway(true); }}
                 className="flex w-full items-center gap-3 rounded-xl bg-primary-50 p-3 text-left ring-[1.5px] ring-inset ring-primary-200 dark:bg-primary-900/30 dark:ring-primary-800">
                 <PackageCheck size={22} className="shrink-0 text-primary-600 dark:text-primary-300" aria-hidden="true" />
@@ -276,7 +325,7 @@ export default function ListeCoursesPage() {
                     const quantity = extraQuantityLabel(extra);
                     return (
                       <li key={extra.id} className={`flex items-center ${idx < extras.length - 1 ? "border-b border-gray-100 dark:border-gray-700" : ""} ${extra.checked ? "bg-gray-50 dark:bg-gray-750" : ""}`}>
-                        <button type="button" role="checkbox" aria-checked={extra.checked} onClick={() => toggleExtra(extra)} disabled={extra.stored}
+                        <button type="button" role="checkbox" aria-checked={extra.checked} onClick={() => toggleExtra(extra)} disabled={extra.stored || readOnly}
                           className="flex min-w-0 flex-1 items-center gap-3 p-3 text-left">
                           <div className={`w-6 h-6 rounded-full border-2 flex items-center justify-center flex-shrink-0 transition-colors ${
                             extra.checked ? "bg-primary-500 border-primary-500" : "border-gray-300 dark:border-gray-600"}`}>
@@ -287,6 +336,7 @@ export default function ListeCoursesPage() {
                             {extra.stored && <span className="block text-xs font-normal text-primary-600 no-underline dark:text-primary-400">Rangé au garde-manger</span>}
                           </p>
                         </button>
+                        {!readOnly && <>
                         <button type="button" onClick={() => setEditing(extra)}
                           aria-label={quantity ? `Modifier la quantité de ${extra.name} : ${quantity}` : `Ajouter une quantité à ${extra.name}`}
                           className={`flex h-9 shrink-0 items-center gap-1.5 rounded-full px-3 text-sm ${quantity
@@ -299,6 +349,7 @@ export default function ListeCoursesPage() {
                           className="mr-1 flex h-11 w-11 shrink-0 items-center justify-center rounded-full text-gray-400 hover:bg-gray-100 hover:text-gray-600 dark:hover:bg-gray-700">
                           <X size={18} />
                         </button>
+                        </>}
                       </li>
                     );
                   })}
@@ -319,6 +370,7 @@ export default function ListeCoursesPage() {
                         role="checkbox"
                         aria-checked={isChecked}
                         onClick={() => toggleItem(item)}
+                        disabled={readOnly}
                         className={`w-full flex items-center gap-3 p-3 text-left transition-colors ${
                           idx < categoryItems.length - 1 ? "border-b border-gray-100 dark:border-gray-700" : ""
                         } ${isChecked ? "bg-gray-50 dark:bg-gray-750" : ""}`}

@@ -3,6 +3,7 @@
 import { FormEvent, useState } from "react";
 import { KeyRound, Mail, ShieldAlert } from "lucide-react";
 import { apiUrl } from "@/lib/api";
+import { clearOfflineShopping } from "@/lib/offline-shopping";
 
 const field = "mt-1 w-full rounded-lg border border-gray-200 bg-white px-3 py-2 text-sm dark:border-gray-600 dark:bg-gray-800";
 const card = "rounded-xl border border-gray-200 bg-white p-4 dark:border-gray-700 dark:bg-gray-800";
@@ -76,6 +77,7 @@ export function AccountSettings({ email, onEmailChanged }: { email: string; onEm
     const { ok, data } = await send("/api/account", "DELETE", { password: deletePassword, confirmation });
     setBusy(false);
     if (!ok) return setStatus({ kind: "error", text: data.error || "Suppression impossible." });
+    clearOfflineShopping();
     window.location.replace("/login");
   };
 
