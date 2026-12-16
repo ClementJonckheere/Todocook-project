@@ -4,7 +4,7 @@
  * Les coches faites hors connexion sont gardées à part (offline-checks) et envoyées au retour du réseau.
  * Effacée à la connexion et à la déconnexion : la liste d'un compte ne s'affiche jamais pour un autre.
  */
-import { deviceStore } from "./device-store";
+import { deviceStore } from "./device-storage";
 import { clearPendingChecks } from "./offline-checks";
 
 export const SHOPPING_SNAPSHOT_KEY = "todocook.shoppingList.v1";

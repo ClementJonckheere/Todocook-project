@@ -4,7 +4,7 @@
  * dernier état voulu de chaque article est gardé ; l'envoi est idempotent (« coché » ou « décoché »).
  * Effacées avec la liste enregistrée, à la connexion et à la déconnexion (voir clearOfflineShopping).
  */
-import { deviceStore } from "./device-store";
+import { deviceStore } from "./device-storage";
 import type { ShoppingCheck } from "./shopping-checks";
 
 export const PENDING_CHECKS_KEY = "todocook.shoppingChecks.pending.v1";

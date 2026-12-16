@@ -1,6 +1,7 @@
 import Constants from "expo-constants";
 import { Platform } from "react-native";
 import * as SecureStore from "expo-secure-store";
+import "./device-store"; // installe le stockage de l'appareil (liste de courses hors connexion)
 import { clearOfflineShopping } from "./offline-shopping";
 
 const TOKEN_KEY = "todocook-session-token";

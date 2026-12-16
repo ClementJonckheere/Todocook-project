@@ -1,18 +1,17 @@
 // Copies mobiles de la liste et des coches hors connexion : même logique que le web, stockage asynchrone
-const memory = new Map<string, string>();
-jest.mock("../../mobile/src/lib/device-store", () => ({
-  deviceStore: {
-    get: async (key: string) => memory.get(key) ?? null,
-    set: async (key: string, value: string) => void memory.set(key, value),
-    remove: async (key: string) => void memory.delete(key),
-  },
-}));
-
+import { setDeviceStore } from "../../mobile/src/lib/device-storage";
 import * as mobileChecks from "../../mobile/src/lib/offline-checks";
 import * as mobileShopping from "../../mobile/src/lib/offline-shopping";
 import * as webChecks from "@/lib/offline-checks";
 import * as webShopping from "@/lib/offline-shopping";
 
+// Stockage du téléphone simulé
+const memory = new Map<string, string>();
+setDeviceStore({
+  get: async (key) => memory.get(key) ?? null,
+  set: async (key, value) => void memory.set(key, value),
+  remove: async (key) => void memory.delete(key),
+});
 beforeEach(() => memory.clear());
 const WEEK = "2026-12-14";
 
