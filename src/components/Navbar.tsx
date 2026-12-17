@@ -14,7 +14,7 @@ interface NavItem {
 
 // Cinq onglets : les courses dépendent du planning, le profil s'ouvre depuis l'accueil
 const navItems: NavItem[] = [
-  { href: "/dashboard", label: "Accueil", icon: Home, also: ["/profile", "/mes-recettes", "/suggestions-recettes", "/recommandations-ia"] },
+  { href: "/dashboard", label: "Accueil", icon: Home, also: ["/profile", "/mes-recettes", "/suggestions-recettes", "/recommandations-ia", "/progression"] },
   { href: "/calendrier", label: "Planning", icon: CalendarDays, also: ["/liste-courses", "/pense-bete"] },
   { href: "/scanner", label: "Scanner", icon: ScanBarcode },
   { href: "/garde-manger", label: "Stock", icon: ShoppingBasket },

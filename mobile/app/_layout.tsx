@@ -59,6 +59,7 @@ export default function RootLayout() {
           }}
         />
         <Stack.Screen name="mes-recettes" options={{ animation: "slide_from_right" }} />
+        <Stack.Screen name="progression" options={{ animation: "slide_from_right" }} />
         <Stack.Screen
           name="suggestions-recettes"
           options={{

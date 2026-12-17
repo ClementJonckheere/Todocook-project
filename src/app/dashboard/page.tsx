@@ -2,7 +2,7 @@
 
 import { useEffect, useState } from "react";
 import Link from "next/link";
-import { Brain, Check, ChefHat, ChevronRight, Search, ShoppingCart, Sparkles, UtensilsCrossed } from "lucide-react";
+import { Brain, Check, ChefHat, ChevronRight, Search, ShoppingCart, Sparkles, TrendingUp, UtensilsCrossed } from "lucide-react";
 import { format, parseISO } from "date-fns";
 import { fr } from "date-fns/locale";
 import { apiUrl } from "@/lib/api";
@@ -248,8 +248,9 @@ export default function DashboardPage() {
             { href: "/suggestions-recettes", label: "Idées de dîner", icon: Sparkles },
             { href: "/mes-recettes", label: "Mes recettes", icon: ChefHat },
             { href: "/recommandations-ia", label: "Recommandations", icon: Brain },
-          ].map(({ href, label, icon: Icon }) => (
-            <Link key={href} href={href} className="flex min-h-[52px] items-center gap-3 rounded-[18px] bg-white px-4 text-sm font-semibold transition active:scale-[0.98] dark:bg-gray-900">
+            { href: "/progression", label: "Ma progression", icon: TrendingUp },
+          ].map(({ href, label, icon: Icon }, index, all) => (
+            <Link key={href} href={href} className={`flex min-h-[52px] items-center gap-3 rounded-[18px] bg-white px-4 text-sm font-semibold transition active:scale-[0.98] dark:bg-gray-900 ${index === all.length - 1 && all.length % 2 ? "col-span-2" : ""}`}>
               <Icon size={18} className="text-primary-500 dark:text-primary-300" aria-hidden="true" />
               {label}
             </Link>

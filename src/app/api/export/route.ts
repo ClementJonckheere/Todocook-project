@@ -80,10 +80,14 @@ export async function GET(request: NextRequest) {
           carbs_100g, fat_100g FROM food_journal WHERE user_id = $1 ORDER BY date, id`, [userId]
       );
       exportData.food_journal = foods.rows;
+      const weights = await query(
+        "SELECT to_char(date, 'YYYY-MM-DD') AS date, weight FROM weight_logs WHERE user_id = $1 ORDER BY date", [userId]
+      );
+      exportData.weight_logs = weights.rows;
     }
 
     exportData.exported_at = new Date().toISOString();
-    exportData.version = "1.2";
+    exportData.version = "1.3";
 
     return NextResponse.json(exportData);
   } catch (error) {
