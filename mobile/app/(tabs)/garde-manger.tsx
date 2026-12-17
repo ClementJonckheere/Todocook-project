@@ -49,7 +49,7 @@ const groupBy = <T,>(items: T[], key: (item: T) => string) =>
 /** Action proposée dans l'encart « À consommer en priorité » : vérifier d'abord, cuisiner ensuite. */
 function priorityAction(state: Freshness, dateType: PantryLine["date_type"]) {
   if (state.expired && dateType === null) return { label: "Vérifier la date", recipe: false };
-  if (state.expired && dateType === "dlc") return { label: "Retirer du stock", recipe: false };
+  if (state.expired && dateType === "dlc") return { label: "Jeter", recipe: false };
   return { label: "Une recette avec", recipe: true };
 }
 
@@ -319,6 +319,9 @@ export default function GardeMangerScreen() {
             <Text style={s.title} accessibilityRole="header">Garde-manger</Text>
             <Text style={s.subtitle}>{items === null ? (stockError ? "Stock indisponible" : "…") : `${inStock.length} aliment${inStock.length > 1 ? "s" : ""} en stock`}</Text>
           </View>
+          <Pressable onPress={() => router.push("/gaspillage")} accessibilityLabel="Gaspillage" accessibilityRole="link" style={({ pressed }) => [s.add, { backgroundColor: colors.white }, pressed && { transform: [{ scale: 0.95 }] }]}>
+            <Ionicons name="leaf-outline" size={20} color={colors.primary[500]} />
+          </Pressable>
           <Pressable onPress={() => setAdding(true)} accessibilityLabel="Ajouter un aliment" accessibilityRole="button" style={({ pressed }) => [s.add, pressed && { transform: [{ scale: 0.95 }] }]}>
             <Ionicons name="add" size={22} color={colors.white} />
           </Pressable>

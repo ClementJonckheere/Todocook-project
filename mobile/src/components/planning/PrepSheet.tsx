@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useRef, useState } from "react";
 import { View, Text, Pressable, ScrollView, StyleSheet } from "react-native";
 import { Ionicons } from "@expo/vector-icons";
 import { format, parseISO } from "date-fns";
@@ -7,6 +7,7 @@ import { apiRequest, apiUrl } from "../../lib/api";
 import { capitalize } from "../../lib/units";
 import { addDays, limitLabel, portionsText, prepState, prepSummary, type MealPrep } from "../../lib/meal-prep";
 import { BottomSheet } from "../ui/BottomSheet";
+import { requestFor, type PendingRequest } from "../../lib/request-id";
 import { colors } from "../../theme/colors";
 import { fonts, numeric } from "../../theme/typography";
 
@@ -58,12 +59,15 @@ export function PrepSheet({ prep, today, initialDay, onClose, onDone }: {
   const portions = Math.min(current.portions, prep?.available ?? 0);
   const expired = prep ? prepState(prep, today) === "expired" : false;
 
+  // « Jeter » renvoyé après une coupure : même identifiant, les portions ne sont comptées qu'une fois
+  const discardRequest = useRef<PendingRequest | null>(null);
   const send = async (path: string, init: RequestInit, message: string) => {
     setBusy(true);
     setError("");
     try {
       const res = await apiRequest(apiUrl(path), init);
       const body = await res.json().catch(() => null);
+      if (res.status < 500) discardRequest.current = null;
       if (!res.ok) { setError(body?.error ?? "Action impossible. Réessayez."); return; }
       onDone(message);
     } catch {
@@ -82,8 +86,10 @@ export function PrepSheet({ prep, today, initialDay, onClose, onDone }: {
   const discard = () => {
     if (!prep) return;
     if (!current.confirmDiscard) { set({ confirmDiscard: true }); return; }
-    send("/api/meal-preps", { method: "PATCH", body: JSON.stringify({ id: prep.id, action: "discard", today }) },
-      `${portionsText(prep.available)} de « ${prep.recipe_name} » ${prep.available > 1 ? "jetées" : "jetée"}.`);
+    const request = requestFor(discardRequest.current, { id: prep.id, available: prep.available });
+    discardRequest.current = request;
+    send("/api/meal-preps", { method: "PATCH", body: JSON.stringify({ id: prep.id, action: "discard", today, request_id: request.id }) },
+      `${portionsText(prep.available)} de « ${prep.recipe_name} » ${prep.available > 1 ? "jetées" : "jetée"} : compté dans « Gaspillage ».`);
   };
   const cancel = () => {
     if (!prep) return;

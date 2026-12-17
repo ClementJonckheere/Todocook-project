@@ -10,6 +10,7 @@ import { unitLabel } from "@/lib/units";
 import { moveKeyFor, pantryMoveEdit, pantrySaveBody, type MoveKey } from "@/lib/pantry-edit";
 import { clearPendingMove, pendingMoveFor, savePendingMove, type MoveEdit, type PendingMove } from "@/lib/pending-moves";
 import { BottomSheet } from "@/components/ui/BottomSheet";
+import { ThrowAwayBlock } from "./ThrowAwayBlock";
 
 export interface PantryLine {
   id: number;
@@ -421,8 +422,11 @@ function PantryItemForm({ item, today, onClose, onChanged }: {
         <button type="button" disabled={!changed || busy} onClick={save} className="h-14 rounded-full bg-primary-500 text-base font-semibold text-white disabled:opacity-50">
           Enregistrer
         </button>
+        {Number(item.quantity) > 0 && (
+          <ThrowAwayBlock item={item} today={today} disabled={busy} defaultOpen={state.expired && state.tone === "danger"} onDone={(message) => { onChanged(message); onClose(); }} />
+        )}
         {!confirmRemove ? (
-          <button type="button" onClick={() => setConfirmRemove(true)} className="h-11 text-sm font-semibold text-red-700 dark:text-red-400">Retirer du stock</button>
+          <button type="button" onClick={() => setConfirmRemove(true)} className="h-11 text-sm font-semibold text-muted dark:text-gray-400">Retirer du stock (erreur de saisie)</button>
         ) : (
           <div className="flex items-center justify-center gap-2 py-1">
             <span className="text-sm">Retirer {item.name.toLowerCase()} du garde-manger ?</span>

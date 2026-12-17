@@ -203,6 +203,7 @@ export default function HomeScreen() {
             { href: "/creation-recette", label: "Créer une recette", icon: "add-circle-outline" as const },
             { href: "/pense-bete", label: "Pense-bête", icon: "clipboard-outline" as const },
             { href: "/progression", label: "Ma progression", icon: "trending-up-outline" as const },
+            { href: "/gaspillage", label: "Gaspillage", icon: "leaf-outline" as const },
           ].map((shortcut) => (
             <Pressable key={shortcut.href} onPress={() => router.push(shortcut.href as never)} accessibilityRole="button"
               style={({ pressed }) => [s.shortcut, pressed && { transform: [{ scale: 0.98 }] }]}>
