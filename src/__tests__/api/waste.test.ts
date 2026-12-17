@@ -47,6 +47,37 @@ describeDb("Gaspillage alimentaire", () => {
     expect(Number((await query("SELECT quantity FROM pantry_items WHERE id = $1", [item.id])).rows[0].quantity)).toBe(700);
   });
 
+  it("un identifiant déjà utilisé pour un autre aliment ou un autre plat est refusé, pas ignoré", async () => {
+    const { user, item } = await setup("waste-target");
+    const beurre = await createIngredient({ name: "Beurre waste-target" });
+    const other = (await query("INSERT INTO pantry_items (user_id, ingredient_id, quantity, unit) VALUES ($1, $2, 0, 'g') RETURNING id", [user.id, beurre.id])).rows[0];
+    await query("INSERT INTO pantry_lots (pantry_item_id, quantity) VALUES ($1, 250)", [other.id]);
+    const requestId = randomUUID();
+    expect((await throwAway(user, { request_id: requestId, pantry_item_id: item.id, quantity: 100 })).status).toBe(201);
+    expect((await throwAway(user, { request_id: requestId, pantry_item_id: other.id, quantity: 50 })).status).toBe(409);
+    expect(await lots(other.id)).toEqual([[250, null]]);
+
+    const riz = await createIngredient({ name: "Riz waste-target" });
+    const recipe = await createRecipe(user, { servings: 2, ingredients: [{ id: riz.id, quantity: 200 }] });
+    const plan = (await call(mealPlans.POST, "/x", { method: "POST", token: user.token, body: { recipe_id: recipe.id, date: "2026-12-14", meal_type: "diner", planned_portions: 2 } })).body;
+    await call(mealPlans.PATCH, "/x", { method: "PATCH", token: user.token, body: { id: plan.id, portions: 2 } });
+    const prep = (await call(mealPreps.POST, "/x", { method: "POST", token: user.token, body: { request_id: randomUUID(), meal_plan_id: plan.id, portions: 5 } })).body.prep;
+    const discard = await call(mealPreps.PATCH, "/x", { method: "PATCH", token: user.token, body: { id: prep.id, action: "discard", portions: 1, today: "2026-12-15", request_id: requestId } });
+    expect(discard.status).toBe(409);
+    expect((await call(mealPreps.GET, "/x", { token: user.token, query: { today: "2026-12-15" } })).body[0]).toMatchObject({ id: prep.id, remaining: 3 });
+  });
+
+  it("annuler après un changement d'unité de l'article remet la quantité convertie", async () => {
+    const { user, item } = await setup("waste-unit");
+    const thrown = await throwAway(user, { pantry_item_id: item.id, quantity: 100, reason: "abime" });
+    // L'article passe en kg (lots convertis), puis on annule le geste fait en grammes
+    await query("UPDATE pantry_lots SET quantity = quantity / 1000 WHERE pantry_item_id = $1", [item.id]);
+    await query("UPDATE pantry_items SET unit = 'kg' WHERE id = $1", [item.id]);
+    const undo = await call(waste.DELETE, "/x", { method: "DELETE", token: user.token, query: { id: String(thrown.body.entry.id) } });
+    expect(undo.body).toEqual({ success: true, restored: true });
+    expect(await lots(item.id)).toEqual([[0.3, "2026-12-15"], [0.5, "2026-12-30"]]);
+  });
+
   it("analyse : semaines, produits, motifs, part jetée, aliments à sauver", async () => {
     const { user, item } = await setup("waste-analysis");
     await throwAway(user, { pantry_item_id: item.id, quantity: 300 });
@@ -71,6 +102,17 @@ describeDb("Gaspillage alimentaire", () => {
     expect(again.weeks_count).toBe(12);
     expect(again.at_risk).toEqual([expect.objectContaining({ name: "Yaourt waste", quantity: 4, expired: false })]);
     expect(again.tips[0]).toMatch(/^À sauver d’abord : yaourt waste\./);
+    // Un lot à DLC dépassée ne cache pas les autres lots du même aliment : seuls ceux à sauver comptent
+    const creme = await createIngredient({ name: "Crème waste" });
+    const cremeItem = (await query("INSERT INTO pantry_items (user_id, ingredient_id, quantity, unit) VALUES ($1, $2, 0, 'g') RETURNING id", [user.id, creme.id])).rows[0];
+    await query(
+      "INSERT INTO pantry_lots (pantry_item_id, quantity, expires_at, date_type) VALUES ($1, 50, '2026-12-10', 'dlc'), ($1, 200, '2026-12-19', 'dlc'), ($1, 300, '2027-01-20', 'dlc')",
+      [cremeItem.id]
+    );
+    expect((await analysis(user)).at_risk.map((r: { name: string; quantity: number; expires_at: string }) => [r.name, r.quantity, r.expires_at])).toEqual([
+      ["Yaourt waste", 4, "2026-12-18"], ["Crème waste", 200, "2026-12-19"],
+    ]);
+    await query("DELETE FROM pantry_items WHERE id = $1", [cremeItem.id]);
     // Pièce sans poids connu : comptée, sans poids ni calories
     const thrown = await throwAway(user, { pantry_item_id: (await query("SELECT id FROM pantry_items WHERE ingredient_id = $1", [yaourt.id])).rows[0].id, quantity: 1 });
     expect(thrown.body.entry).toMatchObject({ grams: null, calories: null, reason: "autre" });

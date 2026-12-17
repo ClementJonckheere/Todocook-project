@@ -155,8 +155,10 @@ export async function PATCH(request: Request) {
     const prep = await inTransaction(async (client) => {
       const locked = await lockPrep(client, user.id, id);
       // Renvoi d'un « Jeter » déjà appliqué (coupure) : rien de plus, le plat tel qu'il est
-      if (action === "discard" && parsed.data.request_id && await wasteRequestDone(client, user.id, parsed.data.request_id)) {
-        return prepById(client, user.id, id);
+      if (action === "discard" && parsed.data.request_id) {
+        const done = await wasteRequestDone(client, user.id, parsed.data.request_id, id);
+        if (done === "done") return prepById(client, user.id, id);
+        if (done === "other") throw new Refusal(409, "Cette demande a déjà servi pour un autre geste : réessayez.");
       }
       if (!locked || locked.remaining <= EPSILON) throw new Refusal(404, "Plat introuvable");
       if (action === "freeze") {

@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import { ArrowLeft, ChefHat, Lightbulb, Leaf, Minus, TrendingDown, TrendingUp, Undo2 } from "lucide-react";
 import { apiUrl } from "@/lib/api";
@@ -29,6 +29,9 @@ export default function WastePage() {
   const [allFoods, setAllFoods] = useState(false);
   const [notice, setNotice] = useState("");
   const [error, setError] = useState("");
+  // Gestes en cours d'annulation ou déjà annulés : un second appui n'envoie rien (sinon « introuvable »)
+  const undoing = useRef(new Set<number>());
+  const [undone, setUndone] = useState<number[]>([]);
 
   useEffect(() => {
     let active = true;
@@ -43,16 +46,21 @@ export default function WastePage() {
   const shownData = current ?? (data?.today === today ? data : null);
 
   const undo = async (entry: WasteEntry) => {
+    if (undoing.current.has(entry.id)) return;
+    undoing.current.add(entry.id);
+    setUndone((ids) => [...ids, entry.id]);
+    const release = () => { undoing.current.delete(entry.id); setUndone((ids) => ids.filter((id) => id !== entry.id)); };
     setError("");
     try {
       const res = await fetch(apiUrl(`/api/waste?id=${entry.id}`), { method: "DELETE" });
       const body = await res.json().catch(() => null);
-      if (!res.ok) { setError(body?.error ?? "Non annulé. Réessayez."); return; }
+      if (!res.ok) { release(); setError(body?.error ?? "Non annulé. Réessayez."); return; }
       setNotice(body?.restored
         ? `${entry.name} : ${entryAmount(entry)} ${entry.source === "plat" ? "de nouveau disponibles" : "remis au garde-manger"}.`
-        : `${entry.name} retiré de l’analyse (l’aliment n’est plus au garde-manger).`);
+        : `${entry.name} retiré de l’analyse (il n’a pas pu être remis au garde-manger).`);
       setRevision((n) => n + 1);
     } catch {
+      release();
       setError("Pas de connexion : non annulé. Réessayez.");
     }
   };
@@ -207,7 +215,7 @@ export default function WastePage() {
                         <span className="text-[15px] font-semibold">{entry.name}</span>
                         <span className="text-xs text-muted dark:text-gray-400">{shortDate(entry.date)} · {entryAmount(entry)} · {reasonLabel(entry.reason).toLowerCase()}</span>
                       </span>
-                      <button type="button" onClick={() => undo(entry)} aria-label={`Annuler : ${entry.name} du ${shortDate(entry.date)}`} className="flex h-9 items-center gap-1.5 rounded-full px-3 text-xs font-semibold text-muted ring-[1.5px] ring-inset ring-warm-300 dark:text-gray-300 dark:ring-gray-700">
+                      <button type="button" disabled={undone.includes(entry.id)} onClick={() => undo(entry)} aria-label={`Annuler : ${entry.name} du ${shortDate(entry.date)}`} className="flex h-9 items-center gap-1.5 rounded-full px-3 text-xs font-semibold text-muted ring-[1.5px] ring-inset ring-warm-300 disabled:opacity-50 dark:text-gray-300 dark:ring-gray-700">
                         <Undo2 size={14} aria-hidden="true" />Annuler
                       </button>
                     </li>

@@ -5,7 +5,7 @@ import { parseJsonBody, parseQuery } from "@/lib/api-validation";
 import { idQuerySchema, wasteCreateSchema, wasteQuerySchema } from "@/lib/schemas";
 import { todayInAppTimezone } from "@/lib/timezone";
 import { withTransaction } from "@/lib/pantry-lots";
-import { analyzeWaste, wastePeriodStart, wasteTips, type WasteResponse } from "@/lib/waste";
+import { analyzeWaste, wasteFetchStart, wastePeriodStart, wasteTips, type WasteResponse } from "@/lib/waste";
 import { throwFromPantry, undoWaste, wasteEntries, WasteRefusal, wasteRisks } from "@/lib/waste-server";
 
 export const dynamic = "force-dynamic";
@@ -28,7 +28,8 @@ export async function GET(request: Request) {
 
   try {
     const [entries, eaten, atRisk] = await Promise.all([
-      wasteEntries(user.id, from, today),
+      // Lu un peu plus tôt que la période si besoin : l'évolution compare deux fois 14 jours
+      wasteEntries(user.id, wasteFetchStart(today, weeks), today),
       query<{ calories: number }>(
         "SELECT COALESCE(SUM(calories), 0)::float8 AS calories FROM consumed_daily_totals WHERE user_id = $1 AND date BETWEEN $2 AND $3",
         [user.id, from, today]
@@ -42,7 +43,7 @@ export async function GET(request: Request) {
       weeks_count: weeks,
       tips: wasteTips(analysis, atRisk),
       at_risk: atRisk,
-      recent: [...entries].reverse().slice(0, 8),
+      recent: entries.filter((e) => e.date >= from).reverse().slice(0, 8),
     };
     return NextResponse.json(body);
   } catch (error) {

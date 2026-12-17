@@ -82,7 +82,10 @@ export interface WasteAnalysis {
   eaten_calories: number;
   /** Part des calories jetées : jetées / (mangées + jetées), null sans données */
   share: number | null;
-  /** Évolution : grammes jetés sur les 2 dernières semaines moins les 2 précédentes (null si période < 4 semaines) */
+  /**
+   * Évolution : grammes jetés sur les 14 derniers jours (aujourd'hui compris) et sur les 14 jours
+   * d'avant — des durées égales, la semaine en cours n'étant pas finie (null si période < 4 semaines)
+   */
   trend: { recent: number; previous: number } | null;
 }
 
@@ -113,6 +116,14 @@ export const addDaysTo = (date: string, days: number) => fromTime(toTime(date) +
 export const mondayOf = (date: string) => addDaysTo(date, -((new Date(toTime(date)).getUTCDay() + 6) % 7));
 /** Premier jour de la période : le lundi de la semaine la plus ancienne */
 export const wastePeriodStart = (today: string, weeks: number) => addDaysTo(mondayOf(today), -7 * (weeks - 1));
+/** Jours comparés par l'évolution : les 14 derniers, puis les 14 d'avant */
+const TREND_DAYS = 14;
+/** Premier jour à lire pour l'analyse : début de la période, ou plus tôt pour l'évolution */
+export const wasteFetchStart = (today: string, weeks: number) => {
+  const trendStart = addDaysTo(today, -(2 * TREND_DAYS - 1));
+  const first = wastePeriodStart(today, weeks);
+  return trendStart < first ? trendStart : first;
+};
 
 const round = (value: number, decimals = 0) => {
   const factor = 10 ** decimals;
@@ -190,10 +201,14 @@ export function analyzeWaste(entries: WasteEntry[], today: string, weeks: number
 
   const eaten = round(Math.max(0, eatenCalories));
   const share = totals.calories > 0 || eaten > 0 ? round(totals.calories / (eaten + totals.calories), 4) : null;
+  // Durées égales : la semaine en cours n'est pas finie, la comparer à des semaines complètes
+  // ferait croire à une baisse en début de semaine
+  const gramsBetween = (from: string, to: string) =>
+    round(entries.filter((e) => e.date >= from && e.date <= to).reduce((sum, e) => sum + (e.grams ?? 0), 0));
   const trend = weeks >= 4
     ? {
-        recent: round(weekList.slice(-2).reduce((sum, w) => sum + w.grams, 0)),
-        previous: round(weekList.slice(-4, -2).reduce((sum, w) => sum + w.grams, 0)),
+        recent: gramsBetween(addDaysTo(today, -(TREND_DAYS - 1)), today),
+        previous: gramsBetween(addDaysTo(today, -(2 * TREND_DAYS - 1)), addDaysTo(today, -TREND_DAYS)),
       }
     : null;
 

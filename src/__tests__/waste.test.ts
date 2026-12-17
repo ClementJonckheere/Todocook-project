@@ -54,6 +54,11 @@ describe("analyse du gaspillage", () => {
     expect(wasteTrendText(a)).toBe("Plus jeté que les deux semaines d’avant.");
     const down = analyzeWaste([entry({ date: "2026-11-24", grams: 2000 }), entry({ date: "2026-12-15", grams: 500 })], today, 4, 0);
     expect(nbsp(wasteTrendText(down)!)).toBe("En baisse : 500 g ces deux dernières semaines, contre 2 kg avant.");
+    // Un lundi, la semaine en cours n'est pas finie : 200 g chaque semaine reste « stable »
+    const weekly = ["2026-11-17", "2026-11-24", "2026-12-01", "2026-12-08"].map((date) => entry({ date, grams: 200 }));
+    const monday = analyzeWaste(weekly, "2026-12-14", 4, 0);
+    expect(monday.trend).toEqual({ recent: 400, previous: 400 });
+    expect(wasteTrendText(monday)).toBe("Stable par rapport aux deux semaines d’avant.");
     expect(nbsp(foodAmountText({ grams: 400, unweighed: [{ quantity: 2, unit: "pièce" }] }, (q, u) => `${q} ${u}s`))).toBe("400 g + 2 pièces");
   });
 
