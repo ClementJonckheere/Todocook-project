@@ -326,6 +326,8 @@ export const mealPlanCreateSchema = z.object({
   request_id: z.uuid("Identifiant de requête invalide").optional(),
   /** Repas déjà mangé (« J'en mange une » depuis un plat préparé) */
   eaten: z.boolean().optional(),
+  /** Date locale du client */
+  today: isoDate.optional(),
 }).refine((data) => (data.recipe_id === undefined) !== (data.prep_id === undefined), {
   message: "Indiquez une recette ou un plat préparé.",
   path: ["recipe_id"],
@@ -334,6 +336,8 @@ export const mealPlanCreateSchema = z.object({
 export const mealPlanConsumeSchema = z.object({
   id,
   portions: requiredNumber(portions(100)),
+  /** Date locale du client */
+  today: isoDate.optional(),
 });
 
 export const dateRangeQuerySchema = z.object({
@@ -502,6 +506,8 @@ export const mealPrepCreateSchema = z.object({
   meal_plan_id: id,
   portions: requiredNumber(z.number().positive("Nombre de portions invalide").max(100, "100 portions maximum")),
   storage: prepStorage.default("frais"),
+  /** Date locale du client */
+  today: isoDate.optional(),
 });
 
 export const mealPrepUpdateSchema = z.object({

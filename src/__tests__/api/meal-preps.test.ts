@@ -1,5 +1,6 @@
 import { call, closeDb, createIngredient, createRecipe, createUser, describeDb, query, randomUUID, type TestUser } from "../support/api-harness";
 import * as mealPreps from "@/app/api/meal-preps/route";
+import * as pantrySync from "@/lib/pantry-sync";
 import * as mealPlans from "@/app/api/meal-plans/route";
 import * as shoppingList from "@/app/api/shopping-list/route";
 
@@ -20,11 +21,13 @@ describeDb("Plats cuisinés en avance", () => {
   }
   const stock = async (user: TestUser, ingredientId: number) =>
     Number((await query("SELECT quantity FROM pantry_items WHERE user_id = $1 AND ingredient_id = $2", [user.id, ingredientId])).rows[0].quantity);
-  const eat = (user: TestUser, id: number, portions: number) =>
-    call(mealPlans.PATCH, "/x", { method: "PATCH", token: user.token, body: { id, portions } });
-  const cook = (user: TestUser, body: object) => call(mealPreps.POST, "/x", { method: "POST", token: user.token, body: { request_id: randomUUID(), ...body } });
-  const serve = (user: TestUser, body: object) => call(mealPlans.POST, "/x", { method: "POST", token: user.token, body });
-  const list = async (user: TestUser) => (await call(mealPreps.GET, "/x", { token: user.token })).body;
+  // Date locale du client : le 4 novembre (jour du dîner), sauf mention contraire
+  const TODAY = "2026-11-04";
+  const eat = (user: TestUser, id: number, portions: number, today = TODAY) =>
+    call(mealPlans.PATCH, "/x", { method: "PATCH", token: user.token, body: { id, portions, today } });
+  const cook = (user: TestUser, body: object) => call(mealPreps.POST, "/x", { method: "POST", token: user.token, body: { request_id: randomUUID(), today: TODAY, ...body } });
+  const serve = (user: TestUser, body: object) => call(mealPlans.POST, "/x", { method: "POST", token: user.token, body: { today: TODAY, ...body } });
+  const list = async (user: TestUser, today = TODAY) => (await call(mealPreps.GET, "/x", { token: user.token, query: { today } })).body;
   const update = (user: TestUser, body: object) => call(mealPreps.PATCH, "/x", { method: "PATCH", token: user.token, body });
 
   it("retire le plat entier du garde-manger une seule fois et garde les portions restantes", async () => {
@@ -102,10 +105,62 @@ describeDb("Plats cuisinés en avance", () => {
     expect((await update(user, { id: prep.id, action: "freeze", today: "2026-12-05" })).status).toBe(409);
 
     // 1 portion prévue : on ne peut jeter que les 3 autres
-    await serve(user, { prep_id: prep.id, date: "2026-12-02", meal_type: "dejeuner", planned_portions: 1 });
-    expect((await update(user, { id: prep.id, action: "discard", portions: 4 })).status).toBe(409);
-    expect((await update(user, { id: prep.id, action: "discard" })).body).toMatchObject({ remaining: 1, reserved: 1, available: 0 });
+    await serve(user, { prep_id: prep.id, date: "2026-12-02", meal_type: "dejeuner", planned_portions: 1, today: "2026-12-01" });
+    expect((await update(user, { id: prep.id, action: "discard", portions: 4, today: "2026-12-01" })).status).toBe(409);
+    expect((await update(user, { id: prep.id, action: "discard", today: "2026-12-01" })).body).toMatchObject({ remaining: 1, reserved: 1, available: 0 });
     expect((await query("SELECT discarded_portions FROM meal_preps WHERE id = $1", [prep.id])).rows[0].discarded_portions).toBe(3);
+  });
+
+  it("décongeler un plat dont la date est dépassée est refusé", async () => {
+    const { user, plan } = await setup("prep-thaw-expired");
+    await eat(user, plan.id, 2);
+    const prep = (await cook(user, { meal_plan_id: plan.id, portions: 4, storage: "congelateur" })).body.prep;
+    expect(prep.use_by).toBe("2027-02-02");
+    expect((await update(user, { id: prep.id, action: "thaw", today: "2027-02-03" })).status).toBe(409);
+    expect((await query("SELECT storage, to_char(use_by, 'YYYY-MM-DD') AS use_by FROM meal_preps WHERE id = $1", [prep.id])).rows[0])
+      .toEqual({ storage: "congelateur", use_by: "2027-02-02" });
+  });
+
+  it("un repas passé sans être mangé ne bloque plus ses portions", async () => {
+    const { user, plan } = await setup("prep-past");
+    await eat(user, plan.id, 2);
+    const prep = (await cook(user, { meal_plan_id: plan.id, portions: 6 })).body.prep;
+    await serve(user, { prep_id: prep.id, date: "2026-11-05", meal_type: "dejeuner", planned_portions: 2 });
+    expect((await list(user, "2026-11-05"))[0]).toMatchObject({ remaining: 4, reserved: 2, available: 2 });
+    // Le 6 : le déjeuner du 5 n'a pas été mangé, ses portions sont de nouveau libres (et se jettent)
+    expect((await list(user, "2026-11-06"))[0]).toMatchObject({ remaining: 4, reserved: 0, available: 4, plans: [] });
+    expect((await update(user, { id: prep.id, action: "discard", today: "2026-11-06" })).body).toMatchObject({ remaining: 0 });
+  });
+
+  it("manger plus que prévu ne prend pas les portions prévues pour d'autres repas", async () => {
+    const { user, plan } = await setup("prep-other");
+    await eat(user, plan.id, 2);
+    const prep = (await cook(user, { meal_plan_id: plan.id, portions: 6 })).body.prep;
+    const lunch = (await serve(user, { prep_id: prep.id, date: "2026-11-04", meal_type: "dejeuner", planned_portions: 1 })).body;
+    const dinner = (await serve(user, { prep_id: prep.id, date: "2026-11-05", meal_type: "diner", planned_portions: 2 })).body;
+    // 4 restantes : 1 au déjeuner, 2 au dîner du 5, 1 libre → le déjeuner peut aller jusqu'à 2
+    expect((await eat(user, lunch.id, 3)).status).toBe(409);
+    expect((await eat(user, lunch.id, 2)).status).toBe(200);
+    // Correction du déjeuner déjà mangé : ses 2 portions restent comptées pour lui
+    expect((await eat(user, lunch.id, 2)).status).toBe(200);
+    expect((await eat(user, dinner.id, 2, "2026-11-05")).status).toBe(200);
+    expect((await list(user, "2026-11-05"))).toEqual([]);
+  });
+
+  it("repas ordinaire ajouté déjà mangé : une panne n'en laisse pas un « pas mangé »", async () => {
+    const { user, recipe, riz } = await setup("prep-eaten-atomic");
+    const requestId = randomUUID();
+    const body = { recipe_id: recipe.id, date: "2026-11-04", meal_type: "dejeuner", planned_portions: 1, eaten: true, request_id: requestId };
+    const spy = jest.spyOn(pantrySync, "syncPantryWithMeal").mockRejectedValueOnce(new Error("panne"));
+    const failed = await serve(user, body);
+    spy.mockRestore();
+    expect(failed.status).toBe(500);
+    expect((await query("SELECT count(*)::int AS n FROM meal_plans WHERE user_id = $1 AND request_id = $2", [user.id, requestId])).rows[0].n).toBe(0);
+    // Renvoi de la même demande : le repas est créé et compté comme mangé, garde-manger compris
+    const retry = await serve(user, body);
+    expect(retry.status).toBe(201);
+    expect(retry.body.consumed_portions).toBe(1);
+    expect(await stock(user, riz.id)).toBe(900);
   });
 
   it("annule un plat : ingrédients remis, le repas d'origine redevient ordinaire", async () => {

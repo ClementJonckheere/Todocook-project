@@ -1,6 +1,6 @@
 "use client";
 
-import { Suspense, useCallback, useEffect, useState } from "react";
+import { Suspense, useCallback, useEffect, useRef, useState } from "react";
 import { useRouter, useSearchParams } from "next/navigation";
 import Link from "next/link";
 import { Check, ChefHat, ChevronLeft, ChevronRight, ClipboardList, MoreHorizontal, NotebookPen, Plus, ShoppingCart } from "lucide-react";
@@ -14,6 +14,7 @@ import { RecipeSheet } from "@/components/RecipeSheet";
 import { RecipeSearchSheet } from "@/components/home/RecipeSearchSheet";
 import { MealActionsSheet, type PlannedMeal } from "@/components/planning/MealActionsSheet";
 import { Toast, type ToastAction } from "@/components/ui/Toast";
+import { requestFor, type PendingRequest } from "@/lib/request-id";
 import { PrepSheet, UseByBadge } from "@/components/planning/PrepSheet";
 import { portionsText, prepSummary, type MealPrep, type PrepStorage } from "@/lib/meal-prep";
 
@@ -92,7 +93,7 @@ function Planning() {
       .then((res) => (res.ok ? res.json() : []))
       .then((items) => { if (active) setToBuy({ week: weekStart, count: Array.isArray(items) ? items.length : 0 }); })
       .catch(() => undefined);
-    fetch(apiUrl("/api/meal-preps"))
+    fetch(apiUrl(`/api/meal-preps?today=${today}`))
       .then((res) => (res.ok ? res.json() : null))
       .then((list) => { if (active) setPreps(Array.isArray(list) ? list : null); })
       .catch(() => { if (active) setPreps(null); });
@@ -122,7 +123,7 @@ function Planning() {
       const res = await fetch(apiUrl("/api/meal-plans"), {
         method: "PATCH",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ id: meal.id, portions }),
+        body: JSON.stringify({ id: meal.id, portions, today }),
       });
       if (!res.ok) throw new Error();
       const result = await res.json().catch(() => ({}));
@@ -146,38 +147,50 @@ function Planning() {
   };
 
   /** « J'ai cuisiné plus » : identifiant gardé tant que la demande n'a pas abouti (renvoi après coupure sans doublon) */
-  const [cookRequest, setCookRequest] = useState<{ key: string; id: string } | null>(null);
+  // Référence, pas un état : « Réessayer » (fonction gardée par le message) relit l'identifiant en cours
+  const cookRequest = useRef<PendingRequest | null>(null);
   const cookMore = async (meal: Meal, portions: number, storage: PrepStorage) => {
     setActionsMeal(null);
-    const key = `${meal.id}:${portions}:${storage}`;
-    const requestId = cookRequest?.key === key ? cookRequest.id : crypto.randomUUID();
-    setCookRequest({ key, id: requestId });
+    cookRequest.current = requestFor(cookRequest.current, { meal_plan_id: meal.id, portions, storage });
+    const requestId = cookRequest.current.id;
     try {
       const res = await fetch(apiUrl("/api/meal-preps"), {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ request_id: requestId, meal_plan_id: meal.id, portions, storage }),
+        body: JSON.stringify({ request_id: requestId, meal_plan_id: meal.id, portions, storage, today }),
       });
       const body = await res.json().catch(() => null);
       if (!res.ok) {
         setToast({ message: body?.error ?? "Le plat n’a pas pu être enregistré. Réessayez.", actions: res.status >= 500 ? [{ label: "Réessayer", onClick: () => cookMore(meal, portions, storage) }] : [] });
-        if (res.status < 500) setCookRequest(null);
+        if (res.status < 500) cookRequest.current = null;
         return;
       }
-      setCookRequest(null);
+      cookRequest.current = null;
       const kept = body.prep.remaining;
       setToast({
         message: `${portionsText(kept)} ${kept > 1 ? "gardées" : "gardée"} ${storage === "congelateur" ? "au congélateur" : "au frais"}`,
         detail: pantryNotice(portions, body.pantry) || undefined,
-        actions: [{ label: "Annuler", onClick: async () => {
-          await fetch(apiUrl(`/api/meal-preps?id=${body.prep.id}`), { method: "DELETE" }).catch(() => null);
-          reload();
-        } }],
+        actions: [{ label: "Annuler", onClick: () => cancelPrep(body.prep.id) }],
       });
       reload();
     } catch {
-      setToast({ message: "Pas de connexion : le plat n’a pas été enregistré.", actions: [{ label: "Réessayer", onClick: () => cookMore(meal, portions, storage) }] });
+      setToast({ message: "Pas de connexion : réessayez, le plat ne sera pas compté deux fois.", actions: [{ label: "Réessayer", onClick: () => cookMore(meal, portions, storage) }] });
     }
+  };
+
+  /** « Annuler » juste après « J'ai cuisiné plus » : un échec est signalé (le plat serait resté) */
+  const cancelPrep = async (prepId: number) => {
+    const res = await fetch(apiUrl(`/api/meal-preps?id=${prepId}`), { method: "DELETE" }).catch(() => null);
+    // Introuvable : déjà annulé (par exemple depuis un autre appareil)
+    if (res && (res.ok || res.status === 404)) {
+      setToast({ message: "Plat annulé : le garde-manger ne compte plus que les portions mangées.", actions: [] });
+    } else {
+      setToast({
+        message: res ? "Le plat n’a pas pu être annulé." : "Pas de connexion : le plat n’a pas été annulé.",
+        actions: [{ label: "Réessayer", onClick: () => cancelPrep(prepId) }],
+      });
+    }
+    reload();
   };
 
   const removeMeal = async (meal: Meal) => {

@@ -3,10 +3,13 @@ import type { PoolClient } from "pg";
 import { getPool, query } from "@/lib/db";
 import { syncPantryWithMeal } from "@/lib/pantry-sync";
 import { lockPrep } from "@/lib/meal-prep-server";
-import { EPSILON, portionsText } from "@/lib/meal-prep";
+import { EPSILON, isReserving, portionsText } from "@/lib/meal-prep";
+import { todayInAppTimezone } from "@/lib/timezone";
 import { getAuthUser, UNAUTHENTICATED_RESPONSE } from "@/lib/auth";
 import { parseJsonBody, parseQuery } from "@/lib/api-validation";
 import { dateRangeQuerySchema, idQuerySchema, mealPlanConsumeSchema, mealPlanCreateSchema } from "@/lib/schemas";
+
+const round2 = (value: number) => Math.round(value * 100) / 100;
 
 export const dynamic = "force-dynamic";
 
@@ -61,6 +64,7 @@ export async function POST(request: Request) {
   const parsed = await parseJsonBody(request, mealPlanCreateSchema);
   if (parsed.response) return parsed.response;
   const { recipe_id, prep_id, date, meal_type, planned_portions, request_id, eaten } = parsed.data;
+  const today = parsed.data.today ?? todayInAppTimezone();
 
   let client: PoolClient | undefined;
   try {
@@ -75,7 +79,7 @@ export async function POST(request: Request) {
       // Portion d'un plat déjà cuisiné : rien à retirer du garde-manger, valeurs figées à la cuisson
       client = await (await getPool()).connect();
       await client.query("BEGIN");
-      const prep = await lockPrep(client, userId, prep_id);
+      const prep = await lockPrep(client, userId, prep_id, today);
       const refuse = async (status: number, error: string) => {
         await client!.query("ROLLBACK");
         return NextResponse.json({ error }, { status });
@@ -99,25 +103,26 @@ export async function POST(request: Request) {
       await client.query("COMMIT");
       planId = rows[0]?.id;
     } else {
-      const { rows: planRows } = await query(
+      // Ajout et repas mangé dans la même transaction : une panne entre les deux ne laisse pas un repas
+      // « pas mangé » qu'un renvoi de la même demande ferait ensuite passer pour enregistré
+      client = await (await getPool()).connect();
+      await client.query("BEGIN");
+      const { rows: planRows } = await client.query(
         `INSERT INTO meal_plans (user_id, recipe_id, date, meal_type, planned_portions, request_id)
          SELECT $1::integer, id, $3, $4, $5, $6 FROM recipes WHERE id = $2 AND (is_public OR created_by = $1)
          ON CONFLICT (user_id, request_id) WHERE request_id IS NOT NULL DO NOTHING RETURNING id`,
         [userId, recipe_id, date, meal_type, planned_portions, request_id ?? null]
       );
       if (!planRows.length) {
+        await client.query("ROLLBACK");
         const replay = request_id ? await query("SELECT id FROM meal_plans WHERE user_id = $1 AND request_id = $2", [userId, request_id]) : null;
         if (!replay?.rows[0]) return NextResponse.json({ error: "Recette introuvable" }, { status: 404 });
         return NextResponse.json(await mealById(replay.rows[0].id), { status: 200 });
       }
       planId = planRows[0].id;
       // Recette ordinaire mangée tout de suite : comme « J'ai mangé » (garde-manger compris)
-      if (eaten) {
-        client = await (await getPool()).connect();
-        await client.query("BEGIN");
-        await consume(client, planId!, userId, planned_portions);
-        await client.query("COMMIT");
-      }
+      if (eaten) await consume(client, planId!, userId, planned_portions);
+      await client.query("COMMIT");
     }
     if (planId === undefined) {
       // Envoi parallèle de la même demande : il a créé le repas
@@ -177,11 +182,12 @@ export async function PATCH(request: Request) {
     const parsed = await parseJsonBody(request, mealPlanConsumeSchema);
     if (parsed.response) return parsed.response;
     const { id, portions } = parsed.data;
+    const today = parsed.data.today ?? todayInAppTimezone();
 
     client = await (await getPool()).connect();
     await client.query("BEGIN");
-    const { rows: plans } = await client.query<{ prep_id: number | null; consumed_portions: number }>(
-      "SELECT prep_id, consumed_portions FROM meal_plans WHERE id = $1 AND user_id = $2", [id, user.id]
+    const { rows: plans } = await client.query<{ prep_id: number | null }>(
+      "SELECT prep_id FROM meal_plans WHERE id = $1 AND user_id = $2", [id, user.id]
     );
     if (!plans[0]) {
       await client.query("ROLLBACK");
@@ -190,8 +196,15 @@ export async function PATCH(request: Request) {
     let pantry: Awaited<ReturnType<typeof consume>> = { deducted: [], not_converted: [] };
     if (plans[0].prep_id !== null) {
       // Repas servi depuis un plat préparé : le garde-manger a été ajusté à la cuisson, seules les portions du plat comptent
-      const prep = await lockPrep(client, user.id, plans[0].prep_id);
-      const allowed = (prep?.remaining ?? 0) + Number(plans[0].consumed_portions);
+      const prep = await lockPrep(client, user.id, plans[0].prep_id, today);
+      // Relu sous le verrou du plat (pris aussi sur ses repas) : valeurs à jour
+      const { rows: own } = await client.query<{ planned_portions: number; consumed_portions: number; date: string }>(
+        "SELECT planned_portions, consumed_portions, to_char(date, 'YYYY-MM-DD') AS date FROM meal_plans WHERE id = $1", [id]
+      );
+      // Portions libres, plus celles déjà comptées pour ce repas (prévues ou mangées) : pas celles
+      // prévues pour d'autres repas du même plat
+      const mine = own[0];
+      const allowed = round2((prep?.available ?? 0) + (isReserving(mine, today) ? Number(mine.planned_portions) : 0) + Number(mine.consumed_portions));
       if (portions > allowed + EPSILON) {
         await client.query("ROLLBACK");
         return NextResponse.json({ error: `Il ne reste que ${portionsText(allowed)} de ce plat.` }, { status: 409 });

@@ -43,7 +43,7 @@ export async function GET(request: Request) {
   const parsed = parseQuery(request, mealPrepQuerySchema);
   if (parsed.response) return parsed.response;
   try {
-    return NextResponse.json(await activePreps(user.id));
+    return NextResponse.json(await activePreps(user.id, parsed.data.today ?? todayInAppTimezone()));
   } catch (error) {
     console.error("GET /api/meal-preps error:", error);
     return NextResponse.json({ error: "Erreur serveur" }, { status: 500 });
@@ -61,6 +61,7 @@ export async function POST(request: Request) {
   const parsed = await parseJsonBody(request, mealPrepCreateSchema);
   if (parsed.response) return parsed.response;
   const { request_id, meal_plan_id, portions, storage } = parsed.data;
+  const today = parsed.data.today ?? todayInAppTimezone();
 
   try {
     const result = await inTransaction(async (client) => {
@@ -84,10 +85,10 @@ export async function POST(request: Request) {
       const existing = await client.query<{ id: number }>("SELECT id FROM meal_preps WHERE user_id = $1 AND request_id = $2", [user.id, request_id]);
       if (existing.rows[0]) {
         if (meal.prep_id !== existing.rows[0].id) throw new Refusal(409, "Plat déjà enregistré pour un autre repas.");
-        return { status: 200, prep: await prepById(client, user.id, existing.rows[0].id), pantry: { deducted: [], not_converted: [] } };
+        return { status: 200, prep: await prepById(client, user.id, existing.rows[0].id, today), pantry: { deducted: [], not_converted: [] } };
       }
       if (meal.prep_id !== null) throw new Refusal(409, "Ce repas vient déjà d’un plat préparé.");
-      if (meal.date > addDays(todayInAppTimezone(), 1)) throw new Refusal(400, "Indiquez le plat cuisiné le jour du repas, une fois préparé.");
+      if (meal.date > addDays(today, 1)) throw new Refusal(400, "Indiquez le plat cuisiné le jour du repas, une fois préparé.");
       const served = Number(meal.consumed_portions) || Number(meal.planned_portions);
       if (portions <= served + EPSILON) {
         throw new Refusal(400, `Le plat doit compter plus que les ${portionsText(served)} de ce repas.`);
@@ -126,7 +127,7 @@ export async function POST(request: Request) {
       );
       return {
         status: 201,
-        prep: await prepById(client, user.id, prepId),
+        prep: await prepById(client, user.id, prepId, today),
         pantry: { deducted: changes, not_converted: notConverted, ...(notRestored.length ? { not_restored: notRestored } : {}) },
       };
     });
@@ -153,11 +154,11 @@ export async function PATCH(request: Request) {
 
   try {
     const prep = await inTransaction(async (client) => {
-      const locked = await lockPrep(client, user.id, id);
+      const locked = await lockPrep(client, user.id, id, today);
       // Renvoi d'un « Jeter » déjà appliqué (coupure) : rien de plus, le plat tel qu'il est
       if (action === "discard" && parsed.data.request_id) {
         const done = await wasteRequestDone(client, user.id, parsed.data.request_id, id);
-        if (done === "done") return prepById(client, user.id, id);
+        if (done === "done") return prepById(client, user.id, id, today);
         if (done === "other") throw new Refusal(409, "Cette demande a déjà servi pour un autre geste : réessayez.");
       }
       if (!locked || locked.remaining <= EPSILON) throw new Refusal(404, "Plat introuvable");
@@ -167,6 +168,8 @@ export async function PATCH(request: Request) {
         await client.query("UPDATE meal_preps SET storage = 'congelateur', use_by = $2, updated_at = NOW() WHERE id = $1", [id, limitFor("congelateur", today)]);
       } else if (action === "thaw") {
         if (locked.storage === "frais") throw new Refusal(409, "Ce plat n’est pas au congélateur.");
+        // Date du congélateur dépassée : décongeler ne lui redonne pas un jour de plus
+        if (locked.use_by < today) throw new Refusal(409, "Date dépassée : ce plat ne se décongèle plus, il est à jeter.");
         // Décongelé au réfrigérateur : à finir dans les 24 heures
         await client.query("UPDATE meal_preps SET storage = 'frais', use_by = $2, updated_at = NOW() WHERE id = $1", [id, addDays(today, 1)]);
       } else {
@@ -185,7 +188,7 @@ export async function PATCH(request: Request) {
           ingredients: locked.ingredients_per_portion ?? [],
         });
       }
-      return prepById(client, user.id, id);
+      return prepById(client, user.id, id, today);
     });
     return NextResponse.json(prep);
   } catch (error) {
@@ -210,7 +213,8 @@ export async function DELETE(request: Request) {
 
   try {
     const pantry = await inTransaction(async (client) => {
-      const locked = await lockPrep(client, user.id, id);
+      // Les portions comptées n'y servent pas : seuls les ingrédients retirés à la cuisson sont lus
+      const locked = await lockPrep(client, user.id, id, todayInAppTimezone());
       if (!locked) throw new Refusal(404, "Plat introuvable");
       const notRestored = await restorePantry(client, locked.pantry_deducted, user.id);
       const { rows: plans } = await client.query<{ id: number; consumed_portions: number }>(

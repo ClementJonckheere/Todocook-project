@@ -1,10 +1,9 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { View, Text, Pressable, ScrollView, StyleSheet, RefreshControl } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
 import { useFocusEffect, useLocalSearchParams, useRouter } from "expo-router";
 import { Ionicons } from "@expo/vector-icons";
 import * as Haptics from "expo-haptics";
-import * as Crypto from "expo-crypto";
 import { addDays, addWeeks, format, parseISO, startOfWeek } from "date-fns";
 import { fr } from "date-fns/locale";
 import { apiRequest, apiUrl } from "../../src/lib/api";
@@ -17,6 +16,7 @@ import { MealActionsSheet, type PlannedMeal } from "../../src/components/plannin
 import { PrepSheet, UseByBadge } from "../../src/components/planning/PrepSheet";
 import { portionsText, prepSummary, type MealPrep, type PrepStorage } from "../../src/lib/meal-prep";
 import { Toast, type ToastAction } from "../../src/components/ui/Toast";
+import { requestFor, type PendingRequest } from "../../src/lib/request-id";
 import { colors } from "../../src/theme/colors";
 import { fonts, numeric } from "../../src/theme/typography";
 import { TAB_BAR_SPACE } from "../../src/theme/layout";
@@ -86,7 +86,7 @@ export default function PlanningScreen() {
       .then((res) => (res.ok ? res.json() : []))
       .then((items) => { if (active) setToBuy({ week: weekStart, count: Array.isArray(items) ? items.length : 0 }); })
       .catch(() => undefined);
-    apiRequest(apiUrl("/api/meal-preps"))
+    apiRequest(apiUrl(`/api/meal-preps?today=${today}`))
       .then((res) => (res.ok ? res.json() : null))
       .then((list) => { if (active) setPreps(Array.isArray(list) ? list : null); })
       .catch(() => { if (active) setPreps(null); });
@@ -117,7 +117,7 @@ export default function PlanningScreen() {
     setOptimistic((current) => ({ ...current, [meal.id]: portions }));
     if (portions > 0) Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success).catch(() => undefined);
     try {
-      const res = await apiRequest(apiUrl("/api/meal-plans"), { method: "PATCH", body: JSON.stringify({ id: meal.id, portions }) });
+      const res = await apiRequest(apiUrl("/api/meal-plans"), { method: "PATCH", body: JSON.stringify({ id: meal.id, portions, today }) });
       if (!res.ok) throw new Error();
       const result = await res.json().catch(() => ({}));
       if (confirm) {
@@ -140,38 +140,50 @@ export default function PlanningScreen() {
   };
 
   /** « J'ai cuisiné plus » : identifiant gardé tant que la demande n'a pas abouti (renvoi après coupure sans doublon) */
-  const [cookRequest, setCookRequest] = useState<{ key: string; id: string } | null>(null);
+  // Référence, pas un état : « Réessayer » (fonction gardée par le message) relit l'identifiant en cours
+  const cookRequest = useRef<PendingRequest | null>(null);
   const cookMore = async (meal: PlannedMeal, portions: number, storage: PrepStorage) => {
     setActionsMeal(null);
-    const key = `${meal.id}:${portions}:${storage}`;
-    const requestId = cookRequest?.key === key ? cookRequest.id : Crypto.randomUUID();
-    setCookRequest({ key, id: requestId });
+    cookRequest.current = requestFor(cookRequest.current, { meal_plan_id: meal.id, portions, storage });
+    const requestId = cookRequest.current.id;
     try {
       const res = await apiRequest(apiUrl("/api/meal-preps"), {
         method: "POST",
-        body: JSON.stringify({ request_id: requestId, meal_plan_id: meal.id, portions, storage }),
+        body: JSON.stringify({ request_id: requestId, meal_plan_id: meal.id, portions, storage, today }),
       });
       const body = await res.json().catch(() => null);
       if (!res.ok) {
         setToast({ message: body?.error ?? "Le plat n’a pas pu être enregistré. Réessayez.", actions: res.status >= 500 ? [{ label: "Réessayer", onPress: () => cookMore(meal, portions, storage) }] : [] });
-        if (res.status < 500) setCookRequest(null);
+        if (res.status < 500) cookRequest.current = null;
         return;
       }
-      setCookRequest(null);
+      cookRequest.current = null;
       Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success).catch(() => undefined);
       const kept = body.prep.remaining;
       setToast({
         message: `${portionsText(kept)} ${kept > 1 ? "gardées" : "gardée"} ${storage === "congelateur" ? "au congélateur" : "au frais"}`,
         detail: pantryNotice(portions, body.pantry) || undefined,
-        actions: [{ label: "Annuler", onPress: async () => {
-          await apiRequest(apiUrl(`/api/meal-preps?id=${body.prep.id}`), { method: "DELETE" }).catch(() => null);
-          reload();
-        } }],
+        actions: [{ label: "Annuler", onPress: () => cancelPrep(body.prep.id) }],
       });
       reload();
     } catch {
-      setToast({ message: "Pas de connexion : le plat n’a pas été enregistré.", actions: [{ label: "Réessayer", onPress: () => cookMore(meal, portions, storage) }] });
+      setToast({ message: "Pas de connexion : réessayez, le plat ne sera pas compté deux fois.", actions: [{ label: "Réessayer", onPress: () => cookMore(meal, portions, storage) }] });
     }
+  };
+
+  /** « Annuler » juste après « J'ai cuisiné plus » : un échec est signalé (le plat serait resté) */
+  const cancelPrep = async (prepId: number) => {
+    const res = await apiRequest(apiUrl(`/api/meal-preps?id=${prepId}`), { method: "DELETE" }).catch(() => null);
+    // Introuvable : déjà annulé (par exemple depuis un autre appareil)
+    if (res && (res.ok || res.status === 404)) {
+      setToast({ message: "Plat annulé : le garde-manger ne compte plus que les portions mangées.", actions: [] });
+    } else {
+      setToast({
+        message: res ? "Le plat n’a pas pu être annulé." : "Pas de connexion : le plat n’a pas été annulé.",
+        actions: [{ label: "Réessayer", onPress: () => cancelPrep(prepId) }],
+      });
+    }
+    reload();
   };
 
   const removeMeal = async (meal: PlannedMeal) => {
