@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { View, Text, TextInput, Pressable, StyleSheet } from "react-native";
 import { Ionicons } from "@expo/vector-icons";
 import { apiRequest, apiUrl } from "../../lib/api";
@@ -7,6 +7,7 @@ import { toDisplayDate, toIsoDate } from "../../lib/date-input";
 import { describePackage, formatAmount, pantryAddition, parseAmount, type PackagedProduct } from "../../lib/package-size";
 import { unitLabel } from "../../lib/units";
 import { isUnsureStatus, requestFor, type PendingRequest } from "../../lib/request-id";
+import { clearUnsure, pantryScope, readUnsure, saveUnsure, type PantryWrite } from "../../lib/unsure-writes";
 import { dateInput, decimalInput, sheetStyles, TONES } from "../pantry/PantryItemSheet";
 import { colors } from "../../theme/colors";
 import { fonts, numeric } from "../../theme/typography";
@@ -27,8 +28,23 @@ export function ScanStockForm({ product, today, onDone }: {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   // Ajout envoyé sans réponse sûre : renvoyé avec le même identifiant, il n'est jamais compté deux fois
-  const [pending, setPending] = useState<(PendingRequest & { body: Record<string, unknown>; label: string }) | null>(null);
+  const [pending, setPending] = useState<(PendingRequest & PantryWrite) | null>(null);
   const [unsure, setUnsure] = useState(false);
+  // Un ajout de ce produit attend encore sa réponse (fiche fermée, nouveau scan…) : on le propose à la
+  // vérification, avec le même identifiant, avant tout nouvel ajout volontaire (lu avant d'autoriser l'ajout)
+  const [restoring, setRestoring] = useState(true);
+  useEffect(() => {
+    let active = true;
+    readUnsure<PantryWrite>(pantryScope(product.id)).then((previous) => {
+      if (!active) return;
+      if (previous) {
+        setPending({ id: previous.id, key: JSON.stringify(previous.data.body), ...previous.data });
+        setUnsure(true);
+      }
+      setRestoring(false);
+    });
+    return () => { active = false; };
+  }, [product.id]);
   const count = parseAmount(amount);
   const addition = pantryAddition(product, count, fallbackUnit);
   const expiresAt = dateText.trim() === "" ? null : toIsoDate(dateText);
@@ -37,7 +53,10 @@ export function ScanStockForm({ product, today, onDone }: {
 
   const send = async (body: Record<string, unknown>, label: string) => {
     const attempt = { ...requestFor(pending, body), body, label };
+    const scope = pantryScope(product.id);
     setPending(attempt);
+    // Gardé sur l'appareil avant l'envoi : si la réponse se perd, rescanner proposera de le vérifier
+    await saveUnsure<PantryWrite>(scope, attempt.id, { body, label });
     setBusy(true);
     setError("");
     try {
@@ -49,9 +68,11 @@ export function ScanStockForm({ product, today, onDone }: {
       if (isUnsureStatus(res.status) || (res.ok && !data?.item)) {
         setUnsure(true);
       } else if (!res.ok) {
+        await clearUnsure(scope, attempt.id);
         setUnsure(false);
         setError(data?.error || data?.errors?.[0]?.message || "Ajout impossible.");
       } else {
+        await clearUnsure(scope, attempt.id);
         setPending(null);
         setUnsure(false);
         onDone(`${label} ajoutés · ${formatAmount(Number(data.item.quantity))} ${unitLabel(data.item.unit, Number(data.item.quantity))} en stock`);
@@ -65,7 +86,7 @@ export function ScanStockForm({ product, today, onDone }: {
   };
 
   const submit = () => {
-    if (!addition || !dateValid) return;
+    if (!addition || !dateValid || restoring) return;
     send({ ingredient_id: product.id, ...addition, ...(expiresAt ? { expires_at: expiresAt } : {}) },
       `${formatAmount(addition.quantity)} ${unitLabel(addition.unit, addition.quantity)}`);
   };
@@ -163,7 +184,7 @@ export function ScanStockForm({ product, today, onDone }: {
       </View>
 
       {error ? <Text accessibilityRole="alert" style={[s.notice, TONES.danger]}>{error}</Text> : null}
-      <Pressable disabled={!addition || !dateValid || busy} onPress={submit} accessibilityRole="button" style={({ pressed }) => [s.primary, (!addition || !dateValid || busy) && s.disabled, pressed && { transform: [{ scale: 0.98 }] }]}>
+      <Pressable disabled={!addition || !dateValid || busy || restoring} onPress={submit} accessibilityRole="button" style={({ pressed }) => [s.primary, (!addition || !dateValid || busy || restoring) && s.disabled, pressed && { transform: [{ scale: 0.98 }] }]}>
         <Text style={[s.primaryText, { fontSize: 16 }]}>
           {addition ? `Ajouter ${formatAmount(addition.quantity)} ${unitLabel(addition.unit, addition.quantity)} au garde-manger` : "Ajouter au garde-manger"}
         </Text>

@@ -48,6 +48,9 @@ export function ScanJournalForm({ product, day, nutritionComplete, onDone }: {
   const [error, setError] = useState("");
   // Clé d'idempotence : un nouvel envoi après une coupure réseau ne crée pas de doublon
   const entryKey = useRef("");
+  // Envoi sans réponse sûre (coupure, serveur en panne) : la saisie a peut-être été enregistrée, avec ou sans
+  // retrait du stock. L'option est figée pour que le renvoi (même clé) corresponde à ce qui a été enregistré.
+  const [locked, setLocked] = useState(false);
 
   // Repas selon l'heure, lue après l'affichage (pas pendant le rendu serveur)
   useEffect(() => {
@@ -68,18 +71,21 @@ export function ScanJournalForm({ product, day, nutritionComplete, onDone }: {
     setBusy(true);
     setError("");
     if (!entryKey.current) entryKey.current = crypto.randomUUID();
+    let answered = false;
     try {
       const res = await fetch(apiUrl("/api/food-journal"), {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ date: day, meal_type: meal, grams, unit, ingredient_id: product.id, entry_key: entryKey.current, ...(stock ? { from_pantry: fromPantry } : {}) }),
       });
+      answered = res.status < 500;
       const data = await res.json().catch(() => ({}));
       if (!res.ok) throw new Error(data.error || data.errors?.[0]?.message || "Ajout impossible.");
       onDone([`${formatAmount(grams)} ${unit} de ${product.name} ajoutés au journal (${MEAL_LABELS[meal].toLowerCase()}).`, journalPantryMessage(data.pantry), check.status === "error" ? WITHOUT_DEDUCTION_NOTE : ""].filter(Boolean).join(" "));
     } catch (err) {
       setError(err instanceof Error ? err.message : "Ajout impossible.");
     } finally {
+      if (!answered) setLocked(true);
       setBusy(false);
     }
   };
@@ -119,7 +125,7 @@ export function ScanJournalForm({ product, day, nutritionComplete, onDone }: {
         ))}
       </div>
       {stock && (
-        <button type="button" role="checkbox" aria-checked={fromPantry} onClick={() => setFromPantry(!fromPantry)} className="flex min-h-[44px] items-center gap-2.5 text-left text-sm">
+        <button type="button" role="checkbox" aria-checked={fromPantry} disabled={locked} onClick={() => setFromPantry(!fromPantry)} className="flex min-h-[44px] items-center gap-2.5 text-left text-sm disabled:opacity-60">
           <span className={`flex h-[22px] w-[22px] shrink-0 items-center justify-center rounded-[7px] ${fromPantry ? "bg-primary-500 text-white" : "bg-white ring-[1.5px] ring-inset ring-warm-500 dark:bg-gray-900"}`}>
             {fromPantry && <Check size={14} strokeWidth={3} aria-hidden="true" />}
           </span>

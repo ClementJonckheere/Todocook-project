@@ -49,6 +49,9 @@ export function ScanJournalForm({ product, day, nutritionComplete, onDone }: {
   const [error, setError] = useState("");
   // Clé d'idempotence : un nouvel envoi après une coupure réseau ne crée pas de doublon
   const entryKey = useRef("");
+  // Envoi sans réponse sûre (coupure, serveur en panne) : la saisie a peut-être été enregistrée, avec ou sans
+  // retrait du stock. L'option est figée pour que le renvoi (même clé) corresponde à ce qui a été enregistré.
+  const [locked, setLocked] = useState(false);
 
   const parsed = Number(gramsText.replace(",", "."));
   const grams = Number.isFinite(parsed) && parsed > 0 && parsed <= 10000 ? parsed : 0;
@@ -65,17 +68,20 @@ export function ScanJournalForm({ product, day, nutritionComplete, onDone }: {
     setBusy(true);
     setError("");
     if (!entryKey.current) entryKey.current = Crypto.randomUUID();
+    let answered = false;
     try {
       const res = await apiRequest(apiUrl("/api/food-journal"), {
         method: "POST",
         body: JSON.stringify({ date: day, meal_type: meal, grams, unit, ingredient_id: product.id, entry_key: entryKey.current, ...(stock ? { from_pantry: fromPantry } : {}) }),
       });
+      answered = res.status < 500;
       const data = await res.json().catch(() => ({}));
       if (!res.ok) throw new Error(data.error || data.errors?.[0]?.message || "Ajout impossible.");
       onDone([`${formatAmount(grams)} ${unit} de ${product.name} ajoutés au journal (${MEAL_LABELS[meal].toLowerCase()}).`, journalPantryMessage(data.pantry), check.status === "error" ? WITHOUT_DEDUCTION_NOTE : ""].filter(Boolean).join(" "));
     } catch (err) {
       setError(err instanceof Error ? err.message : "Ajout impossible.");
     } finally {
+      if (!answered) setLocked(true);
       setBusy(false);
     }
   };
@@ -130,7 +136,7 @@ export function ScanJournalForm({ product, day, nutritionComplete, onDone }: {
       </View>
 
       {stock && (
-        <Pressable onPress={() => setFromPantry(!fromPantry)} accessibilityRole="checkbox" accessibilityState={{ checked: fromPantry }} aria-checked={fromPantry} style={s.check}>
+        <Pressable onPress={() => setFromPantry(!fromPantry)} disabled={locked} accessibilityRole="checkbox" accessibilityState={{ checked: fromPantry, disabled: locked }} aria-checked={fromPantry} style={[s.check, locked && { opacity: 0.6 }]}>
           <View style={[s.box, fromPantry && s.boxOn]}>
             {fromPantry && <Ionicons name="checkmark" size={15} color={colors.white} />}
           </View>

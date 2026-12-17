@@ -6,6 +6,7 @@
  */
 import { deviceStore } from "./device-storage";
 import { clearPendingChecks } from "./offline-checks";
+import { clearUnsureWrites } from "./unsure-writes";
 
 export const SHOPPING_SNAPSHOT_KEY = "todocook.shoppingList.v1";
 const MAX_WEEKS = 4;
@@ -72,5 +73,6 @@ export async function clearOfflineShopping(): Promise<void> {
   await Promise.all([
     deviceStore.remove(SHOPPING_SNAPSHOT_KEY).catch(() => undefined),
     clearPendingChecks(),
+    clearUnsureWrites(),
   ]);
 }

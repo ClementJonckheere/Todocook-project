@@ -51,6 +51,22 @@ describeDb("Reprendre mon dernier repas", () => {
     expect((await add({ date: "2026-06-02", meal_type: "petit-dejeuner", from_pantry: false, items })).body.ids).toEqual([]);
   });
 
+  it("renvoi « sans retrait » d'un repas retiré du stock : refusé (409), pas confirmé à tort", async () => {
+    const muesli = await createIngredient();
+    await query("INSERT INTO pantry_items (user_id, ingredient_id, quantity, unit) VALUES ($1, $2, 500, 'g')", [user.id, muesli.id]);
+    const items = [{ ingredient_id: muesli.id, grams: 60, entry_key: randomUUID() }];
+    expect((await add({ date: "2026-06-05", meal_type: "collation", from_pantry: true, items })).status).toBe(201);
+    expect(await stock(muesli.id)).toBe(440);
+    const changed = await add({ date: "2026-06-05", meal_type: "collation", from_pantry: false, items });
+    expect(changed.status).toBe(409);
+    expect(await stock(muesli.id)).toBe(440);
+    // Renvoi identique alors que le stock est épuisé entre-temps : reconnu comme le même repas
+    await query("UPDATE pantry_items SET quantity = 0 WHERE user_id = $1 AND ingredient_id = $2", [user.id, muesli.id]);
+    const again = await add({ date: "2026-06-05", meal_type: "collation", from_pantry: true, items });
+    expect(again.status).toBe(200);
+    expect(again.body).toMatchObject({ ids: [], replayed: 1 });
+  });
+
   it("ajoute tout en une fois, retire du garde-manger seulement ce qui y est, sans doublon au renvoi", async () => {
     const muesli = await createIngredient();
     const lait = await createIngredient();

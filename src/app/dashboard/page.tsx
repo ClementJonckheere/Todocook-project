@@ -39,10 +39,12 @@ interface PantryItem {
 interface HomeData {
   day: string;
   user: User | null;
-  meals: MealPlan[];
+  /** null : planning non chargé — jamais pris pour « rien de prévu » (on proposerait un 2e dîner) */
+  meals: MealPlan[] | null;
   /** null : totaux non chargés (erreur serveur ou réseau) */
   totals: { calories: number; protein: number; carbs: number; fat: number } | null;
-  pantry: PantryItem[];
+  /** null : garde-manger non chargé */
+  pantry: PantryItem[] | null;
 }
 
 /**
@@ -62,7 +64,7 @@ const MEAL_LABELS: Record<string, string> = {
 };
 const MEAL_ORDER = ["petit-dejeuner", "dejeuner", "collation", "diner"];
 
-const json = (res: Response) => (res.ok ? res.json() : null);
+const json = (res: Response) => (res.ok ? res.json().catch(() => null) : null);
 /** Liste attendue : une réponse en erreur ou mal formée est un échec (null), pas une liste vide. */
 const listOrNull = async (res: Response) => {
   const data = res.ok ? await res.json().catch(() => null) : null;
@@ -88,11 +90,12 @@ export default function DashboardPage() {
 
   useEffect(() => {
     let active = true;
+    // Chaque bloc échoue seul (null) : une coupure sur l'un ne laisse pas tout l'accueil en chargement
     Promise.all([
-      fetch(apiUrl("/api/users")).then(json),
-      fetch(apiUrl(`/api/meal-plans?startDate=${today}&endDate=${today}`)).then(json),
+      fetch(apiUrl("/api/users")).then(json).catch(() => null),
+      fetch(apiUrl(`/api/meal-plans?startDate=${today}&endDate=${today}`)).then(listOrNull).catch(() => null),
       fetch(apiUrl(`/api/daily-logs?date=${today}`)).then(listOrNull).catch(() => null),
-      fetch(apiUrl("/api/pantry")).then(json),
+      fetch(apiUrl("/api/pantry")).then(listOrNull).catch(() => null),
     ])
       .then(([user, meals, logs, pantry]) => {
         if (!active) return;
@@ -100,14 +103,14 @@ export default function DashboardPage() {
         setData({
           day: today,
           user,
-          meals: Array.isArray(meals) ? meals : [],
+          meals,
           totals: logs ? {
             calories: Number(totals?.calories ?? 0),
             protein: Number(totals?.protein ?? 0),
             carbs: Number(totals?.carbs ?? 0),
             fat: Number(totals?.fat ?? 0),
           } : null,
-          pantry: Array.isArray(pantry) ? pantry : [],
+          pantry,
         });
       })
       .catch(() => undefined)
@@ -119,7 +122,10 @@ export default function DashboardPage() {
   const current = data?.day === today ? data : null;
   const loading = !current;
   const user = current?.user ?? null;
-  const dinner = current?.meals.find((meal) => meal.meal_type === "diner") ?? null;
+  const plansFailed = !!current && current.meals === null;
+  const pantryFailed = !!current && current.pantry === null;
+  const retry = () => { setRetrying(true); reload(); };
+  const dinner = current?.meals?.find((meal) => meal.meal_type === "diner") ?? null;
   const otherMeals = (current?.meals ?? [])
     .filter((meal) => meal.id !== dinner?.id)
     .sort((a, b) => MEAL_ORDER.indexOf(a.meal_type) - MEAL_ORDER.indexOf(b.meal_type));
@@ -158,7 +164,7 @@ export default function DashboardPage() {
         <CalorieRing
           loading={loading}
           consumed={current?.totals ?? null}
-          onRetry={() => { setRetrying(true); reload(); }}
+          onRetry={retry}
           retrying={retrying}
           goals={{
             calories: user?.daily_calorie_goal || 2000,
@@ -170,13 +176,17 @@ export default function DashboardPage() {
 
         <section aria-labelledby="ce-soir" className="flex flex-col gap-3">
           <h2 id="ce-soir" className="font-display text-xl font-semibold">Ce soir</h2>
-          <TonightCard
-            dinner={dinner}
-            today={today}
-            loading={loading}
-            onChanged={reload}
-            onOpenRecipe={(id, portions) => setRecipe({ id, portions })}
-          />
+          {plansFailed ? (
+            <Unavailable text="Planning indisponible : impossible de savoir si un dîner est prévu." onRetry={retry} retrying={retrying} />
+          ) : (
+            <TonightCard
+              dinner={dinner}
+              today={today}
+              loading={loading}
+              onChanged={reload}
+              onOpenRecipe={(id, portions) => setRecipe({ id, portions })}
+            />
+          )}
         </section>
 
         {otherMeals.length > 0 && (
@@ -190,6 +200,13 @@ export default function DashboardPage() {
                 <MealRow key={meal.id} meal={meal} onChanged={reload} onOpen={() => setRecipe({ id: meal.recipe_id, portions: meal.planned_portions })} />
               ))}
             </ul>
+          </section>
+        )}
+
+        {pantryFailed && (
+          <section aria-labelledby="bientot" className="flex flex-col gap-3">
+            <h2 id="bientot" className="font-display text-xl font-semibold">À consommer bientôt</h2>
+            <Unavailable text="Garde-manger indisponible pour le moment." onRetry={retry} retrying={retrying} />
           </section>
         )}
 
@@ -235,6 +252,18 @@ export default function DashboardPage() {
         onPlanned={(message) => { setNotice(message); reload(); }}
       />
       <RecipeSheet recipeId={recipe?.id ?? null} portions={recipe?.portions} onClose={() => setRecipe(null)} />
+    </div>
+  );
+}
+
+/** Bloc non chargé (erreur serveur ou réseau) : dit ce qui manque, avec Réessayer. */
+function Unavailable({ text, onRetry, retrying }: { text: string; onRetry: () => void; retrying: boolean }) {
+  return (
+    <div role="alert" className="flex items-center gap-3 rounded-[20px] bg-white px-4 py-3.5 text-sm dark:bg-gray-900">
+      <p className="flex-1 text-muted dark:text-gray-400">{text}</p>
+      <button type="button" onClick={onRetry} disabled={retrying} className="h-10 rounded-full bg-primary-100 px-4 font-semibold text-primary-700 disabled:opacity-50 dark:bg-primary-900/40 dark:text-primary-100">
+        {retrying ? "…" : "Réessayer"}
+      </button>
     </div>
   );
 }

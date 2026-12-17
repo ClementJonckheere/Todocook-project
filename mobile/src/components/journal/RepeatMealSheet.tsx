@@ -1,4 +1,4 @@
-import { useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { View, Text, TextInput, Pressable, StyleSheet } from "react-native";
 import { Ionicons } from "@expo/vector-icons";
 import * as Crypto from "expo-crypto";
@@ -8,7 +8,15 @@ import { fr } from "date-fns/locale";
 import { apiRequest, apiUrl } from "../../lib/api";
 import { journalPantryMessage, type MealType } from "../../lib/food-journal";
 import { lastMealTitle, lineAmount, repeatButtonLabel, repeatDoneMessage, repeatItems, repeatSelection, toRepeatLines, type LastMeal, type RepeatLine } from "../../lib/repeat-meal";
+import { clearUnsure, readUnsure, repeatScope, saveUnsure } from "../../lib/unsure-writes";
 import { BottomSheet } from "../ui/BottomSheet";
+
+/** Repas repris envoyé sans réponse : lignes, option garde-manger et clés, gardés sur le téléphone. */
+interface RepeatWrite {
+  lines: RepeatLine[];
+  fromPantry: boolean;
+  keys: [string, string][];
+}
 import { decimalInput, sheetStyles, TONES } from "../pantry/PantryItemSheet";
 import { colors } from "../../theme/colors";
 import { fonts, numeric } from "../../theme/typography";
@@ -23,9 +31,18 @@ export function RepeatMealSheet({ meal, day, onClose, onAdded }: {
   onClose: () => void;
   onAdded: (message: string) => void;
 }) {
+  // Fermée sans savoir si le repas a été ajouté : le journal est rechargé pour le montrer (la carte
+  // « Reprendre » disparaît s'il l'a été ; sinon, la rouvrir propose de vérifier le même envoi)
+  const unsure = useRef(false);
+  const close = () => {
+    if (unsure.current) onAdded("Journal rechargé : vérifiez si le repas a été ajouté.");
+    unsure.current = false;
+    onClose();
+  };
   return (
-    <BottomSheet open={meal !== null} title={meal ? lastMealTitle(meal.meal_type) : "Reprendre"} onClose={onClose}>
-      {meal && <RepeatForm key={`${meal.date}-${meal.meal_type}`} meal={meal} day={day} onDone={(message) => { onAdded(message); onClose(); }} />}
+    <BottomSheet open={meal !== null} title={meal ? lastMealTitle(meal.meal_type) : "Reprendre"} onClose={close}>
+      {meal && <RepeatForm key={`${meal.date}-${meal.meal_type}`} meal={meal} day={day} onUnsure={(value) => { unsure.current = value; }}
+        onDone={(message) => { unsure.current = false; onAdded(message); onClose(); }} />}
     </BottomSheet>
   );
 }
@@ -38,17 +55,43 @@ function Box({ on }: { on: boolean }) {
   );
 }
 
-function RepeatForm({ meal, day, onDone }: { meal: LastMeal; day: string; onDone: (message: string) => void }) {
+function RepeatForm({ meal, day, onDone, onUnsure }: {
+  meal: LastMeal;
+  day: string;
+  onDone: (message: string) => void;
+  onUnsure: (unsure: boolean) => void;
+}) {
+  const mealType: MealType = meal.meal_type;
+  const scope = repeatScope(day, mealType);
   const [lines, setLines] = useState<RepeatLine[]>(() => toRepeatLines(meal.items));
   const [fromPantry, setFromPantry] = useState(true);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
-  // Coupure pendant l'envoi : quantités figées jusqu'à la confirmation (mêmes clés au renvoi)
-  const [unsure, setUnsure] = useState(false);
+  // Coupure pendant l'envoi : quantités figées et envoi gardé sur le téléphone jusqu'à la confirmation,
+  // même si la fiche est fermée : le renvoi (mêmes clés) ne l'ajoute jamais deux fois
+  const [unsure, setUnsureState] = useState(false);
+  const setUnsure = (value: boolean) => { setUnsureState(value); onUnsure(value); };
   const keys = useRef(new Map<string, string>());
+  const writeId = useRef("");
+  // Envoi resté sans réponse lors d'une ouverture précédente : repris tel quel (lu avant d'autoriser l'ajout)
+  const [restoring, setRestoring] = useState(true);
+  useEffect(() => {
+    let active = true;
+    readUnsure<RepeatWrite>(scope).then((previous) => {
+      if (!active) return;
+      if (previous) {
+        setLines(previous.data.lines);
+        setFromPantry(previous.data.fromPantry);
+        keys.current = new Map(previous.data.keys);
+        writeId.current = previous.id;
+        setUnsureState(true);
+      }
+      setRestoring(false);
+    });
+    return () => { active = false; };
+  }, [scope]);
   const { chosen, ready, kcal } = repeatSelection(lines);
-  const mealType: MealType = meal.meal_type;
-  const locked = busy || unsure;
+  const locked = busy || unsure || restoring;
 
   const update = (index: number, change: Partial<RepeatLine>) =>
     setLines((current) => current.map((line, i) => (i === index ? { ...line, ...change } : line)));
@@ -58,22 +101,28 @@ function RepeatForm({ meal, day, onDone }: { meal: LastMeal; day: string; onDone
   };
 
   const submit = async () => {
-    if (!ready || busy) return;
+    if (!ready || busy || restoring) return;
     setBusy(true);
     setError("");
+    const items = repeatItems(chosen, keys.current, () => Crypto.randomUUID());
+    if (!unsure || !writeId.current) writeId.current = Crypto.randomUUID();
+    const id = writeId.current;
+    await saveUnsure<RepeatWrite>(scope, id, { lines, fromPantry, keys: [...keys.current] });
     try {
       const res = await apiRequest(apiUrl("/api/food-journal/repeat"), {
         method: "POST",
-        body: JSON.stringify({ date: day, meal_type: mealType, from_pantry: fromPantry, items: repeatItems(chosen, keys.current, () => Crypto.randomUUID()) }),
+        body: JSON.stringify({ date: day, meal_type: mealType, from_pantry: fromPantry, items }),
       });
       const data = await res.json().catch(() => null);
+      // Réponse reçue (ajout confirmé ou refus définitif) : plus rien à vérifier
+      if ((res.ok && data) || (!res.ok && res.status < 500)) await clearUnsure(scope, id);
       if (res.ok && data) {
         Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success).catch(() => undefined);
         const replayed = Array.isArray(data.ids) && data.ids.length === 0;
         onDone([repeatDoneMessage(chosen, mealType, replayed), journalPantryMessage(data.pantry)].filter(Boolean).join(" "));
         return;
       }
-      if (res.status >= 500) { setUnsure(true); return; }
+      if (res.status >= 500 || res.ok) { setUnsure(true); return; }
       setError(data?.error || data?.errors?.[0]?.message || "L’ajout n’a pas abouti.");
     } catch {
       setUnsure(true);
@@ -133,7 +182,7 @@ function RepeatForm({ meal, day, onDone }: { meal: LastMeal; day: string; onDone
         </Text>
       ) : null}
       {error ? <Text accessibilityRole="alert" style={[s.notice, TONES.danger]}>{error}</Text> : null}
-      <Pressable disabled={!ready || busy} onPress={submit} accessibilityRole="button" style={({ pressed }) => [s.primary, (!ready || busy) && s.disabled, pressed && { transform: [{ scale: 0.98 }] }]}>
+      <Pressable disabled={!ready || busy || restoring} onPress={submit} accessibilityRole="button" style={({ pressed }) => [s.primary, (!ready || busy || restoring) && s.disabled, pressed && { transform: [{ scale: 0.98 }] }]}>
         <Text style={[s.primaryText, { fontSize: 16 }]}>{busy ? "Ajout…" : unsure ? "Réessayer l’ajout" : repeatButtonLabel(chosen, mealType)}</Text>
         {ready && !busy && !unsure ? <Text style={[s.primaryText, { fontSize: 12, opacity: 0.9, ...numeric }]}>{kcal} kcal</Text> : null}
       </Pressable>

@@ -36,11 +36,12 @@ const dueQuantity = (item: { quantity: number; expires_at: string | null; lots?:
   item.lots?.length
     ? item.lots.filter((lot) => lot.expires_at === item.expires_at).reduce((sum, lot) => sum + Number(lot.quantity), 0)
     : Number(item.quantity);
-interface HomeData { day: string; user: User | null; meals: MealPlan[]; totals: { calories: number; protein: number; carbs: number; fat: number } | null; pantry: PantryItem[] }
+/** meals / pantry à null : non chargés — un planning en erreur n'est jamais « rien de prévu » (on proposerait un 2e dîner) */
+interface HomeData { day: string; user: User | null; meals: MealPlan[] | null; totals: { calories: number; protein: number; carbs: number; fat: number } | null; pantry: PantryItem[] | null }
 
 const MEAL_LABELS: Record<string, string> = { "petit-dejeuner": "Petit-déjeuner", dejeuner: "Déjeuner", diner: "Dîner", collation: "Collation" };
 const MEAL_ORDER = ["petit-dejeuner", "dejeuner", "collation", "diner"];
-const json = (res: Response) => (res.ok ? res.json() : null);
+const json = (res: Response) => (res.ok ? res.json().catch(() => null) : null);
 /** Liste attendue : une réponse en erreur ou mal formée est un échec (null), pas une liste vide. */
 const listOrNull = async (res: Response) => {
   const data = res.ok ? await res.json().catch(() => null) : null;
@@ -60,11 +61,12 @@ export default function HomeScreen() {
 
   useEffect(() => {
     let active = true;
+    // Chaque bloc échoue seul (null) : une coupure sur l'un ne laisse pas tout l'accueil en chargement
     Promise.all([
-      apiRequest(apiUrl("/api/users")).then(json),
-      apiRequest(apiUrl(`/api/meal-plans?startDate=${today}&endDate=${today}`)).then(json),
+      apiRequest(apiUrl("/api/users")).then(json).catch(() => null),
+      apiRequest(apiUrl(`/api/meal-plans?startDate=${today}&endDate=${today}`)).then(listOrNull).catch(() => null),
       apiRequest(apiUrl(`/api/daily-logs?date=${today}`)).then(listOrNull).catch(() => null),
-      apiRequest(apiUrl("/api/pantry")).then(json),
+      apiRequest(apiUrl("/api/pantry")).then(listOrNull).catch(() => null),
     ])
       .then(([user, meals, logs, pantry]) => {
         if (!active) return;
@@ -72,10 +74,10 @@ export default function HomeScreen() {
         setData({
           day: today,
           user,
-          meals: Array.isArray(meals) ? meals : [],
+          meals,
           // null : totaux non chargés → « Total indisponible », jamais un faux 0
           totals: logs ? { calories: Number(totals?.calories ?? 0), protein: Number(totals?.protein ?? 0), carbs: Number(totals?.carbs ?? 0), fat: Number(totals?.fat ?? 0) } : null,
-          pantry: Array.isArray(pantry) ? pantry : [],
+          pantry,
         });
       })
       .catch(() => undefined)
@@ -88,7 +90,10 @@ export default function HomeScreen() {
 
   const current = data?.day === today ? data : null;
   const user = current?.user ?? null;
-  const dinner = current?.meals.find((meal) => meal.meal_type === "diner") ?? null;
+  const plansFailed = !!current && current.meals === null;
+  const pantryFailed = !!current && current.pantry === null;
+  const retry = () => { setRefreshing(true); reload(); };
+  const dinner = current?.meals?.find((meal) => meal.meal_type === "diner") ?? null;
   const otherMeals = (current?.meals ?? []).filter((meal) => meal.id !== dinner?.id)
     .sort((a, b) => MEAL_ORDER.indexOf(a.meal_type) - MEAL_ORDER.indexOf(b.meal_type));
   const soon = (current?.pantry ?? [])
@@ -131,7 +136,11 @@ export default function HomeScreen() {
 
         <View style={s.section}>
           <Text style={s.sectionTitle} accessibilityRole="header">Ce soir</Text>
-          <TonightCard dinner={dinner} today={today} loading={!current} onChanged={reload} onOpenRecipe={(id, portions) => setRecipe({ id, portions })} />
+          {plansFailed ? (
+            <Unavailable text="Planning indisponible : impossible de savoir si un dîner est prévu." onRetry={retry} retrying={refreshing} />
+          ) : (
+            <TonightCard dinner={dinner} today={today} loading={!current} onChanged={reload} onOpenRecipe={(id, portions) => setRecipe({ id, portions })} />
+          )}
         </View>
 
         {otherMeals.length > 0 && (
@@ -145,6 +154,13 @@ export default function HomeScreen() {
                 <MealRow key={meal.id} meal={meal} first={index === 0} onChanged={reload} onOpen={() => setRecipe({ id: meal.recipe_id, portions: meal.planned_portions })} />
               ))}
             </View>
+          </View>
+        )}
+
+        {pantryFailed && (
+          <View style={s.section}>
+            <Text style={s.sectionTitle} accessibilityRole="header">À consommer bientôt</Text>
+            <Unavailable text="Garde-manger indisponible pour le moment." onRetry={retry} retrying={refreshing} />
           </View>
         )}
 
@@ -228,7 +244,23 @@ function MealRow({ meal, first, onChanged, onOpen }: { meal: MealPlan; first: bo
   );
 }
 
+/** Bloc non chargé (erreur serveur ou réseau) : dit ce qui manque, avec Réessayer. */
+function Unavailable({ text, onRetry, retrying }: { text: string; onRetry: () => void; retrying: boolean }) {
+  return (
+    <View style={s.unavailable} accessibilityRole="alert">
+      <Text style={s.unavailableText}>{text}</Text>
+      <Pressable onPress={onRetry} disabled={retrying} accessibilityRole="button" style={[s.unavailableButton, retrying && { opacity: 0.5 }]}>
+        <Text style={s.unavailableButtonText}>{retrying ? "…" : "Réessayer"}</Text>
+      </Pressable>
+    </View>
+  );
+}
+
 const s = StyleSheet.create({
+  unavailable: { flexDirection: "row", alignItems: "center", gap: 12, borderRadius: 20, backgroundColor: colors.white, paddingHorizontal: 16, paddingVertical: 14 },
+  unavailableText: { flex: 1, fontFamily: fonts.regular, fontSize: 14, color: colors.muted },
+  unavailableButton: { height: 40, borderRadius: 999, backgroundColor: colors.primary[100], paddingHorizontal: 16, justifyContent: "center" },
+  unavailableButtonText: { fontFamily: fonts.semibold, fontSize: 14, color: colors.primary[700] },
   container: { flex: 1, backgroundColor: colors.warm[50] },
   content: { paddingHorizontal: 20, paddingTop: 12, paddingBottom: TAB_BAR_SPACE, gap: 24 },
   header: { flexDirection: "row", alignItems: "center", gap: 8 },

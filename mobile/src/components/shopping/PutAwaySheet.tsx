@@ -39,7 +39,8 @@ export function PutAwaySheet({ open, week, today, candidates, onClose, onDone }:
   today: string;
   candidates: PutAwayCandidate[];
   onClose: () => void;
-  onDone: (message: string) => void;
+  /** refs : articles rangés, dont les coches en attente sur le téléphone sont devenues obsolètes */
+  onDone: (message: string, refs: PutAwayCandidate["ref"][]) => void;
 }) {
   const [edits, setEdits] = useState<Record<string, Partial<Row>>>({});
   const [busy, setBusy] = useState(false);
@@ -95,7 +96,7 @@ export function PutAwaySheet({ open, week, today, candidates, onClose, onDone }:
       const count = data.stored.length + (data.skipped ?? 0);
       setEdits({});
       setPending(null);
-      onDone(`${count} article${count > 1 ? "s" : ""} rangé${count > 1 ? "s" : ""} au garde-manger.`);
+      onDone(`${count} article${count > 1 ? "s" : ""} rangé${count > 1 ? "s" : ""} au garde-manger.`, chosen.map(({ candidate }) => candidate.ref));
     } catch {
       setError("Connexion interrompue. Réessayez : un article déjà rangé ne sera pas ajouté deux fois.");
     } finally {

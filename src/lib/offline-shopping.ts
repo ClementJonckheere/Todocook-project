@@ -5,6 +5,7 @@
  * Effacée à la connexion et à la déconnexion : la liste d'un compte ne s'affiche jamais pour un autre.
  */
 import { clearPendingChecks } from "./offline-checks";
+import { clearUnsureWrites } from "./unsure-writes";
 
 export const SHOPPING_SNAPSHOT_KEY = "todocook.shoppingList.v1";
 /** Cache du service worker qui garde la page « Liste de courses » (voir public/sw.js). */
@@ -78,6 +79,7 @@ export function saveShoppingSnapshot(snapshot: ShoppingSnapshot): void {
 /** Efface la liste enregistrée, les coches en attente et la page gardée par le service worker (connexion, déconnexion). */
 export function clearOfflineShopping(): void {
   clearPendingChecks();
+  clearUnsureWrites();
   try {
     storage()?.removeItem(SHOPPING_SNAPSHOT_KEY);
   } catch {

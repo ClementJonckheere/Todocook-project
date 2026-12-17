@@ -82,12 +82,17 @@ export async function POST(request: Request) {
         [...params, inStock.has(item.ingredient_id)]
       );
       if (inserted.rowCount) { created.push(inserted.rows[0].id); continue; }
-      // Même saisie déjà enregistrée (renvoi après une coupure) : rien à refaire
+      // Même saisie déjà enregistrée (renvoi après une coupure) : rien à refaire. Un aliment retiré du
+      // garde-manger ne vaut pas pour un renvoi « sans retrait » (le stock a baissé) ; avec retrait, l'aliment
+      // a pu ne pas être en stock au premier envoi
       const previous = await client.query(
-        "SELECT 1 FROM food_journal WHERE user_id=$1 AND entry_key=$2 AND date=$3 AND meal_type=$4 AND grams=$5 AND ingredient_id=$6 AND unit=$7", params
+        `SELECT 1 FROM food_journal WHERE user_id=$1 AND entry_key=$2 AND date=$3 AND meal_type=$4 AND grams=$5 AND ingredient_id=$6
+           AND unit=$7 AND (NOT from_pantry OR $8)`, [...params, body.from_pantry]
       );
       if (previous.rowCount) { replayed++; continue; }
+      const taken = await client.query("SELECT 1 FROM food_journal WHERE user_id=$1 AND entry_key=$2", [user.id, item.entry_key]);
       await client.query("ROLLBACK");
+      if (taken.rowCount) return NextResponse.json({ error: "Repas déjà enregistré avec d'autres valeurs." }, { status: 409 });
       const { rows: food } = await query<{ name: string }>("SELECT name FROM ingredients WHERE id = $1", [item.ingredient_id]);
       if (!food[0]) return NextResponse.json({ error: "Aliment introuvable." }, { status: 404 });
       return NextResponse.json(

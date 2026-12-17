@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { View, Text, TextInput, Pressable, StyleSheet } from "react-native";
 import { useRouter } from "expo-router";
 import { Ionicons } from "@expo/vector-icons";
@@ -8,6 +8,7 @@ import { expiryShortcuts } from "../../lib/expiry";
 import { toDisplayDate, toIsoDate } from "../../lib/date-input";
 import { unitLabel } from "../../lib/units";
 import { isUnsureStatus, requestFor, type PendingRequest } from "../../lib/request-id";
+import { clearUnsure, pantryScope, readUnsure, saveUnsure, type PantryWrite } from "../../lib/unsure-writes";
 import { BottomSheet } from "../ui/BottomSheet";
 import { dateInput, decimalInput, parseAmount, sheetStyles, TONES } from "./PantryItemSheet";
 import { colors } from "../../theme/colors";
@@ -46,6 +47,9 @@ export function AddPantrySheet({ open, today, onClose, onAdded }: {
   // Ajout envoyé sans réponse sûre : renvoyé avec le même identifiant, il n'est jamais compté deux fois
   const [pending, setPending] = useState<PendingRequest | null>(null);
   const [unsure, setUnsure] = useState(false);
+  // Lecture d'un ajout en attente de cet aliment (asynchrone) : l'ajout n'est possible qu'après
+  const [restoring, setRestoring] = useState(false);
+  const picked = useRef<number | null>(null);
 
   const term = query.trim();
   useEffect(() => {
@@ -67,7 +71,7 @@ export function AddPantrySheet({ open, today, onClose, onAdded }: {
   const dateValid = dateText.trim() === "" || expiresAt !== null;
   const valid = selected !== null && Number.isFinite(quantity) && quantity > 0 && quantity <= 100000 && dateValid;
 
-  const reset = () => { setSelected(null); setAmount(""); setDateText(""); setError(""); setQuery(""); setPending(null); setUnsure(false); };
+  const reset = () => { picked.current = null; setRestoring(false); setSelected(null); setAmount(""); setDateText(""); setError(""); setQuery(""); setPending(null); setUnsure(false); };
   const close = () => {
     // Fermée sans savoir si l'ajout a été enregistré : le garde-manger est rechargé pour le montrer
     if (unsure) onAdded("Garde-manger rechargé : vérifiez si l’aliment a été ajouté.");
@@ -75,19 +79,39 @@ export function AddPantrySheet({ open, today, onClose, onAdded }: {
     onClose();
   };
 
-  const pick = (ingredient: Ingredient) => {
+  const pick = async (ingredient: Ingredient) => {
     setSelected(ingredient);
     setUnit(unitsFor(ingredient)[0]);
     setAmount("");
     setDateText("");
     setError("");
+    // Un ajout de cet aliment attend encore sa réponse (fiche fermée, scanner…) : on propose de le
+    // vérifier, avec le même identifiant, avant tout nouvel ajout
+    picked.current = ingredient.id;
+    setRestoring(true);
+    const previous = await readUnsure<PantryWrite>(pantryScope(ingredient.id));
+    if (picked.current !== ingredient.id) return; // autre aliment choisi entre-temps
+    setRestoring(false);
+    const body = previous?.data.body;
+    if (!previous || !body) return;
+    setUnit(String(body.unit ?? unitsFor(ingredient)[0]));
+    setAmount(String(body.quantity ?? "").replace(".", ","));
+    setDateText(typeof body.expires_at === "string" ? toDisplayDate(body.expires_at) : "");
+    setPending({ id: previous.id, key: JSON.stringify(body) });
+    setUnsure(true);
+    setError(`Un ajout de ${previous.data.label} n’a pas reçu de réponse : il a peut-être déjà été enregistré. Vérifiez l’ajout : il ne sera pas compté deux fois.`);
   };
 
   const submit = async () => {
-    if (!valid || !selected) return;
-    const body = { ingredient_id: selected.id, quantity, unit, ...(expiresAt ? { expires_at: expiresAt } : {}) };
+    if (!valid || !selected || restoring) return;
+    const body = pending && unsure ? JSON.parse(pending.key) as Record<string, unknown>
+      : { ingredient_id: selected.id, quantity, unit, ...(expiresAt ? { expires_at: expiresAt } : {}) };
     const attempt = requestFor(pending, body);
+    const scope = pantryScope(selected.id);
+    const label = `${Number(body.quantity).toLocaleString("fr-FR")} ${unitLabel(String(body.unit), Number(body.quantity))}`;
     setPending(attempt);
+    // Gardé sur l'appareil avant l'envoi : si la réponse se perd, rouvrir la fiche proposera de le vérifier
+    await saveUnsure<PantryWrite>(scope, attempt.id, { body, label });
     setBusy(true);
     setError("");
     try {
@@ -101,9 +125,10 @@ export function AddPantrySheet({ open, today, onClose, onAdded }: {
         setError("Connexion coupée avant la réponse : l’aliment a peut-être déjà été ajouté. Réessayez : il ne sera pas compté deux fois.");
         return;
       }
+      await clearUnsure(scope, attempt.id);
       if (!res.ok) throw new Error(data?.error || data?.errors?.[0]?.message || "Ajout impossible.");
       Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success).catch(() => undefined);
-      onAdded(`${quantity.toLocaleString("fr-FR")} ${unitLabel(unit, quantity)} de ${selected.name} ajoutés.`);
+      onAdded(`${label} de ${selected.name} ajoutés.`);
       reset();
       onClose();
     } catch (err) {
@@ -203,7 +228,7 @@ export function AddPantrySheet({ open, today, onClose, onAdded }: {
           </View>
           {error ? <Text accessibilityRole="alert" style={[s.notice, TONES.danger]}>{error}</Text> : null}
           <View style={{ flexDirection: "row", gap: 10 }}>
-            <Pressable disabled={!valid || busy} onPress={submit} accessibilityRole="button" style={[s.primary, { flex: 1, height: 48 }, (!valid || busy) && s.disabled]}>
+            <Pressable disabled={!valid || busy || restoring} onPress={submit} accessibilityRole="button" style={[s.primary, { flex: 1, height: 48 }, (!valid || busy || restoring) && s.disabled]}>
               <Text style={[s.primaryText, { fontSize: 15 }]}>{busy && unsure ? "Vérification…" : unsure ? "Vérifier l’ajout" : valid ? `Ajouter ${quantity.toLocaleString("fr-FR")} ${unitLabel(unit, quantity)}` : "Ajouter au garde-manger"}</Text>
             </Pressable>
             {/* Ajout peut-être déjà enregistré : rien ne change avant sa vérification (même identifiant renvoyé) */}

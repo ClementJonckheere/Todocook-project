@@ -73,6 +73,18 @@ export function applyPending<E extends { id: number; checked: boolean }>(
   return { checks: nextChecks, extras: nextExtras };
 }
 
+/** Article rangé au garde-manger (même forme que la demande de rangement). */
+export type PutAwayRef = { source: "check"; ingredient_id: number; list_unit: string } | { source: "extra"; extra_id: number };
+
+/**
+ * Retire les coches en attente des articles rangés : le rangement a effacé leur coche sur le serveur,
+ * la renvoyer recréerait un achat déjà rangé (le reste à acheter paraîtrait coché).
+ */
+export function withoutPutAway(pending: Pending, week: string, refs: PutAwayRef[]): Pending {
+  const gone = new Set(refs.map((ref) => (ref.source === "check" ? `item:${week}:${ref.ingredient_id}:${ref.list_unit}` : `extra:${ref.extra_id}`)));
+  return Object.fromEntries(Object.entries(pending).filter(([key]) => !gone.has(key)));
+}
+
 export const pendingCount = (pending: Pending, week?: string): number =>
   Object.values(pending).filter((check) => week === undefined || check.week === week).length;
 
@@ -147,6 +159,14 @@ export function dropPending(input: PendingCheckInput): Promise<void> {
     if (!pending[key]) return;
     const { [key]: _done, ...rest } = pending;
     await store(rest);
+  });
+}
+
+export function dropPutAway(week: string, refs: PutAwayRef[]): Promise<void> {
+  return serial(async () => {
+    const pending = await load();
+    const next = withoutPutAway(pending, week, refs);
+    if (Object.keys(next).length !== Object.keys(pending).length) await store(next);
   });
 }
 
