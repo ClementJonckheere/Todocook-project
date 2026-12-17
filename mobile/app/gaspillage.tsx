@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { View, Text, Pressable, ScrollView, StyleSheet } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
 import { useRouter } from "expo-router";
@@ -33,6 +33,9 @@ export default function WasteScreen() {
   const [allFoods, setAllFoods] = useState(false);
   const [notice, setNotice] = useState("");
   const [error, setError] = useState("");
+  // Gestes en cours d'annulation ou déjà annulés : un second appui n'envoie rien (sinon « introuvable »)
+  const undoing = useRef(new Set<number>());
+  const [undone, setUndone] = useState<number[]>([]);
 
   useEffect(() => {
     let active = true;
@@ -47,16 +50,21 @@ export default function WasteScreen() {
   const current = shownData?.weeks_count === weeks;
 
   const undo = async (entry: WasteEntry) => {
+    if (undoing.current.has(entry.id)) return;
+    undoing.current.add(entry.id);
+    setUndone((ids) => [...ids, entry.id]);
+    const release = () => { undoing.current.delete(entry.id); setUndone((ids) => ids.filter((id) => id !== entry.id)); };
     setError("");
     try {
       const res = await apiRequest(apiUrl(`/api/waste?id=${entry.id}`), { method: "DELETE" });
       const body = await res.json().catch(() => null);
-      if (!res.ok) { setError(body?.error ?? "Non annulé. Réessayez."); return; }
+      if (!res.ok) { release(); setError(body?.error ?? "Non annulé. Réessayez."); return; }
       setNotice(body?.restored
         ? `${entry.name} : ${entryAmount(entry)} ${entry.source === "plat" ? "de nouveau disponibles" : "remis au garde-manger"}.`
-        : `${entry.name} retiré de l’analyse (l’aliment n’est plus au garde-manger).`);
+        : `${entry.name} retiré de l’analyse (il n’a pas pu être remis au garde-manger).`);
       setRevision((n) => n + 1);
     } catch {
+      release();
       setError("Pas de connexion : non annulé. Réessayez.");
     }
   };
@@ -217,7 +225,7 @@ export default function WasteScreen() {
                           <Text style={s.rowTitle}>{entry.name}</Text>
                           <Text style={s.rowMeta}>{shortDate(entry.date)} · {entryAmount(entry)} · {reasonLabel(entry.reason).toLowerCase()}</Text>
                         </View>
-                        <Pressable onPress={() => undo(entry)} accessibilityRole="button" accessibilityLabel={`Annuler : ${entry.name} du ${shortDate(entry.date)}`} style={s.undo}>
+                        <Pressable disabled={undone.includes(entry.id)} onPress={() => undo(entry)} accessibilityRole="button" accessibilityState={{ disabled: undone.includes(entry.id) }} accessibilityLabel={`Annuler : ${entry.name} du ${shortDate(entry.date)}`} style={[s.undo, undone.includes(entry.id) && { opacity: 0.5 }]}>
                           <Ionicons name="arrow-undo-outline" size={14} color={colors.muted} />
                           <Text style={s.undoText}>Annuler</Text>
                         </Pressable>
