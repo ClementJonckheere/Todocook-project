@@ -15,6 +15,7 @@ import { TonightCard, type DinnerPlan } from "../../src/components/home/TonightC
 import { RecipeSearchSheet } from "../../src/components/home/RecipeSearchSheet";
 import { RecipeSheet } from "../../src/components/RecipeSheet";
 import { EatNowSheet } from "../../src/components/home/EatNowSheet";
+import { PrepQuickList } from "../../src/components/home/PrepQuickList";
 import { colors } from "../../src/theme/colors";
 import { fonts, numeric } from "../../src/theme/typography";
 import { TAB_BAR_SPACE } from "../../src/theme/layout";
@@ -27,7 +28,7 @@ interface User {
   daily_carbs_goal: number;
   daily_fat_goal: number;
 }
-interface MealPlan extends DinnerPlan { meal_type: string }
+interface MealPlan extends DinnerPlan { meal_type: string; prep_id?: number | null }
 interface PantryItem { id: number; name: string; quantity: number; unit: string; expires_at: string | null; storage?: string; lots?: { quantity: number; expires_at: string | null }[] }
 /**
  * Quantité qui arrive à la date affichée : celle des lots à la date la plus proche
@@ -154,6 +155,8 @@ export default function HomeScreen() {
           )}
         </View>
 
+        <PrepQuickList today={today} revision={revision} onEaten={(message) => { setNotice(message); reload(); }} onManage={() => router.push("/calendrier")} />
+
         {otherMeals.length > 0 && (
           <View style={s.section}>
             <View style={s.sectionHeader}>
@@ -244,7 +247,7 @@ function MealRow({ meal, first, onChanged, onOpen }: { meal: MealPlan; first: bo
       <Pressable style={{ flex: 1, gap: 2 }} onPress={onOpen} accessibilityRole="button">
         <Text style={s.rowMeal}>{MEAL_LABELS[meal.meal_type] ?? meal.meal_type}</Text>
         <Text style={s.rowName} numberOfLines={2}>{meal.recipe_name}</Text>
-        <Text style={[s.rowMeta, numeric]}>{portions.toLocaleString("fr-FR")} portion{portions > 1 ? "s" : ""} · {Math.round(meal.calories * portions)} kcal</Text>
+        <Text style={[s.rowMeta, numeric]}>{portions.toLocaleString("fr-FR")} portion{portions > 1 ? "s" : ""} · {Math.round(meal.calories * portions)} kcal{meal.prep_id ? " · déjà cuisiné" : ""}</Text>
         {error && <Text style={s.rowError}>Non enregistré, réessayez.</Text>}
       </Pressable>
       {consumed > 0 ? (

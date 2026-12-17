@@ -98,6 +98,31 @@ async function deduct(client: PoolClient, wanted: Map<number, { line: StockLine;
 }
 
 /**
+ * Retire du frais les ingrédients de `portions` portions (lignes d'UNE portion), convertis dans l'unité
+ * du stock, jamais sous zéro (dans la transaction de l'appelant). Les ingrédients non convertibles sont
+ * ajoutés à `notConverted`. Sert aux repas mangés et aux plats cuisinés en avance.
+ */
+export async function deductPortions(
+  client: PoolClient, userId: number, lines: PortionLine[], portions: number, day: string, notConverted: string[]
+) {
+  const stock = await freshStock(client, userId, [...new Set(lines.map((line) => line.ingredient_id))]);
+  const wanted = new Map<number, { line: StockLine; amount: number }>();
+  for (const line of lines) {
+    const item = stock.get(line.ingredient_id);
+    if (!item) continue;
+    const ingredient = { name: item.name, unit: item.ingredient_unit ?? "g", barcode: item.barcode };
+    const needed = convertQuantity(ingredient, Number(line.quantity) * portions, line.unit || "g", item.stock_unit || "g");
+    if (needed === null) {
+      notConverted.push(item.name);
+      continue;
+    }
+    const current = wanted.get(item.pantry_id);
+    wanted.set(item.pantry_id, { line: item, amount: (current?.amount ?? 0) + needed });
+  }
+  return deduct(client, wanted, day);
+}
+
+/**
  * Aligne le garde-manger sur les portions consommées d'un repas planifié (dans la transaction
  * de l'appelant) : la déduction précédente de ce repas est d'abord remise en stock, puis la
  * nouvelle est appliquée. Les ingrédients sont ceux figés à la première consommation
@@ -141,21 +166,7 @@ export async function syncPantryWithMeal(
       );
       lines = rows.map((row) => ({ ingredient_id: row.ingredient_id, quantity: Number(row.quantity) / servings, unit: row.unit || "g" }));
     }
-    const stock = await freshStock(client, userId, [...new Set(lines.map((line) => line.ingredient_id))]);
-    const wanted = new Map<number, { line: StockLine; amount: number }>();
-    for (const line of lines) {
-      const item = stock.get(line.ingredient_id);
-      if (!item) continue;
-      const ingredient = { name: item.name, unit: item.ingredient_unit ?? "g", barcode: item.barcode };
-      const needed = convertQuantity(ingredient, Number(line.quantity) * portions, line.unit || "g", item.stock_unit || "g");
-      if (needed === null) {
-        notConverted.push(item.name);
-        continue;
-      }
-      const current = wanted.get(item.pantry_id);
-      wanted.set(item.pantry_id, { line: item, amount: (current?.amount ?? 0) + needed });
-    }
-    ({ deducted, changes } = await deduct(client, wanted, plan.date));
+    ({ deducted, changes } = await deductPortions(client, userId, lines, portions, plan.date, notConverted));
   }
 
   await client.query("UPDATE meal_plans SET pantry_deducted = $1 WHERE id = $2", [JSON.stringify(deducted), mealPlanId]);

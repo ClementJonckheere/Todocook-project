@@ -55,7 +55,7 @@ export async function GET(request: NextRequest) {
 
     if (type === "all" || type === "meal-plans") {
       const { rows: mealPlans } = await query(
-        `SELECT mp.date, mp.meal_type, mp.planned_portions, mp.consumed_portions, mp.nutrition_per_portion, r.name as recipe_name, r.calories
+        `SELECT mp.date, mp.meal_type, mp.planned_portions, mp.consumed_portions, mp.nutrition_per_portion, r.name as recipe_name, r.calories, mp.prep_id IS NOT NULL AS from_prep
          FROM meal_plans mp
          JOIN recipes r ON mp.recipe_id = r.id
          WHERE mp.user_id = $1
@@ -63,6 +63,13 @@ export async function GET(request: NextRequest) {
         [userId]
       );
       exportData.meal_plans = mealPlans;
+      const preps = await query(
+        `SELECT to_char(p.cooked_on, 'YYYY-MM-DD') AS cooked_on, r.name AS recipe_name, p.portions, p.discarded_portions,
+                p.storage, to_char(p.use_by, 'YYYY-MM-DD') AS use_by, p.nutrition_per_portion
+         FROM meal_preps p JOIN recipes r ON r.id = p.recipe_id WHERE p.user_id = $1 ORDER BY p.cooked_on, p.id`,
+        [userId]
+      );
+      exportData.meal_preps = preps.rows;
     }
 
     if (type === "all" || type === "logs") {
@@ -87,7 +94,7 @@ export async function GET(request: NextRequest) {
     }
 
     exportData.exported_at = new Date().toISOString();
-    exportData.version = "1.3";
+    exportData.version = "1.4";
 
     return NextResponse.json(exportData);
   } catch (error) {

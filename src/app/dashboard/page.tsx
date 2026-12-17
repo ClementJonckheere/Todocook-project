@@ -13,6 +13,7 @@ import { CalorieRing } from "@/components/home/CalorieRing";
 import { TonightCard, type DinnerPlan } from "@/components/home/TonightCard";
 import { RecipeSearchSheet } from "@/components/home/RecipeSearchSheet";
 import { EatNowSheet } from "@/components/home/EatNowSheet";
+import { PrepQuickList } from "@/components/home/PrepQuickList";
 import { RecipeSheet } from "@/components/RecipeSheet";
 
 interface User {
@@ -26,6 +27,7 @@ interface User {
 
 interface MealPlan extends DinnerPlan {
   meal_type: string;
+  prep_id?: number | null;
 }
 
 interface PantryItem {
@@ -201,6 +203,8 @@ export default function DashboardPage() {
           )}
         </section>
 
+        <PrepQuickList today={today} revision={revision} onEaten={(message) => { setNotice(message); reload(); }} />
+
         {otherMeals.length > 0 && (
           <section aria-labelledby="aujourdhui" className="flex flex-col gap-3">
             <div className="flex items-baseline justify-between">
@@ -317,7 +321,7 @@ function MealRow({ meal, onChanged, onOpen }: { meal: MealPlan; onChanged: () =>
         <span className="text-xs font-semibold text-primary-700 dark:text-primary-300">{MEAL_LABELS[meal.meal_type] ?? meal.meal_type}</span>
         <span className="truncate text-[15px] font-semibold">{meal.recipe_name}</span>
         <span className="text-xs text-muted dark:text-gray-400">
-          {(consumed || meal.planned_portions).toLocaleString("fr-FR")} portion{(consumed || meal.planned_portions) > 1 ? "s" : ""} · {Math.round(meal.calories * (consumed || meal.planned_portions))} kcal
+          {(consumed || meal.planned_portions).toLocaleString("fr-FR")} portion{(consumed || meal.planned_portions) > 1 ? "s" : ""} · {Math.round(meal.calories * (consumed || meal.planned_portions))} kcal{meal.prep_id ? " · déjà cuisiné" : ""}
         </span>
         {error && <span role="alert" className="text-xs text-accent-700">Non enregistré, réessayez.</span>}
       </button>
