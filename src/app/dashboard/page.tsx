@@ -2,7 +2,7 @@
 
 import { useEffect, useState } from "react";
 import Link from "next/link";
-import { Brain, Check, ChefHat, Search, ShoppingCart, Sparkles } from "lucide-react";
+import { Brain, Check, ChefHat, ChevronRight, Search, ShoppingCart, Sparkles, UtensilsCrossed } from "lucide-react";
 import { format, parseISO } from "date-fns";
 import { fr } from "date-fns/locale";
 import { apiUrl } from "@/lib/api";
@@ -12,6 +12,7 @@ import { capitalize, unitLabel } from "@/lib/units";
 import { CalorieRing } from "@/components/home/CalorieRing";
 import { TonightCard, type DinnerPlan } from "@/components/home/TonightCard";
 import { RecipeSearchSheet } from "@/components/home/RecipeSearchSheet";
+import { EatNowSheet } from "@/components/home/EatNowSheet";
 import { RecipeSheet } from "@/components/RecipeSheet";
 
 interface User {
@@ -79,6 +80,7 @@ export default function DashboardPage() {
   const reload = () => setRevision((n) => n + 1);
   const [retrying, setRetrying] = useState(false);
   const [searchOpen, setSearchOpen] = useState(false);
+  const [eatNowOpen, setEatNowOpen] = useState(false);
   const [recipe, setRecipe] = useState<{ id: number; portions: number } | null>(null);
   const [notice, setNotice] = useState("");
   // L'heure ne sert qu'à la salutation : lue après l'affichage, pas pendant le rendu serveur
@@ -174,6 +176,16 @@ export default function DashboardPage() {
           }}
         />
 
+        <button type="button" onClick={() => { setNotice(""); setEatNowOpen(true); }}
+          className="flex min-h-[60px] items-center gap-3 rounded-[20px] bg-primary-500 px-4 py-3 text-left text-white transition active:scale-[0.98]">
+          <UtensilsCrossed size={22} className="shrink-0" aria-hidden="true" />
+          <span className="flex flex-1 flex-col">
+            <span className="text-[15px] font-semibold">Que puis-je manger maintenant ?</span>
+            <span className="text-[13px] opacity-90">Selon votre journée et votre garde-manger</span>
+          </span>
+          <ChevronRight size={18} aria-hidden="true" />
+        </button>
+
         <section aria-labelledby="ce-soir" className="flex flex-col gap-3">
           <h2 id="ce-soir" className="font-display text-xl font-semibold">Ce soir</h2>
           {plansFailed ? (
@@ -250,6 +262,13 @@ export default function DashboardPage() {
         today={today}
         onClose={() => setSearchOpen(false)}
         onPlanned={(message) => { setNotice(message); reload(); }}
+      />
+      <EatNowSheet
+        open={eatNowOpen}
+        today={today}
+        onClose={() => setEatNowOpen(false)}
+        onAdded={(message) => { setNotice(message); reload(); }}
+        onOpenRecipe={(id, portions) => setRecipe({ id, portions })}
       />
       <RecipeSheet recipeId={recipe?.id ?? null} portions={recipe?.portions} onClose={() => setRecipe(null)} />
     </div>

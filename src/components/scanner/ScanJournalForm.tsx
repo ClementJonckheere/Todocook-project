@@ -11,14 +11,10 @@ import { chipClass } from "@/components/scanner/ScanStockForm";
 import { StockCheckAlert } from "@/components/journal/StockCheckAlert";
 import { usePantryStock } from "@/components/journal/usePantryStock";
 import { stockSettled, WITHOUT_DEDUCTION_NOTE } from "@/lib/pantry-stock";
+import { mealForHour } from "@/lib/eat-now";
 
 /** Repas proposé selon l'heure (modifiable). */
-export function mealForHour(hour: number): MealType {
-  if (hour < 10) return "petit-dejeuner";
-  if (hour < 15) return "dejeuner";
-  if (hour < 18) return "collation";
-  return "diner";
-}
+export { mealForHour };
 
 const SHORT_LABELS: Record<MealType, string> = {
   "petit-dejeuner": "Petit-déj.",
@@ -32,14 +28,18 @@ const SHORT_LABELS: Record<MealType, string> = {
  * boutons ±10 g, repas, « Pris dans mon garde-manger » si le produit est en stock.
  * Un produit vendu en ml (boisson, valeurs pour 100 ml) se saisit en ml : « J'ai bu 200 ml ».
  */
-export function ScanJournalForm({ product, day, nutritionComplete, onDone }: {
+export function ScanJournalForm({ product, day, nutritionComplete, onDone, initialAmount, initialMeal }: {
   product: { id: number; name: string; calories: number | null; package_unit?: string | null };
   day: string;
   nutritionComplete: boolean;
   onDone: (message: string) => void;
+  /** Quantité proposée (« Que puis-je manger maintenant ? ») */
+  initialAmount?: number;
+  /** Repas proposé ; sinon, celui de l'heure */
+  initialMeal?: MealType;
 }) {
-  const [gramsText, setGramsText] = useState("");
-  const [meal, setMeal] = useState<MealType>("collation");
+  const [gramsText, setGramsText] = useState(initialAmount ? String(initialAmount) : "");
+  const [meal, setMeal] = useState<MealType>(initialMeal ?? "collation");
   const { check, retry } = usePantryStock(product.id, nutritionComplete);
   const stock = check.status === "ready" ? check.line : null;
   const [fromPantry, setFromPantry] = useState(true);
@@ -54,9 +54,10 @@ export function ScanJournalForm({ product, day, nutritionComplete, onDone }: {
 
   // Repas selon l'heure, lue après l'affichage (pas pendant le rendu serveur)
   useEffect(() => {
+    if (initialMeal) return;
     const timer = setTimeout(() => setMeal(mealForHour(new Date().getHours())), 0);
     return () => clearTimeout(timer);
-  }, []);
+  }, [initialMeal]);
 
   const parsed = Number(gramsText.replace(",", "."));
   const grams = Number.isFinite(parsed) && parsed > 0 && parsed <= 10000 ? parsed : 0;
