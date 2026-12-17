@@ -42,13 +42,20 @@ export const limitFor = (storage: PrepStorage, from: string) => addDays(from, st
 
 const round = (value: number) => Math.round(value * 100) / 100;
 
-/** Portions restantes, prévues et libres d'un plat (prévu = repas rattachés pas encore mangés). */
+/** Repas qui réserve encore ses portions : pas mangé, et pas déjà passé (`today` connu) */
+export const isReserving = (plan: { consumed_portions: number; date?: string }, today?: string) =>
+  Number(plan.consumed_portions) === 0 && (!today || !plan.date || plan.date >= today);
+
+/**
+ * Portions restantes, prévues et libres d'un plat (prévu = repas rattachés pas encore mangés, à partir
+ * de `today` : un repas passé sans être mangé ne bloque plus ses portions).
+ */
 export function prepPortions(
-  portions: number, discarded: number, plans: { planned_portions: number; consumed_portions: number }[]
+  portions: number, discarded: number, plans: { planned_portions: number; consumed_portions: number; date?: string }[], today?: string
 ) {
   const eaten = plans.reduce((sum, plan) => sum + Number(plan.consumed_portions), 0);
   const remaining = Math.max(0, round(portions - discarded - eaten));
-  const reserved = round(plans.filter((plan) => Number(plan.consumed_portions) === 0).reduce((sum, plan) => sum + Number(plan.planned_portions), 0));
+  const reserved = round(plans.filter((plan) => isReserving(plan, today)).reduce((sum, plan) => sum + Number(plan.planned_portions), 0));
   return { remaining, reserved, available: Math.max(0, round(remaining - reserved)) };
 }
 

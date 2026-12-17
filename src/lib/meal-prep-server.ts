@@ -1,6 +1,6 @@
 import type { PoolClient } from "pg";
 import { query } from "@/lib/db";
-import { EPSILON, prepPortions, type MealPrep, type PrepStorage } from "@/lib/meal-prep";
+import { EPSILON, isReserving, prepPortions, type MealPrep, type PrepStorage } from "@/lib/meal-prep";
 import type { DeductionMap, PortionLine } from "@/lib/pantry-sync";
 
 interface PrepRow {
@@ -28,8 +28,8 @@ const PREP_SELECT = `
   JOIN recipes r ON r.id = p.recipe_id
   LEFT JOIN meal_plans mp ON mp.prep_id = p.id`;
 
-function toPrep(row: PrepRow): MealPrep {
-  const counts = prepPortions(Number(row.portions), Number(row.discarded_portions), row.plans);
+function toPrep(row: PrepRow, today: string): MealPrep {
+  const counts = prepPortions(Number(row.portions), Number(row.discarded_portions), row.plans, today);
   return {
     id: row.id,
     recipe_id: row.recipe_id,
@@ -42,21 +42,21 @@ function toPrep(row: PrepRow): MealPrep {
     calories: Math.round(Number(row.calories ?? 0)),
     protein: Math.round(Number(row.protein ?? 0)),
     plans: row.plans
-      .filter((plan) => Number(plan.consumed_portions) === 0)
+      .filter((plan) => isReserving(plan, today))
       .map((plan) => ({ id: plan.id, date: plan.date, meal_type: plan.meal_type, planned_portions: Number(plan.planned_portions) })),
   };
 }
 
-/** Plats préparés dont il reste des portions, le plus urgent d'abord. */
-export async function activePreps(userId: number): Promise<MealPrep[]> {
+/** Plats préparés dont il reste des portions, le plus urgent d'abord (portions prévues à partir de `today`). */
+export async function activePreps(userId: number, today: string): Promise<MealPrep[]> {
   const { rows } = await query<PrepRow>(`${PREP_SELECT} WHERE p.user_id = $1 GROUP BY p.id, r.name ORDER BY p.use_by, p.id`, [userId]);
-  return rows.map(toPrep).filter((prep) => prep.remaining > EPSILON);
+  return rows.map((row) => toPrep(row, today)).filter((prep) => prep.remaining > EPSILON);
 }
 
 /** Un plat préparé, dans la transaction de l'appelant (lu après ses verrous). */
-export async function prepById(client: PoolClient, userId: number, prepId: number): Promise<MealPrep | null> {
+export async function prepById(client: PoolClient, userId: number, prepId: number, today: string): Promise<MealPrep | null> {
   const { rows } = await client.query<PrepRow>(`${PREP_SELECT} WHERE p.id = $1 AND p.user_id = $2 GROUP BY p.id, r.name`, [prepId, userId]);
-  return rows[0] ? toPrep(rows[0]) : null;
+  return rows[0] ? toPrep(rows[0], today) : null;
 }
 
 export interface LockedPrep {
@@ -75,9 +75,9 @@ export interface LockedPrep {
 
 /**
  * Verrouille un plat préparé et ses repas rattachés (deux ajouts simultanés ne servent pas la même
- * dernière portion), puis calcule ses portions restantes, prévues et libres.
+ * dernière portion), puis calcule ses portions restantes, prévues (repas à partir de `today`) et libres.
  */
-export async function lockPrep(client: PoolClient, userId: number, prepId: number): Promise<LockedPrep | null> {
+export async function lockPrep(client: PoolClient, userId: number, prepId: number, today: string): Promise<LockedPrep | null> {
   const { rows } = await client.query<Omit<LockedPrep, "remaining" | "reserved" | "available"> & { portions: number; discarded_portions: number }>(
     `SELECT id, recipe_id, to_char(cooked_on, 'YYYY-MM-DD') AS cooked_on, to_char(use_by, 'YYYY-MM-DD') AS use_by, storage,
             nutrition_per_portion, ingredients_per_portion, pantry_deducted, portions, discarded_portions
@@ -86,9 +86,9 @@ export async function lockPrep(client: PoolClient, userId: number, prepId: numbe
   );
   const prep = rows[0];
   if (!prep) return null;
-  const plans = await client.query<{ planned_portions: number; consumed_portions: number }>(
-    "SELECT planned_portions, consumed_portions FROM meal_plans WHERE prep_id = $1 FOR UPDATE", [prepId]
+  const plans = await client.query<{ planned_portions: number; consumed_portions: number; date: string }>(
+    "SELECT planned_portions, consumed_portions, to_char(date, 'YYYY-MM-DD') AS date FROM meal_plans WHERE prep_id = $1 FOR UPDATE", [prepId]
   );
   const { portions, discarded_portions, ...rest } = prep;
-  return { ...rest, ...prepPortions(Number(portions), Number(discarded_portions), plans.rows) };
+  return { ...rest, ...prepPortions(Number(portions), Number(discarded_portions), plans.rows, today) };
 }

@@ -11,6 +11,10 @@ describe("plats cuisinés en avance", () => {
     ];
     expect(prepPortions(6, 0, plans)).toEqual({ remaining: 2.5, reserved: 1, available: 1.5 });
     expect(prepPortions(6, 2.5, plans)).toEqual({ remaining: 0, reserved: 1, available: 0 });
+    // Repas passé sans être mangé : ses portions ne sont plus réservées
+    const dated = [{ planned_portions: 2, consumed_portions: 0, date: "2026-12-15" }, { planned_portions: 1, consumed_portions: 0, date: "2026-12-17" }];
+    expect(prepPortions(4, 0, dated, "2026-12-17")).toEqual({ remaining: 4, reserved: 1, available: 3 });
+    expect(prepPortions(4, 0, dated)).toEqual({ remaining: 4, reserved: 3, available: 1 });
   });
 
   it("fixe la date limite selon la conservation", () => {

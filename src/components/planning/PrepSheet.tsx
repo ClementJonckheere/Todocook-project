@@ -62,13 +62,15 @@ export function PrepSheet({ prep, today, initialDay, onClose, onDone }: {
 
   // « Jeter » renvoyé après une coupure : même identifiant, les portions ne sont comptées qu'une fois
   const discardRequest = useRef<PendingRequest | null>(null);
+  // « Prévoir » renvoyé après une coupure : même identifiant, le repas n'est pas ajouté deux fois
+  const planRequest = useRef<PendingRequest | null>(null);
   const send = async (init: RequestInit & { path: string }, message: string) => {
     setBusy(true);
     setError("");
     try {
       const res = await fetch(apiUrl(init.path), { ...init, headers: { "Content-Type": "application/json" } });
       const body = await res.json().catch(() => null);
-      if (res.status < 500) discardRequest.current = null;
+      if (res.status < 500) { discardRequest.current = null; planRequest.current = null; }
       if (!res.ok) { setError(body?.error ?? "Action impossible. Réessayez."); return; }
       onDone(message);
     } catch {
@@ -78,10 +80,15 @@ export function PrepSheet({ prep, today, initialDay, onClose, onDone }: {
     }
   };
 
-  const plan = () => prep && day && send(
-    { path: "/api/meal-plans", method: "POST", body: JSON.stringify({ prep_id: prep.id, date: day, meal_type: current.meal, planned_portions: portions }) },
-    `${portionsText(portions)} de « ${prep.recipe_name} » ${portions > 1 ? "prévues" : "prévue"} : ${dayText(day, today).toLowerCase()}, ${MEAL_LABELS[current.meal].toLowerCase()}.`
-  );
+  const plan = () => {
+    if (!prep || !day) return;
+    const payload = { prep_id: prep.id, date: day, meal_type: current.meal, planned_portions: portions, today };
+    planRequest.current = requestFor(planRequest.current, payload);
+    send(
+      { path: "/api/meal-plans", method: "POST", body: JSON.stringify({ ...payload, request_id: planRequest.current.id }) },
+      `${portionsText(portions)} de « ${prep.recipe_name} » ${portions > 1 ? "prévues" : "prévue"} : ${dayText(day, today).toLowerCase()}, ${MEAL_LABELS[current.meal].toLowerCase()}.`
+    );
+  };
   const keep = (action: "freeze" | "thaw") => prep && send(
     { path: "/api/meal-preps", method: "PATCH", body: JSON.stringify({ id: prep.id, action, today }) },
     action === "freeze" ? `« ${prep.recipe_name} » mis au congélateur.` : `« ${prep.recipe_name} » décongelé : à finir d’ici demain.`
@@ -155,7 +162,8 @@ export function PrepSheet({ prep, today, initialDay, onClose, onDone }: {
               <span className="flex flex-col">Mettre au congélateur<span className="text-xs font-normal text-muted dark:text-gray-400">Se garde alors 3 mois</span></span>
             </button>
           )}
-          {prep.storage === "congelateur" && (
+          {/* Date dépassée au congélateur : plus rien à décongeler, il est à jeter */}
+          {prep.storage === "congelateur" && !expired && (
             <button type="button" disabled={busy} onClick={() => keep("thaw")} className="flex min-h-[52px] items-center gap-3 rounded-[18px] bg-warm-50 px-4 text-left text-[15px] font-semibold dark:bg-gray-800">
               <Thermometer size={20} className="text-primary-500 dark:text-primary-300" aria-hidden="true" />
               <span className="flex flex-col">Décongeler<span className="text-xs font-normal text-muted dark:text-gray-400">Au réfrigérateur, à finir d’ici demain</span></span>

@@ -20,12 +20,12 @@ export function PrepQuickList({ today, revision, onEaten }: { today: string; rev
 
   useEffect(() => {
     let active = true;
-    fetch(apiUrl("/api/meal-preps"))
+    fetch(apiUrl(`/api/meal-preps?today=${today}`))
       .then((res) => (res.ok ? res.json() : null))
       .then((list) => { if (active) setPreps(Array.isArray(list) ? list : null); })
       .catch(() => { if (active) setPreps(null); });
     return () => { active = false; };
-  }, [revision]);
+  }, [revision, today]);
 
   if (!preps?.length) return null;
 
@@ -39,7 +39,7 @@ export function PrepQuickList({ today, revision, onEaten }: { today: string; rev
       const res = await fetch(apiUrl("/api/meal-plans"), {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ prep_id: prep.id, date: today, meal_type: mealAtHour(new Date().getHours()), planned_portions: portions, eaten: true, request_id: requestId }),
+        body: JSON.stringify({ prep_id: prep.id, date: today, meal_type: mealAtHour(new Date().getHours()), planned_portions: portions, eaten: true, request_id: requestId, today }),
       });
       const body = await res.json().catch(() => null);
       if (res.status >= 500) { setError({ id: prep.id, text: "Non enregistré, réessayez." }); return; }
