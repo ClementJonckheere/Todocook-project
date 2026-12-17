@@ -12,6 +12,7 @@ import { unitLabel } from "../../lib/units";
 import { moveKeyFor, pantryMoveEdit, pantrySaveBody, type MoveKey } from "../../lib/pantry-edit";
 import { clearPendingMove, pendingMoveFor, savePendingMove, type MoveEdit, type PendingMove } from "../../lib/pending-moves";
 import { BottomSheet } from "../ui/BottomSheet";
+import { ThrowAwayBlock } from "./ThrowAwayBlock";
 import { colors } from "../../theme/colors";
 import { fonts, numeric } from "../../theme/typography";
 
@@ -118,6 +119,7 @@ function PantryItemForm({ item, today, onClose, onChanged }: {
   const state = multiLots
     ? { ...lotStates[firstIndex], canFreeze: lotStates.some((lotState) => lotState.canFreeze) }
     : freshness(expiresAt, today, dateType);
+  const throwFirst = Number(item.quantity) > 0 && state.expired && state.tone === "danger";
   const moveAmount = parseAmount(moveText);
   const moveValid = Number.isFinite(moveAmount) && moveAmount > 0 && moveAmount <= stock;
   // Une seule requête, avec seulement ce qui a changé : enregistrée entièrement ou pas du tout
@@ -450,13 +452,19 @@ function PantryItemForm({ item, today, onClose, onChanged }: {
 
       {error ? <Text accessibilityRole="alert" style={[s.notice, TONES.danger]}>{error}</Text> : null}
 
+      {/* Date limite dépassée : jeter est l'action attendue, proposée avant « Enregistrer » */}
+      {throwFirst && <ThrowAwayBlock item={item} today={today} disabled={busy} defaultOpen onDone={(message) => { onChanged(message); onClose(); }} />}
+
       <View style={{ gap: 6 }}>
         <Pressable disabled={!changed || busy} onPress={save} accessibilityRole="button" style={[s.primary, (!changed || busy) && s.disabled]}>
           <Text style={[s.primaryText, { fontSize: 16 }]}>Enregistrer</Text>
         </Pressable>
+        {!throwFirst && Number(item.quantity) > 0 && (
+          <ThrowAwayBlock item={item} today={today} disabled={busy} onDone={(message) => { onChanged(message); onClose(); }} />
+        )}
         {!confirmRemove ? (
           <Pressable onPress={() => setConfirmRemove(true)} accessibilityRole="button" style={s.removeLink}>
-            <Text style={s.removeText}>Retirer du stock</Text>
+            <Text style={[s.removeText, { color: colors.muted }]}>Retirer du stock (erreur de saisie)</Text>
           </Pressable>
         ) : (
           <View style={s.confirm}>

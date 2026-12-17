@@ -91,10 +91,15 @@ export async function GET(request: NextRequest) {
         "SELECT to_char(date, 'YYYY-MM-DD') AS date, weight FROM weight_logs WHERE user_id = $1 ORDER BY date", [userId]
       );
       exportData.weight_logs = weights.rows;
+      const waste = await query(
+        `SELECT to_char(date, 'YYYY-MM-DD') AS date, source, reason, name, quantity, unit, grams, calories
+         FROM waste_logs WHERE user_id = $1 ORDER BY date, id`, [userId]
+      );
+      exportData.waste_logs = waste.rows;
     }
 
     exportData.exported_at = new Date().toISOString();
-    exportData.version = "1.4";
+    exportData.version = "1.5";
 
     return NextResponse.json(exportData);
   } catch (error) {

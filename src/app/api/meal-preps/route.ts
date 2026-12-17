@@ -7,6 +7,7 @@ import { idQuerySchema, mealPrepCreateSchema, mealPrepQuerySchema, mealPrepUpdat
 import { todayInAppTimezone } from "@/lib/timezone";
 import { addDays, EPSILON, portionsText, limitFor } from "@/lib/meal-prep";
 import { activePreps, lockPrep, prepById } from "@/lib/meal-prep-server";
+import { recordPrepWaste, wasteRequestDone } from "@/lib/waste-server";
 import { deductPortions, restorePantry, syncPantryWithMeal, type DeductionMap, type PortionLine } from "@/lib/pantry-sync";
 
 export const dynamic = "force-dynamic";
@@ -153,6 +154,10 @@ export async function PATCH(request: Request) {
   try {
     const prep = await inTransaction(async (client) => {
       const locked = await lockPrep(client, user.id, id);
+      // Renvoi d'un « Jeter » déjà appliqué (coupure) : rien de plus, le plat tel qu'il est
+      if (action === "discard" && parsed.data.request_id && await wasteRequestDone(client, user.id, parsed.data.request_id)) {
+        return prepById(client, user.id, id);
+      }
       if (!locked || locked.remaining <= EPSILON) throw new Refusal(404, "Plat introuvable");
       if (action === "freeze") {
         if (locked.storage === "congelateur") throw new Refusal(409, "Ce plat est déjà au congélateur.");
@@ -170,6 +175,13 @@ export async function PATCH(request: Request) {
             : `Il reste ${fmt(locked.available)} portion${locked.available > 1 ? "s" : ""} à jeter au plus.`);
         }
         await client.query("UPDATE meal_preps SET discarded_portions = discarded_portions + $2, updated_at = NOW() WHERE id = $1", [id, amount]);
+        // Compté dans l'analyse du gaspillage (motif « Date dépassée » si la date limite est passée)
+        const calories = Number(locked.nutrition_per_portion?.calories);
+        await recordPrepWaste(client, user.id, {
+          requestId: parsed.data.request_id ?? crypto.randomUUID(), prepId: id, recipeId: locked.recipe_id, portions: amount, today,
+          expired: locked.use_by < today, caloriesPerPortion: Number.isFinite(calories) ? calories : null,
+          ingredients: locked.ingredients_per_portion ?? [],
+        });
       }
       return prepById(client, user.id, id);
     });

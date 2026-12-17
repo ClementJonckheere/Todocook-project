@@ -1,6 +1,7 @@
 "use client";
 
-import { useState } from "react";
+import { useRef, useState } from "react";
+import { requestFor, type PendingRequest } from "@/lib/request-id";
 import { format, parseISO } from "date-fns";
 import { fr } from "date-fns/locale";
 import { Minus, Plus, Snowflake, Thermometer, Trash2, Undo2 } from "lucide-react";
@@ -59,12 +60,15 @@ export function PrepSheet({ prep, today, initialDay, onClose, onDone }: {
   const day = current.day ?? (initialDay && days.includes(initialDay) ? initialDay : days[0] ?? null);
   const portions = Math.min(current.portions, prep?.available ?? 0);
 
+  // « Jeter » renvoyé après une coupure : même identifiant, les portions ne sont comptées qu'une fois
+  const discardRequest = useRef<PendingRequest | null>(null);
   const send = async (init: RequestInit & { path: string }, message: string) => {
     setBusy(true);
     setError("");
     try {
       const res = await fetch(apiUrl(init.path), { ...init, headers: { "Content-Type": "application/json" } });
       const body = await res.json().catch(() => null);
+      if (res.status < 500) discardRequest.current = null;
       if (!res.ok) { setError(body?.error ?? "Action impossible. Réessayez."); return; }
       onDone(message);
     } catch {
@@ -85,8 +89,10 @@ export function PrepSheet({ prep, today, initialDay, onClose, onDone }: {
   const discard = () => {
     if (!prep) return;
     if (!current.confirmDiscard) { set({ confirmDiscard: true }); return; }
-    send({ path: "/api/meal-preps", method: "PATCH", body: JSON.stringify({ id: prep.id, action: "discard", today }) },
-      `${portionsText(prep.available)} de « ${prep.recipe_name} » ${prep.available > 1 ? "jetées" : "jetée"}.`);
+    const request = requestFor(discardRequest.current, { id: prep.id, available: prep.available });
+    discardRequest.current = request;
+    send({ path: "/api/meal-preps", method: "PATCH", body: JSON.stringify({ id: prep.id, action: "discard", today, request_id: request.id }) },
+      `${portionsText(prep.available)} de « ${prep.recipe_name} » ${prep.available > 1 ? "jetées" : "jetée"} : compté dans « Gaspillage ».`);
   };
 
   const expired = prep ? prepState(prep, today) === "expired" : false;

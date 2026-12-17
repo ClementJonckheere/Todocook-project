@@ -511,6 +511,31 @@ export const mealPrepUpdateSchema = z.object({
   portions: optionalNumber(z.number().positive("Nombre de portions invalide").max(100)),
   /** Date locale du client */
   today: isoDate.optional(),
+  /** « Jeter » : identifiant réutilisé après une coupure (les portions ne sont jetées qu'une fois) */
+  request_id: z.uuid("Identifiant de requête invalide").optional(),
 });
 
 export const mealPrepQuerySchema = z.object({ today: isoDate.optional() });
+
+/* ---------- Gaspillage ---------- */
+
+export const wasteReason = z.enum(["perime", "abime", "trop", "reste", "autre"], { error: "Motif invalide" });
+
+/** « Jeter » un aliment du garde-manger : quantité dans l'unité de l'article, lot précis facultatif. */
+export const wasteCreateSchema = z.object({
+  request_id: z.uuid("Identifiant de requête invalide"),
+  pantry_item_id: id,
+  quantity: requiredNumber(z.number().positive("Quantité invalide").max(100000, "Quantité trop grande")),
+  reason: wasteReason.optional(),
+  lot_id: id.optional(),
+  /** Date locale du client */
+  today: isoDate.optional(),
+});
+
+export const wasteQuerySchema = z.object({
+  today: isoDate.optional(),
+  weeks: z.preprocess(
+    (value) => (value === undefined || value === "" ? undefined : Number(value)),
+    z.number().int("Nombre de semaines invalide").min(4, "Entre 4 et 26 semaines").max(26, "Entre 4 et 26 semaines").default(4),
+  ),
+});

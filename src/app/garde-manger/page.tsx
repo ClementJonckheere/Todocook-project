@@ -2,7 +2,7 @@
 
 import { useCallback, useEffect, useState } from "react";
 import Link from "next/link";
-import { Plus, Search, Snowflake } from "lucide-react";
+import { Leaf, Plus, Search, Snowflake } from "lucide-react";
 import { addDays, format, parseISO, startOfWeek } from "date-fns";
 import { apiUrl } from "@/lib/api";
 import { useToday } from "@/lib/use-today";
@@ -34,7 +34,7 @@ const groupBy = <T,>(items: T[], key: (item: T) => string) =>
 /** Action proposée dans l'encart « À consommer en priorité » : vérifier d'abord, cuisiner ensuite. */
 function priorityAction(state: Freshness, dateType: PantryLine["date_type"]) {
   if (state.expired && dateType === null) return { label: "Vérifier la date", recipe: false };
-  if (state.expired && dateType === "dlc") return { label: "Retirer du stock", recipe: false };
+  if (state.expired && dateType === "dlc") return { label: "Jeter", recipe: false };
   return { label: "Une recette avec", recipe: true };
 }
 
@@ -117,9 +117,14 @@ export default function GardeMangerPage() {
             {items === null ? (stockError ? "Stock indisponible" : "…") : `${inStock.length} aliment${inStock.length > 1 ? "s" : ""} en stock`}
           </span>
         </div>
-        <button type="button" onClick={() => setAdding(true)} aria-label="Ajouter un aliment" className="flex h-11 w-11 items-center justify-center rounded-full bg-primary-500 text-white active:scale-95">
-          <Plus size={20} strokeWidth={2.2} aria-hidden="true" />
-        </button>
+        <div className="flex items-center gap-2">
+          <Link href="/gaspillage" aria-label="Gaspillage" className="flex h-11 w-11 items-center justify-center rounded-full bg-white text-primary-500 dark:bg-gray-900 dark:text-primary-300">
+            <Leaf size={20} aria-hidden="true" />
+          </Link>
+          <button type="button" onClick={() => setAdding(true)} aria-label="Ajouter un aliment" className="flex h-11 w-11 items-center justify-center rounded-full bg-primary-500 text-white active:scale-95">
+            <Plus size={20} strokeWidth={2.2} aria-hidden="true" />
+          </button>
+        </div>
       </header>
 
       <div role="tablist" aria-label="Affichage" className="mt-5 flex gap-1 rounded-full bg-warm-200 p-1 dark:bg-gray-900">
