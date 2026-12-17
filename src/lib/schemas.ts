@@ -467,3 +467,18 @@ export const putAwaySchema = z.object({
   /** Identifiant du rangement, réutilisé quand l'application renvoie la même demande après une coupure */
   request_id: z.uuid({ error: "Identifiant de rangement invalide" }).optional(),
 });
+
+/* ---------- Pesées et progression ---------- */
+
+export const weightLogSchema = z.object({
+  date: isoDate,
+  weight: requiredNumber(weight),
+});
+
+export const progressQuerySchema = z.object({
+  today: isoDate.optional(),
+  weeks: z.preprocess(
+    (value) => (value === undefined || value === "" ? undefined : Number(value)),
+    z.number().int("Nombre de semaines invalide").min(4, "Entre 4 et 26 semaines").max(26, "Entre 4 et 26 semaines").default(8),
+  ),
+});
