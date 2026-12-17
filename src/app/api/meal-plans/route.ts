@@ -2,6 +2,8 @@ import { NextRequest, NextResponse } from "next/server";
 import type { PoolClient } from "pg";
 import { getPool, query } from "@/lib/db";
 import { syncPantryWithMeal } from "@/lib/pantry-sync";
+import { lockPrep } from "@/lib/meal-prep-server";
+import { EPSILON, portionsText } from "@/lib/meal-prep";
 import { getAuthUser, UNAUTHENTICATED_RESPONSE } from "@/lib/auth";
 import { parseJsonBody, parseQuery } from "@/lib/api-validation";
 import { dateRangeQuerySchema, idQuerySchema, mealPlanConsumeSchema, mealPlanCreateSchema } from "@/lib/schemas";
@@ -53,35 +55,113 @@ export async function GET(request: NextRequest) {
 }
 
 export async function POST(request: Request) {
+  const authUser = await getAuthUser(request);
+  if (!authUser) return NextResponse.json(UNAUTHENTICATED_RESPONSE, { status: 401 });
+  const userId = authUser.id;
+  const parsed = await parseJsonBody(request, mealPlanCreateSchema);
+  if (parsed.response) return parsed.response;
+  const { recipe_id, prep_id, date, meal_type, planned_portions, request_id, eaten } = parsed.data;
+
+  let client: PoolClient | undefined;
   try {
-    const authUser = await getAuthUser(request);
-    if (!authUser) return NextResponse.json(UNAUTHENTICATED_RESPONSE, { status: 401 });
-    const userId = authUser.id;
-    const parsed = await parseJsonBody(request, mealPlanCreateSchema);
-    if (parsed.response) return parsed.response;
-    const { recipe_id, date, meal_type, planned_portions } = parsed.data;
+    // Même ajout renvoyé après une coupure : le repas existe déjà
+    if (request_id) {
+      const replay = await query("SELECT id FROM meal_plans WHERE user_id = $1 AND request_id = $2", [userId, request_id]);
+      if (replay.rows[0]) return NextResponse.json((await mealById(replay.rows[0].id)), { status: 200 });
+    }
 
-    const { rows: planRows } = await query(
-      `INSERT INTO meal_plans (user_id, recipe_id, date, meal_type, planned_portions)
-       SELECT $1::integer, id, $3, $4, $5 FROM recipes WHERE id = $2 AND (is_public OR created_by = $1) RETURNING id`,
-      [userId, recipe_id, date, meal_type, planned_portions]
-    );
-    if (!planRows.length) return NextResponse.json({ error: "Recette introuvable" }, { status: 404 });
-    const planId = planRows[0].id;
-
-    const { rows } = await query(
-      `SELECT ${mealFields}
-       FROM meal_plans mp
-       JOIN recipes r ON mp.recipe_id = r.id
-       WHERE mp.id = $1`,
-      [planId]
-    );
-
-    return NextResponse.json(rows[0], { status: 201 });
+    let planId: number | undefined;
+    if (prep_id !== undefined) {
+      // Portion d'un plat déjà cuisiné : rien à retirer du garde-manger, valeurs figées à la cuisson
+      client = await (await getPool()).connect();
+      await client.query("BEGIN");
+      const prep = await lockPrep(client, userId, prep_id);
+      const refuse = async (status: number, error: string) => {
+        await client!.query("ROLLBACK");
+        return NextResponse.json({ error }, { status });
+      };
+      if (!prep || prep.remaining <= EPSILON) return refuse(404, "Plat introuvable");
+      if (date < prep.cooked_on) return refuse(400, "Ce plat n’était pas encore cuisiné ce jour-là.");
+      if (date > prep.use_by) return refuse(400, `Ce plat est à finir d’ici le ${prep.use_by.split("-").reverse().join("/")}.`);
+      if (planned_portions > prep.available + EPSILON) {
+        return refuse(409, prep.available > EPSILON
+          ? `Il reste ${portionsText(prep.available)} de ce plat à prévoir.`
+          : "Toutes les portions de ce plat sont déjà prévues.");
+      }
+      const { rows } = await client.query(
+        `INSERT INTO meal_plans (user_id, recipe_id, date, meal_type, planned_portions, consumed_portions, prep_id, request_id,
+                                 nutrition_per_portion, ingredients_per_portion)
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)
+         ON CONFLICT (user_id, request_id) WHERE request_id IS NOT NULL DO NOTHING RETURNING id`,
+        [userId, prep.recipe_id, date, meal_type, planned_portions, eaten ? planned_portions : 0, prep.id, request_id ?? null,
+          JSON.stringify(prep.nutrition_per_portion), JSON.stringify(prep.ingredients_per_portion)]
+      );
+      await client.query("COMMIT");
+      planId = rows[0]?.id;
+    } else {
+      const { rows: planRows } = await query(
+        `INSERT INTO meal_plans (user_id, recipe_id, date, meal_type, planned_portions, request_id)
+         SELECT $1::integer, id, $3, $4, $5, $6 FROM recipes WHERE id = $2 AND (is_public OR created_by = $1)
+         ON CONFLICT (user_id, request_id) WHERE request_id IS NOT NULL DO NOTHING RETURNING id`,
+        [userId, recipe_id, date, meal_type, planned_portions, request_id ?? null]
+      );
+      if (!planRows.length) {
+        const replay = request_id ? await query("SELECT id FROM meal_plans WHERE user_id = $1 AND request_id = $2", [userId, request_id]) : null;
+        if (!replay?.rows[0]) return NextResponse.json({ error: "Recette introuvable" }, { status: 404 });
+        return NextResponse.json(await mealById(replay.rows[0].id), { status: 200 });
+      }
+      planId = planRows[0].id;
+      // Recette ordinaire mangée tout de suite : comme « J'ai mangé » (garde-manger compris)
+      if (eaten) {
+        client = await (await getPool()).connect();
+        await client.query("BEGIN");
+        await consume(client, planId!, userId, planned_portions);
+        await client.query("COMMIT");
+      }
+    }
+    if (planId === undefined) {
+      // Envoi parallèle de la même demande : il a créé le repas
+      const replay = await query("SELECT id FROM meal_plans WHERE user_id = $1 AND request_id = $2", [userId, request_id]);
+      return NextResponse.json(await mealById(replay.rows[0].id), { status: 200 });
+    }
+    return NextResponse.json(await mealById(planId), { status: 201 });
   } catch (error) {
+    await client?.query("ROLLBACK").catch(() => undefined);
     console.error("POST /api/meal-plans error:", error);
     return NextResponse.json({ error: "Erreur lors de l'ajout du repas" }, { status: 500 });
+  } finally {
+    client?.release();
   }
+}
+
+async function mealById(id: number) {
+  const { rows } = await query(`SELECT ${mealFields} FROM meal_plans mp JOIN recipes r ON mp.recipe_id = r.id WHERE mp.id = $1`, [id]);
+  return rows[0];
+}
+
+/** Portions mangées d'un repas ordinaire : valeurs et ingrédients figés, garde-manger ajusté (transaction de l'appelant). */
+async function consume(client: PoolClient, id: number, userId: number, portions: number) {
+  const result = await client.query(
+    `UPDATE meal_plans mp SET consumed_portions = $3,
+      nutrition_per_portion = CASE WHEN $3::float8 = 0 THEN NULL ELSE
+        COALESCE(mp.nutrition_per_portion, jsonb_build_object(
+          'calories', r.calories / GREATEST(r.servings, 1),
+          'protein', r.protein / GREATEST(r.servings, 1),
+          'carbs', r.carbs / GREATEST(r.servings, 1),
+          'fat', r.fat / GREATEST(r.servings, 1)
+        )) END,
+      -- Ingrédients d'une portion, figés eux aussi : une correction reprend ce qui a été mangé ce jour-là
+      ingredients_per_portion = CASE WHEN $3::float8 = 0 THEN NULL ELSE
+        COALESCE(mp.ingredients_per_portion, (
+          SELECT COALESCE(jsonb_agg(jsonb_build_object('ingredient_id', ri.ingredient_id,
+                   'quantity', ri.quantity / GREATEST(r.servings, 1), 'unit', COALESCE(ri.unit, 'g')) ORDER BY ri.id), '[]'::jsonb)
+          FROM recipe_ingredients ri WHERE ri.recipe_id = r.id
+        )) END
+     FROM recipes r WHERE mp.recipe_id = r.id AND mp.id = $1 AND mp.user_id = $2`,
+    [id, userId, portions]
+  );
+  if (!result.rowCount) return null;
+  return syncPantryWithMeal(client, id, userId, portions);
 }
 
 /**
@@ -100,30 +180,26 @@ export async function PATCH(request: Request) {
 
     client = await (await getPool()).connect();
     await client.query("BEGIN");
-    const result = await client.query(
-      `UPDATE meal_plans mp SET consumed_portions = $3,
-        nutrition_per_portion = CASE WHEN $3::float8 = 0 THEN NULL ELSE
-          COALESCE(mp.nutrition_per_portion, jsonb_build_object(
-            'calories', r.calories / GREATEST(r.servings, 1),
-            'protein', r.protein / GREATEST(r.servings, 1),
-            'carbs', r.carbs / GREATEST(r.servings, 1),
-            'fat', r.fat / GREATEST(r.servings, 1)
-          )) END,
-        -- Ingrédients d'une portion, figés eux aussi : une correction reprend ce qui a été mangé ce jour-là
-        ingredients_per_portion = CASE WHEN $3::float8 = 0 THEN NULL ELSE
-          COALESCE(mp.ingredients_per_portion, (
-            SELECT COALESCE(jsonb_agg(jsonb_build_object('ingredient_id', ri.ingredient_id,
-                     'quantity', ri.quantity / GREATEST(r.servings, 1), 'unit', COALESCE(ri.unit, 'g')) ORDER BY ri.id), '[]'::jsonb)
-            FROM recipe_ingredients ri WHERE ri.recipe_id = r.id
-          )) END
-       FROM recipes r WHERE mp.recipe_id = r.id AND mp.id = $1 AND mp.user_id = $2`,
-      [id, user.id, portions]
+    const { rows: plans } = await client.query<{ prep_id: number | null; consumed_portions: number }>(
+      "SELECT prep_id, consumed_portions FROM meal_plans WHERE id = $1 AND user_id = $2", [id, user.id]
     );
-    if (!result.rowCount) {
+    if (!plans[0]) {
       await client.query("ROLLBACK");
       return NextResponse.json({ error: "Repas introuvable" }, { status: 404 });
     }
-    const pantry = await syncPantryWithMeal(client, id, user.id, portions);
+    let pantry: Awaited<ReturnType<typeof consume>> = { deducted: [], not_converted: [] };
+    if (plans[0].prep_id !== null) {
+      // Repas servi depuis un plat préparé : le garde-manger a été ajusté à la cuisson, seules les portions du plat comptent
+      const prep = await lockPrep(client, user.id, plans[0].prep_id);
+      const allowed = (prep?.remaining ?? 0) + Number(plans[0].consumed_portions);
+      if (portions > allowed + EPSILON) {
+        await client.query("ROLLBACK");
+        return NextResponse.json({ error: `Il ne reste que ${portionsText(allowed)} de ce plat.` }, { status: 409 });
+      }
+      await client.query("UPDATE meal_plans SET consumed_portions = $2 WHERE id = $1", [id, portions]);
+    } else {
+      pantry = await consume(client, id, user.id, portions);
+    }
     await client.query("COMMIT");
     return NextResponse.json({ success: true, pantry });
   } catch (error) {

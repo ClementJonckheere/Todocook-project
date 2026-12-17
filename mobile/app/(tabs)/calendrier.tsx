@@ -4,6 +4,7 @@ import { SafeAreaView } from "react-native-safe-area-context";
 import { useFocusEffect, useLocalSearchParams, useRouter } from "expo-router";
 import { Ionicons } from "@expo/vector-icons";
 import * as Haptics from "expo-haptics";
+import * as Crypto from "expo-crypto";
 import { addDays, addWeeks, format, parseISO, startOfWeek } from "date-fns";
 import { fr } from "date-fns/locale";
 import { apiRequest, apiUrl } from "../../src/lib/api";
@@ -13,6 +14,8 @@ import { pantryNotice } from "../../src/lib/pantry-notice";
 import { RecipeSheet } from "../../src/components/RecipeSheet";
 import { RecipeSearchSheet } from "../../src/components/home/RecipeSearchSheet";
 import { MealActionsSheet, type PlannedMeal } from "../../src/components/planning/MealActionsSheet";
+import { PrepSheet, UseByBadge } from "../../src/components/planning/PrepSheet";
+import { portionsText, prepSummary, type MealPrep, type PrepStorage } from "../../src/lib/meal-prep";
 import { Toast, type ToastAction } from "../../src/components/ui/Toast";
 import { colors } from "../../src/theme/colors";
 import { fonts, numeric } from "../../src/theme/typography";
@@ -42,6 +45,8 @@ export default function PlanningScreen() {
   const [recipe, setRecipe] = useState<{ id: number; portions: number } | null>(null);
   const [searchOpen, setSearchOpen] = useState(false);
   const dismissToast = useCallback(() => setToast(null), []);
+  const [preps, setPreps] = useState<MealPrep[] | null>(null);
+  const [prepOpen, setPrepOpen] = useState<number | null>(null);
 
   // Repas ouvert depuis le journal (?jour=AAAA-MM-JJ&repas=id) : sa semaine, son jour, puis sa fiche.
   // Ajustement pendant le rendu (et non dans un effet) quand la demande change.
@@ -81,6 +86,10 @@ export default function PlanningScreen() {
       .then((res) => (res.ok ? res.json() : []))
       .then((items) => { if (active) setToBuy({ week: weekStart, count: Array.isArray(items) ? items.length : 0 }); })
       .catch(() => undefined);
+    apiRequest(apiUrl("/api/meal-preps"))
+      .then((res) => (res.ok ? res.json() : null))
+      .then((list) => { if (active) setPreps(Array.isArray(list) ? list : null); })
+      .catch(() => { if (active) setPreps(null); });
     return () => { active = false; };
   }, [weekStart, weekEnd, revision, today]);
 
@@ -115,18 +124,53 @@ export default function PlanningScreen() {
         setToast(portions > 0
           ? {
               message: `${portionsLabel(portions)} ${portions > 1 ? "enregistrées" : "enregistrée"}`,
-              detail: pantryNotice(portions, result.pantry) || undefined,
+              detail: (!meal.prep_id && pantryNotice(portions, result.pantry)) || undefined,
               actions: [
                 { label: "Modifier", onPress: () => setActionsMeal({ ...meal, consumed_portions: portions }) },
                 { label: "Annuler", onPress: () => savePortions({ ...meal, consumed_portions: portions }, 0, false) },
               ],
             }
-          : { message: "Repas marqué comme non mangé", detail: pantryNotice(0, result.pantry) || undefined, actions: [] });
+          : { message: "Repas marqué comme non mangé", detail: (!meal.prep_id && pantryNotice(0, result.pantry)) || undefined, actions: [] });
       }
       reload();
     } catch {
       setOptimistic((current) => ({ ...current, [meal.id]: previous }));
       setToast({ message: "Le repas n'a pas pu être enregistré. Réessayez.", actions: [] });
+    }
+  };
+
+  /** « J'ai cuisiné plus » : identifiant gardé tant que la demande n'a pas abouti (renvoi après coupure sans doublon) */
+  const [cookRequest, setCookRequest] = useState<{ key: string; id: string } | null>(null);
+  const cookMore = async (meal: PlannedMeal, portions: number, storage: PrepStorage) => {
+    setActionsMeal(null);
+    const key = `${meal.id}:${portions}:${storage}`;
+    const requestId = cookRequest?.key === key ? cookRequest.id : Crypto.randomUUID();
+    setCookRequest({ key, id: requestId });
+    try {
+      const res = await apiRequest(apiUrl("/api/meal-preps"), {
+        method: "POST",
+        body: JSON.stringify({ request_id: requestId, meal_plan_id: meal.id, portions, storage }),
+      });
+      const body = await res.json().catch(() => null);
+      if (!res.ok) {
+        setToast({ message: body?.error ?? "Le plat n’a pas pu être enregistré. Réessayez.", actions: res.status >= 500 ? [{ label: "Réessayer", onPress: () => cookMore(meal, portions, storage) }] : [] });
+        if (res.status < 500) setCookRequest(null);
+        return;
+      }
+      setCookRequest(null);
+      Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success).catch(() => undefined);
+      const kept = body.prep.remaining;
+      setToast({
+        message: `${portionsText(kept)} ${kept > 1 ? "gardées" : "gardée"} ${storage === "congelateur" ? "au congélateur" : "au frais"}`,
+        detail: pantryNotice(portions, body.pantry) || undefined,
+        actions: [{ label: "Annuler", onPress: async () => {
+          await apiRequest(apiUrl(`/api/meal-preps?id=${body.prep.id}`), { method: "DELETE" }).catch(() => null);
+          reload();
+        } }],
+      });
+      reload();
+    } catch {
+      setToast({ message: "Pas de connexion : le plat n’a pas été enregistré.", actions: [{ label: "Réessayer", onPress: () => cookMore(meal, portions, storage) }] });
     }
   };
 
@@ -206,7 +250,7 @@ export default function PlanningScreen() {
                   <Pressable style={{ flex: 1, gap: 2 }} onPress={() => setRecipe({ id: meal.recipe_id, portions })} accessibilityRole="button">
                     <Text style={s.mealType}>{MEAL_LABELS[meal.meal_type] ?? meal.meal_type}</Text>
                     <Text style={s.mealName} numberOfLines={2}>{meal.recipe_name}</Text>
-                    <Text style={[s.mealMeta, numeric]}>{portionsLabel(portions)} · {kcal(meal.calories * portions)} kcal</Text>
+                    <Text style={[s.mealMeta, numeric]}>{portionsLabel(portions)} · {kcal(meal.calories * portions)} kcal{meal.prep_id ? " · déjà cuisiné" : ""}</Text>
                   </Pressable>
                   {eaten ? (
                     <View style={s.eaten}><Ionicons name="checkmark" size={16} color={colors.primary[500]} /><Text style={s.eatenText}>Mangé</Text></View>
@@ -237,6 +281,23 @@ export default function PlanningScreen() {
           </View>
         </View>
 
+        {preps && preps.length > 0 && (
+          <View style={{ gap: 12 }}>
+            <Text style={s.sectionTitle} accessibilityRole="header">Déjà cuisiné</Text>
+            {preps.map((prep) => (
+              <Pressable key={prep.id} onPress={() => setPrepOpen(prep.id)} accessibilityRole="button" style={({ pressed }) => [s.prepCard, pressed && { opacity: 0.85 }]}>
+                <View style={s.prepIcon}><Ionicons name="restaurant-outline" size={20} color={colors.primary[700]} /></View>
+                <View style={{ flex: 1, gap: 4 }}>
+                  <Text style={s.mealName} numberOfLines={2}>{prep.recipe_name}</Text>
+                  <Text style={s.mealMeta}>{prepSummary(prep)}</Text>
+                  <UseByBadge prep={prep} today={today} />
+                </View>
+                <Ionicons name="chevron-forward" size={18} color={colors.muted} />
+              </Pressable>
+            ))}
+          </View>
+        )}
+
         <View style={s.summary}>
           <View style={s.summaryRow}>
             <Text style={s.summaryTitle}>Semaine du {format(parseISO(weekStart), "d MMM", { locale: fr })}</Text>
@@ -261,6 +322,14 @@ export default function PlanningScreen() {
         onOpenRecipe={(meal) => { setActionsMeal(null); setRecipe({ id: meal.recipe_id, portions: meal.consumed_portions || meal.planned_portions }); }}
         onSavePortions={(meal, portions) => { setActionsMeal(null); savePortions(meal, portions); }}
         onRemove={removeMeal}
+        onCookMore={cookMore}
+      />
+      <PrepSheet
+        prep={preps?.find((prep) => prep.id === prepOpen) ?? null}
+        today={today}
+        initialDay={selected}
+        onClose={() => setPrepOpen(null)}
+        onDone={(message) => { setPrepOpen(null); setToast({ message, actions: [] }); reload(); }}
       />
       <RecipeSheet recipeId={recipe?.id ?? null} portions={recipe?.portions} onClose={() => setRecipe(null)} />
       <RecipeSearchSheet open={searchOpen} today={today} days={days} initialDay={selected} onClose={() => setSearchOpen(false)}
@@ -290,6 +359,8 @@ const s = StyleSheet.create({
   muted: { fontFamily: fonts.regular, fontSize: 13, color: colors.muted },
   empty: { backgroundColor: colors.white, borderRadius: 20, padding: 20, alignItems: "center" },
   mealCard: { flexDirection: "row", alignItems: "center", gap: 12, backgroundColor: colors.white, borderRadius: 20, padding: 14 },
+  prepCard: { flexDirection: "row", alignItems: "center", gap: 14, backgroundColor: colors.white, borderRadius: 20, padding: 14 },
+  prepIcon: { width: 40, height: 40, borderRadius: 20, backgroundColor: colors.primary[100], alignItems: "center", justifyContent: "center" },
   mealHighlight: { borderWidth: 2, borderColor: colors.primary[500] },
   mealType: { fontFamily: fonts.semibold, fontSize: 12, color: colors.primary[700] },
   mealName: { fontFamily: fonts.semibold, fontSize: 15, color: colors.ink },

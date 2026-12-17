@@ -316,10 +316,19 @@ export const importSchema = z.object({
 const portions = (max: number) => z.number().min(0).max(max, `${max} portions maximum`);
 
 export const mealPlanCreateSchema = z.object({
-  recipe_id: id,
+  /** Recette à cuisiner, ou plat déjà préparé dont on sert des portions (prep_id) */
+  recipe_id: id.optional(),
+  prep_id: id.optional(),
   date: isoDate,
   meal_type: mealType.default("dejeuner"),
   planned_portions: optionalNumber(portions(100).positive("Portion prévue invalide")).transform((value) => value ?? 1),
+  /** Identifiant de l'ajout : renvoyé après une coupure, il ne crée pas un second repas */
+  request_id: z.uuid("Identifiant de requête invalide").optional(),
+  /** Repas déjà mangé (« J'en mange une » depuis un plat préparé) */
+  eaten: z.boolean().optional(),
+}).refine((data) => (data.recipe_id === undefined) !== (data.prep_id === undefined), {
+  message: "Indiquez une recette ou un plat préparé.",
+  path: ["recipe_id"],
 });
 
 export const mealPlanConsumeSchema = z.object({
@@ -482,3 +491,26 @@ export const progressQuerySchema = z.object({
     z.number().int("Nombre de semaines invalide").min(4, "Entre 4 et 26 semaines").max(26, "Entre 4 et 26 semaines").default(8),
   ),
 });
+
+/* ---------- Plats cuisinés en avance ---------- */
+
+export const prepStorage = z.enum(["frais", "congelateur"], { error: "Conservation invalide" });
+
+/** « J'ai cuisiné N portions » depuis un repas du planning : le reste est gardé pour plus tard. */
+export const mealPrepCreateSchema = z.object({
+  request_id: z.uuid("Identifiant de requête invalide"),
+  meal_plan_id: id,
+  portions: requiredNumber(z.number().positive("Nombre de portions invalide").max(100, "100 portions maximum")),
+  storage: prepStorage.default("frais"),
+});
+
+export const mealPrepUpdateSchema = z.object({
+  id,
+  action: z.enum(["freeze", "thaw", "discard"], { error: "Action invalide" }),
+  /** Portions jetées (par défaut : toutes les portions libres) */
+  portions: optionalNumber(z.number().positive("Nombre de portions invalide").max(100)),
+  /** Date locale du client */
+  today: isoDate.optional(),
+});
+
+export const mealPrepQuerySchema = z.object({ today: isoDate.optional() });

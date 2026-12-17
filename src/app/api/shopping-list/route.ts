@@ -41,6 +41,8 @@ export async function GET(request: NextRequest) {
        JOIN ingredients i ON ri.ingredient_id = i.id
        WHERE mp.user_id = $1 AND mp.date BETWEEN $2 AND $3
          AND mp.planned_portions > mp.consumed_portions
+         -- Portion d'un plat déjà cuisiné : rien à acheter
+         AND mp.prep_id IS NULL
        GROUP BY i.id, COALESCE(ri.unit, 'g'), mp.date
        ORDER BY i.category, i.name, mp.date`,
       [userId, startDate, endDate]
