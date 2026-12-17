@@ -14,6 +14,7 @@ import { CalorieRing } from "../../src/components/home/CalorieRing";
 import { TonightCard, type DinnerPlan } from "../../src/components/home/TonightCard";
 import { RecipeSearchSheet } from "../../src/components/home/RecipeSearchSheet";
 import { RecipeSheet } from "../../src/components/RecipeSheet";
+import { EatNowSheet } from "../../src/components/home/EatNowSheet";
 import { colors } from "../../src/theme/colors";
 import { fonts, numeric } from "../../src/theme/typography";
 import { TAB_BAR_SPACE } from "../../src/theme/layout";
@@ -56,6 +57,7 @@ export default function HomeScreen() {
   const reload = useCallback(() => setRevision((n) => n + 1), []);
   const [refreshing, setRefreshing] = useState(false);
   const [searchOpen, setSearchOpen] = useState(false);
+  const [eatNowOpen, setEatNowOpen] = useState(false);
   const [recipe, setRecipe] = useState<{ id: number; portions: number } | null>(null);
   const [notice, setNotice] = useState("");
 
@@ -134,6 +136,15 @@ export default function HomeScreen() {
           goals={{ calories: user?.daily_calorie_goal || 2000, protein: user?.daily_protein_goal || 50, carbs: user?.daily_carbs_goal || 250, fat: user?.daily_fat_goal || 70 }}
         />
 
+        <Pressable onPress={() => { setNotice(""); setEatNowOpen(true); }} accessibilityRole="button" style={({ pressed }) => [s.eatNow, pressed && { transform: [{ scale: 0.98 }] }]}>
+          <Ionicons name="restaurant" size={22} color={colors.white} />
+          <View style={{ flex: 1 }}>
+            <Text style={s.eatNowTitle}>Que puis-je manger maintenant ?</Text>
+            <Text style={s.eatNowMeta}>Selon votre journée et votre garde-manger</Text>
+          </View>
+          <Ionicons name="chevron-forward" size={18} color={colors.white} />
+        </Pressable>
+
         <View style={s.section}>
           <Text style={s.sectionTitle} accessibilityRole="header">Ce soir</Text>
           {plansFailed ? (
@@ -199,6 +210,8 @@ export default function HomeScreen() {
       </ScrollView>
 
       <RecipeSearchSheet open={searchOpen} today={today} onClose={() => setSearchOpen(false)} onPlanned={(message) => { setNotice(message); reload(); }} />
+      <EatNowSheet open={eatNowOpen} today={today} onClose={() => setEatNowOpen(false)} onAdded={(message) => { setNotice(message); reload(); }}
+        onOpenRecipe={(id, portions) => setRecipe({ id, portions })} onMoreIdeas={() => router.push("/suggestions-recettes")} />
       <RecipeSheet recipeId={recipe?.id ?? null} portions={recipe?.portions} onClose={() => setRecipe(null)} />
     </SafeAreaView>
   );
@@ -257,6 +270,9 @@ function Unavailable({ text, onRetry, retrying }: { text: string; onRetry: () =>
 }
 
 const s = StyleSheet.create({
+  eatNow: { flexDirection: "row", alignItems: "center", gap: 12, minHeight: 60, borderRadius: 20, backgroundColor: colors.primary[500], paddingHorizontal: 16, paddingVertical: 12 },
+  eatNowTitle: { fontFamily: fonts.semibold, fontSize: 15, color: colors.white },
+  eatNowMeta: { fontFamily: fonts.regular, fontSize: 13, color: colors.white, opacity: 0.9 },
   unavailable: { flexDirection: "row", alignItems: "center", gap: 12, borderRadius: 20, backgroundColor: colors.white, paddingHorizontal: 16, paddingVertical: 14 },
   unavailableText: { flex: 1, fontFamily: fonts.regular, fontSize: 14, color: colors.muted },
   unavailableButton: { height: 40, borderRadius: 999, backgroundColor: colors.primary[100], paddingHorizontal: 16, justifyContent: "center" },

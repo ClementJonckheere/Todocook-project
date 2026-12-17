@@ -33,14 +33,18 @@ const SHORT_LABELS: Record<MealType, string> = {
  * boutons ±10 g, repas, « Pris dans mon garde-manger » si le produit est en stock.
  * Un produit vendu en ml (boisson, valeurs pour 100 ml) se saisit en ml : « J'ai bu 200 ml ».
  */
-export function ScanJournalForm({ product, day, nutritionComplete, onDone }: {
+export function ScanJournalForm({ product, day, nutritionComplete, onDone, initialAmount, initialMeal }: {
   product: { id: number; name: string; calories: number | null; package_unit?: string | null };
   day: string;
   nutritionComplete: boolean;
   onDone: (message: string) => void;
+  /** Quantité proposée (« Que puis-je manger maintenant ? ») */
+  initialAmount?: number;
+  /** Repas proposé ; sinon, celui de l'heure */
+  initialMeal?: MealType;
 }) {
-  const [gramsText, setGramsText] = useState("");
-  const [meal, setMeal] = useState<MealType>(() => mealForHour(new Date().getHours()));
+  const [gramsText, setGramsText] = useState(initialAmount ? String(initialAmount) : "");
+  const [meal, setMeal] = useState<MealType>(() => initialMeal ?? mealForHour(new Date().getHours()));
   const { check, retry } = usePantryStock(product.id, nutritionComplete);
   const stock = check.status === "ready" ? check.line : null;
   const [fromPantry, setFromPantry] = useState(true);
