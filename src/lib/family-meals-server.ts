@@ -193,7 +193,9 @@ export interface ServeResult {
  * préparé. Le même identifiant de demande renvoyé après une coupure ne sert pas deux fois.
  */
 export async function serveFamilyMeal(
-  client: PoolClient, userId: number, data: Omit<z.infer<typeof familyMealServeSchema>, "today"> & { today: string }
+  client: PoolClient, userId: number, data: Omit<z.infer<typeof familyMealServeSchema>, "today"> & { today: string },
+  /** « J'ai mangé » d'un convive : un repas déjà servi entre-temps (autre membre au même moment) convient */
+  alreadyServedOk = false
 ): Promise<ServeResult> {
   const { meal } = await lockMeal(client, userId, data.id);
   const { rows: diners } = await client.query<{ id: number; planned_portions: number; pantry_deducted: DeductionMap }>(
@@ -210,6 +212,7 @@ export async function serveFamilyMeal(
   if (meal.prep_id !== null) {
     // Même demande renvoyée après une coupure : déjà servi par elle
     if (previous?.id === meal.prep_id) return { status: 200, prepId: meal.prep_id, total, kept: round2(Number(previous.portions) - total), pantry: empty };
+    if (alreadyServedOk) return { status: 200, prepId: meal.prep_id, total, kept: 0, pantry: empty };
     throw new FamilyRefusal(409, "Ce repas a déjà été servi.");
   }
   if (previous) throw new FamilyRefusal(409, "Cette demande a déjà servi pour un autre repas : réessayez.");
@@ -247,7 +250,7 @@ export async function serveFamilyMeal(
        ingredients_per_portion = $4, pantry_deducted = '{}'::jsonb WHERE family_meal_id = $1`,
     [meal.id, prepId, JSON.stringify(nutrition), JSON.stringify(lines)]
   );
-  await client.query("UPDATE family_meals SET prep_id = $2 WHERE id = $1", [meal.id, prepId]);
+  await client.query("UPDATE family_meals SET prep_id = $2, served_others = $3 WHERE id = $1", [meal.id, prepId, others]);
   return { status: 201, prepId, total, kept: round2(cooked - total), pantry: { deducted: changes, not_converted: notConverted } };
 }
 
@@ -266,12 +269,19 @@ export async function unserveFamilyMeal(client: PoolClient, userId: number, id: 
        OR EXISTS (SELECT 1 FROM meal_plans WHERE prep_id = p.id AND family_meal_id IS DISTINCT FROM $2))`, [meal.prep_id, meal.id]
   );
   if (rows.length) throw new FamilyRefusal(409, "Des portions de ce plat ont déjà été prévues ou jetées : le service ne peut plus être annulé.");
+  // Un convive a supprimé son compte depuis le service : ses portions ont été mangées, elles ne reviennent pas au stock
+  const { rows: gone } = await client.query(
+    `SELECT 1 FROM meal_preps p JOIN family_meals f ON f.prep_id = p.id
+     WHERE p.id = $1 AND p.departed_portions > COALESCE(f.served_others, p.departed_portions) + 0.001`, [meal.prep_id]
+  );
+  if (gone.length) throw new FamilyRefusal(409, "Un convive a supprimé son compte depuis le service : le service ne peut plus être annulé.");
   const notRestored = await restorePantry(client, prep.pantry_deducted, userId);
   await client.query(
     `UPDATE meal_plans SET prep_id = NULL, consumed_portions = 0, nutrition_per_portion = NULL, ingredients_per_portion = NULL,
        pantry_deducted = '{}'::jsonb WHERE family_meal_id = $1`, [meal.id]
   );
   await client.query("DELETE FROM meal_preps WHERE id = $1", [meal.prep_id]);
+  await client.query("UPDATE family_meals SET served_others = NULL WHERE id = $1", [meal.id]);
   return { not_restored: notRestored };
 }
 

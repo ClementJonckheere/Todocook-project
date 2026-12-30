@@ -17,9 +17,12 @@ export async function GET(_: Request, { params }: { params: Promise<{ id: string
     const recipeId = parseRecipeId((await params).id);
     if (!recipeId) return NextResponse.json(RECIPE_NOT_FOUND, { status: 404 });
 
-    // Recette publique ou créée par l'utilisateur ; les recettes privées des autres restent introuvables
+    // Recette publique, créée par l'utilisateur ou partagée avec son foyer ; les recettes privées des autres
+    // restent introuvables. Exception : la recette d'un repas du foyer (copie figée quand son auteur a cessé
+    // de la partager) reste lisible par les membres de ce foyer.
     const { rows: recipeRows } = await query(
-      "SELECT * FROM recipes WHERE id = $1 AND (is_public OR created_by = $2 OR shared_household_id = home_of($2))",
+      `SELECT * FROM recipes r WHERE id = $1 AND (is_public OR created_by = $2 OR shared_household_id = home_of($2)
+         OR EXISTS (SELECT 1 FROM family_meals f WHERE f.recipe_id = r.id AND f.household_id = home_of($2)))`,
       [recipeId, userId]
     );
     if (recipeRows.length === 0) {

@@ -6,6 +6,8 @@ import * as plans from "@/app/api/meal-plans/route";
 import * as dishes from "@/app/api/meal-preps/route";
 import * as family from "@/app/api/family-meals/route";
 import * as serve from "@/app/api/family-meals/serve/route";
+import * as account from "@/app/api/account/route";
+import * as recipeRoute from "@/app/api/recipes/[id]/route";
 
 const day = "2026-11-04";
 const range = { startDate: "2026-11-02", endDate: "2026-11-08" };
@@ -164,5 +166,36 @@ describeDb("Repas du foyer", () => {
     expect(after.recipe_name).toBe(own.name);
     const rows = await get(plans.GET, a, range);
     expect(rows.find((row: { family_meal_id: number }) => row.family_meal_id === meal.id).recipe_id).toBe(after.recipe_id);
+    // La copie figée reste lisible par les membres (« Voir la recette »), l'originale redevient privée
+    const read = (u: TestUser, id: number) => call(recipeRoute.GET, "/x", { token: u.token, params: { id } });
+    expect((await read(a, after.recipe_id)).status).toBe(200);
+    expect((await read(a, own.id)).status).toBe(404);
+    expect((await read(await createUser("fam6x"), after.recipe_id)).status).toBe(404);
+  });
+
+  it("deux « J’ai mangé » simultanés : le repas est servi une fois et aucun ne reçoit d’erreur", async () => {
+    const { a, b, plan } = await setup("fam7");
+    await plan();
+    const mineA = (await get(plans.GET, a, range))[0], mineB = (await get(plans.GET, b, range))[0];
+    const results = await Promise.all([
+      send(plans.PATCH, a, { id: mineA.id, portions: 1, today: day }, "PATCH"),
+      send(plans.PATCH, b, { id: mineB.id, portions: 1, today: day }, "PATCH"),
+    ]);
+    expect(results.map((r) => r.status)).toEqual([200, 200]);
+    expect(await stockOf(a)).toBe(550);
+    const [{ n }] = (await query<{ n: number }>("SELECT COUNT(*)::int AS n FROM meal_preps WHERE user_id = ANY($1)", [[a.id, b.id]])).rows;
+    expect(n).toBe(1);
+  });
+
+  it("n’annule pas le service quand un convive a supprimé son compte depuis", async () => {
+    const { a, b, plan } = await setup("fam8");
+    const meal = (await plan()).body;
+    expect((await send(serve.POST, a, { id: meal.id, request_id: randomUUID(), today: day })).status).toBe(201);
+    expect(await stockOf(a)).toBe(550);
+    expect((await send(account.DELETE, b, { password: b.password, confirmation: "SUPPRIMER" }, "DELETE")).status).toBe(200);
+    const refused = await remove(serve.DELETE, a, meal.id);
+    expect(refused.status).toBe(409);
+    expect(refused.body.error).toMatch(/supprimé son compte/);
+    expect(await stockOf(a)).toBe(550);
   });
 });

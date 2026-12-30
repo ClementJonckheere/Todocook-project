@@ -202,7 +202,7 @@ export async function PATCH(request: Request) {
         return NextResponse.json({ success: true, pantry });
       }
       // Le premier « J'ai mangé » sert tout le repas : ingrédients retirés une seule fois pour tous
-      const served = await serveFamilyMeal(client, user.id, { id: plans[0].family_meal_id, request_id: crypto.randomUUID(), storage: "frais", today });
+      const served = await serveFamilyMeal(client, user.id, { id: plans[0].family_meal_id, request_id: crypto.randomUUID(), storage: "frais", today }, true);
       plans[0].prep_id = served.prepId;
       pantry = served.pantry;
     }
