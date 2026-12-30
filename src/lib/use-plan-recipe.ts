@@ -31,13 +31,13 @@ export function usePlanRecipe() {
   };
 }
 
-type FamilyPlan = RecipePlan & { members: { id: number; portions: number }[]; profiles: { id: number; portions: number }[]; guests: number };
+type FamilyPlan = RecipePlan & { home: number; members: { id: number; portions: number }[]; profiles: { id: number; portions: number }[]; guests: number };
 
 /** Repas du foyer : même protection contre le doublon après une réponse perdue. Renvoie le repas créé. */
 export function usePlanFamilyMeal() {
   const pending = useRef<PendingRequest | null>(null);
-  return async ({ recipe_id, date, meal_type, members, profiles, guests }: Omit<FamilyPlan, "planned_portions">) => {
-    const payload = { recipe_id, date, meal_type, members, profiles, guests };
+  return async ({ home, recipe_id, date, meal_type, members, profiles, guests }: Omit<FamilyPlan, "planned_portions">) => {
+    const payload = { home, recipe_id, date, meal_type, members, profiles, guests };
     const key = JSON.stringify(payload);
     const scope = "family:" + key;
     const saved = readUnsure(scope);

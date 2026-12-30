@@ -74,6 +74,15 @@ async function freezeOtherPlans(db: PoolClient, user: number, home: number, reci
        AND (r.created_by=$1 OR m.user_id=$1) AND ($3::int IS NULL OR r.id=$3)`, [user, home, recipe ?? null]);
 }
 
+// Un départ, une suppression de compte ou de profil peut retirer le dernier convive.
+// Le service conserve son historique, même si les participants ont tous quitté le foyer.
+async function removeEmptyMeals(db: PoolClient, home: number) {
+  await db.query(
+    `DELETE FROM family_meals f WHERE household_id=$1 AND prep_id IS NULL AND guests=0
+       AND NOT EXISTS (SELECT 1 FROM meal_plans WHERE family_meal_id=f.id)
+       AND NOT EXISTS (SELECT 1 FROM family_meal_profiles WHERE family_meal_id=f.id)`, [home]);
+}
+
 // Changer de foyer n'emporte ni les achats communs ni les recettes des autres.
 async function detach(db: PoolClient, user: number, home: number) {
   await freezeOtherPlans(db, user, home);
@@ -84,6 +93,7 @@ async function detach(db: PoolClient, user: number, home: number) {
   await db.query(
     `UPDATE meal_plans mp SET family_meal_id=NULL FROM family_meals f
      WHERE mp.family_meal_id=f.id AND f.household_id=$2 AND mp.user_id=$1`, [user, home]);
+  await removeEmptyMeals(db, home);
   await db.query("DELETE FROM household_members WHERE user_id=$1 AND household_id=$2", [user, home]);
   await db.query("DELETE FROM household_invitations WHERE creator_id=$1", [user]);
   await db.query("UPDATE recipes SET shared_household_id=NULL WHERE created_by=$1 AND shared_household_id=$2", [user, home]);
@@ -118,6 +128,8 @@ export async function beforeAccountDeletion(db: PoolClient, user: number) {
   await db.query(`UPDATE meal_preps p SET departed_portions=departed_portions+e.n
     FROM (SELECT prep_id, SUM(consumed_portions) n FROM meal_plans WHERE user_id=$1 AND prep_id IS NOT NULL GROUP BY prep_id) e
     WHERE p.id=e.prep_id`, [user]);
+  await db.query("DELETE FROM meal_plans WHERE user_id=$1 AND family_meal_id IS NOT NULL AND prep_id IS NULL", [user]);
+  await removeEmptyMeals(db, id);
   if (home.members.length === 1) await db.query("DELETE FROM households WHERE id=$1", [id]);
   else if (home.members.find(m => m.id === user)?.role === "owner") {
     await transfer(db, id, home.members.find(m => m.id !== user)!.id);
@@ -211,10 +223,12 @@ export async function changeHome(db: PoolClient, user: number, cmd: z.infer<type
       break;
     case "removeProfile":
       if (!(await db.query("DELETE FROM household_profiles WHERE household_id=$1 AND id=$2", [id, cmd.id])).rowCount) throw changed();
+      await removeEmptyMeals(db, id);
       break;
     case "dissolve":
       for (const member of home.members) if (member.id !== user) await leave(db, member.id, id);
       await db.query("DELETE FROM household_profiles WHERE household_id=$1", [id]);
+      await removeEmptyMeals(db, id);
       await db.query("DELETE FROM household_invitations WHERE household_id=$1", [id]);
       await db.query("UPDATE recipes SET shared_household_id=NULL WHERE shared_household_id=$1", [id]);
       await db.query("UPDATE households SET name='Mon foyer' WHERE id=$1", [id]);

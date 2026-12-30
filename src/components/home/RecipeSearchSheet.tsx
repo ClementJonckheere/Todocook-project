@@ -57,23 +57,25 @@ export function RecipeSearchSheet({ open, today, days: dayOptions, initialDay, o
   const planRecipe = usePlanRecipe();
   const planFamily = usePlanFamilyMeal();
   const { user } = useAuth();
-  // Foyer (convives possibles) : sans lui, le repas reste personnel
-  const [home, setHome] = useState<Household | null>(null);
+  // Distinguer une liste en chargement, une erreur et un vrai foyer individuel.
+  const [home, setHome] = useState<Household | null>();
+  const [attempt, setAttempt] = useState(0);
+  const [personalOnly, setPersonalOnly] = useState(false);
   // Convives choisis ; par défaut tout le foyer
   const [chosen, setDiners] = useState<Diners | null>(null);
   const diners = chosen ?? (home ? everyone(home) : null);
   useEffect(() => {
     if (!open) return;
     const controller = new AbortController();
-    fetch(apiUrl("/api/household"), { signal: controller.signal })
+    fetch(apiUrl("/api/household"), { signal: AbortSignal.any([controller.signal, AbortSignal.timeout(12000)]) })
       .then((res) => (res.ok ? res.json() : null))
       .then((data) => { if (!controller.signal.aborted) setHome(data?.home ?? null); })
       .catch(() => { if (!controller.signal.aborted) setHome(null); });
     return () => controller.abort();
-  }, [open]);
+  }, [open, attempt]);
   const family = isFamily(home) && diners !== null;
   const solo = !family || (diners!.members.length === 1 && diners!.members[0].id === user?.id && !diners!.profiles.length && diners!.guests === 0);
-  const ready = family ? totalPortions(diners!) > 0 : valid;
+  const ready = family ? totalPortions(diners!) > 0 && totalPortions(diners!) <= 100 : (!!home || personalOnly) && valid;
   const [summary, setSummary] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
@@ -98,6 +100,9 @@ export function RecipeSearchSheet({ open, today, days: dayOptions, initialDay, o
   const close = () => {
     if (busy) return;
     setSelected(null);
+    setHome(undefined);
+    setPersonalOnly(false);
+    setDiners(null);
     setSummary("");
     setError("");
     onClose();
@@ -125,7 +130,7 @@ export function RecipeSearchSheet({ open, today, days: dayOptions, initialDay, o
         await planRecipe({ recipe_id: selected.id, date: day, meal_type: meal, planned_portions: planned });
         message = `« ${selected.name} » prévu ${when} · ${planned.toLocaleString("fr-FR")} portion${planned > 1 ? "s" : ""}`;
       } else {
-        const created: FamilyMeal = await planFamily({ recipe_id: selected.id, date: day, meal_type: meal, ...diners! });
+        const created: FamilyMeal = await planFamily({ home: home!.id, recipe_id: selected.id, date: day, meal_type: meal, ...diners! });
         const total = totalPortions(created);
         message = `« ${selected.name} » prévu ${when} pour le foyer · ${total.toLocaleString("fr-FR")} portion${total > 1 ? "s" : ""} (${dinersText(created)})`;
       }
@@ -211,12 +216,22 @@ export function RecipeSearchSheet({ open, today, days: dayOptions, initialDay, o
               ))}
             </div>
           </div>
-          {family ? (
+          {home === undefined ? (
+            <p role="status">Chargement des convives…</p>
+          ) : !home && !personalOnly ? (
+            <div role="alert" className="rounded-xl bg-amber-100 p-3 text-sm text-amber-950">
+              <p>Impossible de charger les convives du foyer.</p>
+              <div className="flex flex-wrap gap-4 font-semibold underline">
+                <button type="button" className="min-h-11" onClick={() => { setHome(undefined); setAttempt(n => n + 1); }}>Réessayer</button>
+                <button type="button" className="min-h-11" onClick={() => setPersonalOnly(true)}>Prévoir pour moi seul</button>
+              </div>
+            </div>
+          ) : family ? (
             <DinersPicker home={home!} me={user?.id} value={diners!} onChange={setDiners} disabled={busy} />
           ) : (
             <>
               <label className="flex items-center justify-between gap-2 text-sm font-semibold">
-                Portions prévues
+                {personalOnly ? "Portions pour moi seul" : "Portions prévues"}
                 <input inputMode="decimal" value={portions} disabled={busy} aria-invalid={!valid}
                   onChange={(event) => setPortions(event.target.value)}
                   className="h-11 w-24 rounded-xl border bg-transparent px-3 text-base" />

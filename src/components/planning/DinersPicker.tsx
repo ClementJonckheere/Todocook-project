@@ -74,7 +74,7 @@ export function DinersPicker({ home, me, value, onChange, disabled }: {
         </li>
       </ul>
       <p className="text-sm text-muted dark:text-gray-400" aria-live="polite">
-        {total > 0 ? `${portionsText(total)} au total` : "Choisissez au moins un convive."}
+        {total > 100 ? "100 portions maximum pour un repas." : total > 0 ? `${portionsText(total)} au total` : "Choisissez au moins un convive."}
       </p>
     </fieldset>
   );

@@ -59,7 +59,7 @@ export function FamilyMealSheet({ meal, home, me, canEat, busy, onClose, onOpenR
           {!served && current.mode === "edit" && home && diners && (
             <div className={panel}>
               <DinersPicker home={home} me={me} value={diners} onChange={(value) => patch({ diners: value })} disabled={busy} />
-              <button type="button" disabled={busy || totalPortions(diners) <= 0} onClick={() => onSaveDiners(meal, diners)} className={primary}>
+              <button type="button" disabled={busy || totalPortions(diners) <= 0 || totalPortions(diners) > 100} onClick={() => onSaveDiners(meal, diners)} className={primary}>
                 Enregistrer les convives
               </button>
             </div>

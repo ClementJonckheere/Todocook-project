@@ -1,5 +1,6 @@
 import type { PoolClient } from "pg";
 import type { z } from "zod";
+import { lockKitchen } from "./kitchen";
 import { query } from "@/lib/db";
 import { EPSILON, limitFor, portionsText } from "@/lib/meal-prep";
 import { lockPrep } from "@/lib/meal-prep-server";
@@ -18,6 +19,8 @@ const frDate = (date: string) => date.split("-").reverse().slice(0, 2).join("/")
 
 /** Foyer de l'utilisateur, gardé stable jusqu'à la fin de la transaction */
 async function homeFor(client: PoolClient, userId: number): Promise<number> {
+  // Même ordre de verrouillage que les départs et changements de partage.
+  await lockKitchen(client, userId);
   const { rows } = await client.query<{ household_id: number }>(
     "SELECT household_id FROM household_members WHERE user_id = $1 FOR SHARE", [userId]
   );
@@ -41,6 +44,18 @@ async function checkDiners(client: PoolClient, home: number, diners: { members: 
 }
 
 async function saveDiners(client: PoolClient, mealId: number, diners: z.infer<typeof familyMealUpdateSchema>, recipeId: number, date: string, mealType: string) {
+  // Deux téléphones peuvent avoir des identifiants de requête différents pour le même dîner.
+  // Les groupes disjoints et les invités anonymes restent possibles.
+  const overlap = await client.query(
+    `SELECT 1 FROM family_meals f
+     WHERE f.household_id=(SELECT household_id FROM family_meals WHERE id=$1)
+       AND f.id<>$1 AND f.recipe_id=$2 AND f.date=$3 AND f.meal_type=$4 AND (
+         EXISTS (SELECT 1 FROM meal_plans mp WHERE mp.family_meal_id=f.id AND mp.user_id=ANY($5))
+         OR EXISTS (SELECT 1 FROM family_meal_profiles fp WHERE fp.family_meal_id=f.id AND fp.profile_id=ANY($6))
+       ) LIMIT 1`,
+    [mealId, recipeId, date, mealType, diners.members.map(m => m.id), diners.profiles.map(p => p.id)]
+  );
+  if (overlap.rowCount) throw new FamilyRefusal(409, "Ce plat est déjà prévu pour un de ces convives au même repas. Vérifiez le planning.");
   await client.query(
     "DELETE FROM meal_plans WHERE family_meal_id = $1 AND NOT (user_id = ANY($2))", [mealId, diners.members.map((m) => m.id)]
   );
@@ -116,14 +131,15 @@ async function lockMeal(client: PoolClient, userId: number, id: number) {
  */
 export async function createFamilyMeal(client: PoolClient, userId: number, data: z.infer<typeof familyMealCreateSchema>) {
   const home = await homeFor(client, userId);
+  if (data.home !== undefined && data.home !== home) throw new FamilyRefusal(409, "Le foyer a changé. Actualisez le planning.");
   const replay = async () => (await client.query<{ id: number }>(
-    "SELECT id FROM family_meals WHERE created_by = $1 AND request_id = $2", [userId, data.request_id]
+    "SELECT id FROM family_meals WHERE created_by = $1 AND request_id = $2 AND household_id=$3", [userId, data.request_id, home]
   )).rows[0]?.id;
   const existing = await replay();
   if (existing) return { id: existing, created: false };
 
   const { rows: recipes } = await client.query<{ id: number; shared: boolean }>(
-    "SELECT id, (is_public OR shared_household_id = $3) AS shared FROM recipes WHERE id = $1 AND (is_public OR created_by = $2 OR shared_household_id = $3)",
+    "SELECT id, (is_public OR shared_household_id = $3) AS shared FROM recipes WHERE id = $1 AND (is_public OR created_by = $2 OR shared_household_id = $3) FOR SHARE",
     [data.recipe_id, userId, home]
   );
   if (!recipes[0]) throw new FamilyRefusal(404, "Recette introuvable");

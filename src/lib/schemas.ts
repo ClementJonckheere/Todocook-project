@@ -1,3 +1,4 @@
+import { totalPortions, type Diners } from "./family-meal";
 import { z } from "zod";
 import { isMatch } from "date-fns";
 import { MEAL_LABELS, type MealType } from "./food-journal";
@@ -561,7 +562,9 @@ const distinct = (list: { id: number }[]) => new Set(list.map((entry) => entry.i
 const someone = (data: { members: unknown[]; profiles: unknown[]; guests: number }) =>
   data.members.length + data.profiles.length > 0 || data.guests > 0;
 
+const canCook = (data: Diners) => totalPortions(data) > 0 && totalPortions(data) <= 100;
 export const familyMealCreateSchema = z.object({
+  home: id.optional(),
   recipe_id: id,
   date: isoDate,
   meal_type: mealType.default("diner"),
@@ -569,11 +572,13 @@ export const familyMealCreateSchema = z.object({
   request_id: z.uuid("Identifiant de requête invalide"),
 })
   .refine((data) => distinct(data.members) && distinct(data.profiles), { message: "Convive en double." })
-  .refine(someone, { message: "Choisissez au moins un convive." });
+  .refine(someone, { message: "Choisissez au moins un convive." })
+  .refine(canCook, { message: "Le repas doit compter entre 0,01 et 100 portions." });
 
 export const familyMealUpdateSchema = z.object({ id, ...diners })
   .refine((data) => distinct(data.members) && distinct(data.profiles), { message: "Convive en double." })
-  .refine(someone, { message: "Choisissez au moins un convive." });
+  .refine(someone, { message: "Choisissez au moins un convive." })
+  .refine(canCook, { message: "Le repas doit compter entre 0,01 et 100 portions." });
 
 /** « Repas servi » : portions cuisinées (au moins celles du repas) et conservation du reste */
 export const familyMealServeSchema = z.object({
