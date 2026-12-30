@@ -30,7 +30,9 @@ async function setup(label: string) {
   const kid = (await send(homes.POST, a, { home: homeId, action: "profile", name: "Léo", portions: 0.5 })).body.home.profiles[0];
   const ingredient = await createIngredient();
   await send(stock.POST, a, { ingredient_id: ingredient.id, quantity: 1000, unit: "g" });
-  const recipe = await createRecipe(null, { servings: 1, ingredients: [{ id: ingredient.id, quantity: 100 }] });
+  // Recette privée partagée avec le foyer : pas de recette publique ajoutée au catalogue des autres tests
+  const recipe = await createRecipe(a, { servings: 1, ingredients: [{ id: ingredient.id, quantity: 100 }] });
+  await send(homes.POST, a, { home: homeId, action: "shareRecipe", id: recipe.id, shared: true });
   const plan = (extra: object = {}) => send(family.POST, a, {
     recipe_id: recipe.id, date: day, meal_type: "diner", request_id: randomUUID(),
     members: [{ id: a.id, portions: 1 }, { id: b.id, portions: 1 }], profiles: [{ id: kid.id, portions: 0.5 }], guests: 2, ...extra,
