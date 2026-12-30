@@ -49,7 +49,7 @@ export async function clearSessionCookie() {
   (await cookies()).delete(SESSION_COOKIE);
 }
 
-async function currentToken(): Promise<string | null> {
+export async function currentToken(): Promise<string | null> {
   return (await currentTokenWithSource()).token;
 }
 

@@ -1,5 +1,7 @@
 "use client";
 
+import { useKitchenRevision } from "@/lib/use-kitchen-sync";
+
 import { useEffect, useState } from "react";
 import Link from "next/link";
 import { Check, Minus, Plus } from "lucide-react";
@@ -73,6 +75,7 @@ export function TonightCard({ dinner, today, loading, onChanged, onOpenRecipe }:
   const consumed = dinner ? (optimistic?.id === dinner.id ? optimistic.portions : dinner.consumed_portions) : 0;
   const editing = dinner && adjusting?.id === dinner.id ? adjusting : null;
 
+  const live = useKitchenRevision("stock recipes");
   // Suggestion pour ce soir, seulement quand rien n'est prévu
   useEffect(() => {
     if (loading || dinner || adapt?.day !== today) return;
@@ -83,7 +86,7 @@ export function TonightCard({ dinner, today, loading, onChanged, onOpenRecipe }:
       .then((data) => { if (active) setSuggestion({ day: today, adapt: adaptOn, recipe: data?.recipes?.[0] ?? null, target: data?.dinner_target ?? null }); })
       .catch(() => { if (active) setSuggestion({ day: today, adapt: adaptOn, recipe: null, target: null }); });
     return () => { active = false; };
-  }, [loading, dinner, today, adapt?.day, adaptOn]);
+  }, [loading, dinner, today, adapt?.day, adaptOn, live]);
 
   const saveConsumption = async (portions: number) => {
     if (!dinner) return;

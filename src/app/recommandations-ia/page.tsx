@@ -1,5 +1,7 @@
 "use client";
 
+import { useKitchenRevision } from "@/lib/use-kitchen-sync";
+
 import { useState, useEffect } from "react";
 import { useRouter } from "next/navigation";
 import {
@@ -96,6 +98,7 @@ export default function RecommandationsIAPage() {
   const query = params.toString();
   // Chaque essai a sa clé : « Réessayer » relance la même requête
   const [attempt, setAttempt] = useState(0);
+  const live = useKitchenRevision("stock meals recipes");
   const requestKey = `${query}#${attempt}`;
   // data = null : le serveur n'a pas répondu correctement pour cette requête
   const [loaded, setLoaded] = useState<{ key: string; data: Recommendations | null } | null>(null);
@@ -132,7 +135,7 @@ export default function RecommandationsIAPage() {
         if (active) setLoaded({ key, data: null });
       });
     return () => { active = false; };
-  }, [query, attempt]);
+  }, [query, attempt, live]);
 
   const getScoreColor = (score: number) => {
     if (score >= 70) return "text-green-600";

@@ -1,5 +1,7 @@
 "use client";
 
+import { useKitchenRevision } from "@/lib/use-kitchen-sync";
+
 import { useState, useEffect, Suspense } from "react";
 import { useRouter, useSearchParams } from "next/navigation";
 import { ArrowLeft, RefreshCw, AlertTriangle, ChefHat, Clock, Users, Flame, SlidersHorizontal, Check } from "lucide-react";
@@ -50,7 +52,11 @@ function SuggestionsContent() {
 
   const [recipes, setRecipes] = useState<SuggestedRecipe[]>([]);
   const [loading, setLoading] = useState(true);
-  const [offset, setOffset] = useState(0);
+  const live = useKitchenRevision("stock meals recipes");
+  // Une modification du stock peut changer le classement de toutes les pages.
+  const [page, setPage] = useState({ offset: 0, live });
+  const offset = page.live === live ? page.offset : 0;
+  const setOffset = (value: number) => setPage({ offset: value, live });
   const [hasMore, setHasMore] = useState(false);
   const [total, setTotal] = useState(0);
   const [target, setTarget] = useState<(DinnerTargetInfo & { goal: NutritionGoal }) | null>(null);
@@ -101,7 +107,7 @@ function SuggestionsContent() {
     }
     loadRecipes();
     return () => controller.abort();
-  }, [filter, minutes, offset, retry, aliment, adapt]);
+  }, [filter, minutes, offset, retry, aliment, adapt, live]);
 
   const planRecipe = usePlanRecipe();
   const planDinner = async (recipe: SuggestedRecipe) => {

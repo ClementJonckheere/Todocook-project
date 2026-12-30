@@ -1,5 +1,7 @@
 "use client";
 
+import { useKitchenRevision } from "@/lib/use-kitchen-sync";
+
 import { useEffect, useMemo, useState } from "react";
 import { Heart, Search, Star } from "lucide-react";
 import { addDays, format, parseISO, startOfWeek } from "date-fns";
@@ -38,13 +40,16 @@ export function RecipeSearchSheet({ open, today, days: dayOptions, initialDay, o
   onClose: () => void;
   onPlanned: (message: string, date: string) => void;
 }) {
+  const roster = useKitchenRevision("home");
+  const catalog = useKitchenRevision("recipes");
   const [query, setQuery] = useState("");
   const [index, setIndex] = useState<Recipe[] | null>();
   const [retry, setRetry] = useState(0);
   const request = useMemo(() => parseMealRequest(query, today), [query, today]);
   const recipes = useMemo(() => matchRecipes(index ?? [], request.dish), [index, request.dish]);
   const interpreted = Boolean(request.date || request.slot || request.people || request.names || request.guests);
-  const [selected, setSelected] = useState<Recipe | null>(null);
+  const [selectedId, setSelectedId] = useState<Recipe["id"] | null>(null);
+  const selected = index?.find(recipe => recipe.id === selectedId);
   const [day, setDay] = useState(today);
   const [meal, setMeal] = useState("diner");
   const [portions, setPortions] = useState("1");
@@ -69,7 +74,7 @@ export function RecipeSearchSheet({ open, today, days: dayOptions, initialDay, o
       .then((data) => { if (!controller.signal.aborted) setHome(data?.home ?? null); })
       .catch(() => { if (!controller.signal.aborted) setHome(null); });
     return () => controller.abort();
-  }, [open, attempt]);
+  }, [open, attempt, roster]);
   const family = diners !== null && (isFamily(home) || !!request.people || !!request.names || !!request.guests);
   const headcount = diners ? diners.members.length + diners.profiles.length + diners.guests : 0;
   const countMismatch = family && !!request.people && headcount !== request.people + (request.guests ?? 0);
@@ -88,11 +93,11 @@ export function RecipeSearchSheet({ open, today, days: dayOptions, initialDay, o
       .then(data => { if (!controller.signal.aborted) setIndex(Array.isArray(data) ? data : null); })
       .catch(() => { if (!controller.signal.aborted) setIndex(null); });
     return () => controller.abort();
-  }, [open, retry]);
+  }, [open, retry, catalog]);
 
   const close = () => {
     if (busy) return;
-    setSelected(null);
+    setSelectedId(null);
     setIndex(undefined);
     setQuery("");
     setHome(undefined);
@@ -147,7 +152,7 @@ export function RecipeSearchSheet({ open, today, days: dayOptions, initialDay, o
     ? Array.from({ length: 7 }, (_, i) => format(addDays(parseISO(day), i), "yyyy-MM-dd"))
     : initialDays;
   const choose = (recipe: Recipe) => {
-    setSelected(recipe);
+    setSelectedId(recipe.id);
     setMeal(request.slot ?? "diner");
     setDay(startDay);
     setPortions("1");
@@ -280,7 +285,7 @@ export function RecipeSearchSheet({ open, today, days: dayOptions, initialDay, o
             <button type="button" disabled={busy || !ready} onClick={plan} className="h-12 flex-1 rounded-full bg-primary-500 text-[15px] font-semibold text-white disabled:opacity-60">
               Ajouter au planning
             </button>
-            <button type="button" disabled={busy} onClick={() => setSelected(null)} className="h-12 rounded-full px-4 text-[15px] font-semibold text-ink dark:text-white">Retour</button>
+            <button type="button" disabled={busy} onClick={() => setSelectedId(null)} className="h-12 rounded-full px-4 text-[15px] font-semibold text-ink dark:text-white">Retour</button>
           </div>
         </div>
       )}
@@ -294,6 +299,7 @@ type Missing = { id: number; name: string; unit: string; to_buy: number };
 function ShoppingSummary({ day, today, message, close }: {
   day: string; today: string; message: string; close: () => void;
 }) {
+  const live = useKitchenRevision("stock meals recipes shopping");
   const monday = startOfWeek(parseISO(day), { weekStartsOn: 1 });
   const week = format(monday, "yyyy-MM-dd");
   const end = format(addDays(monday, 6), "yyyy-MM-dd");
@@ -306,7 +312,7 @@ function ShoppingSummary({ day, today, message, close }: {
       .then((data) => { if (!controller.signal.aborted) setItems(Array.isArray(data) ? data : null); })
       .catch(() => { if (!controller.signal.aborted) setItems(null); });
     return () => controller.abort();
-  }, [week, end, today, attempt]);
+  }, [week, end, today, attempt, live]);
 
   return (
     <div className="flex flex-col gap-4 pb-2">

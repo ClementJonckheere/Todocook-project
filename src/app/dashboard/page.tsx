@@ -1,5 +1,7 @@
 "use client";
 
+import { useKitchenRevision } from "@/lib/use-kitchen-sync";
+
 import { useEffect, useState } from "react";
 import Link from "next/link";
 import { Brain, Check, ChefHat, ChevronRight, Leaf, Search, ShoppingCart, Sparkles, TrendingUp, UtensilsCrossed } from "lucide-react";
@@ -92,6 +94,7 @@ export default function DashboardPage() {
     return () => clearTimeout(timer);
   }, [today]);
 
+  const live = useKitchenRevision("meals recipes stock");
   useEffect(() => {
     let active = true;
     // Chaque bloc échoue seul (null) : une coupure sur l'un ne laisse pas tout l'accueil en chargement
@@ -120,7 +123,7 @@ export default function DashboardPage() {
       .catch(() => undefined)
       .finally(() => { if (active) setRetrying(false); });
     return () => { active = false; };
-  }, [today, revision]);
+  }, [today, revision, live]);
 
   // Données d'un autre jour (passage de minuit) : on les traite comme en cours de chargement
   const current = data?.day === today ? data : null;
@@ -203,7 +206,7 @@ export default function DashboardPage() {
           )}
         </section>
 
-        <PrepQuickList today={today} revision={revision} onEaten={(message) => { setNotice(message); reload(); }} />
+        <PrepQuickList today={today} revision={revision + live} onEaten={(message) => { setNotice(message); reload(); }} />
 
         {otherMeals.length > 0 && (
           <section aria-labelledby="aujourdhui" className="flex flex-col gap-3">

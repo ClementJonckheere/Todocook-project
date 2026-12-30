@@ -1,5 +1,7 @@
 "use client";
 
+import { useKitchenRevision } from "@/lib/use-kitchen-sync";
+
 import { useCallback, useEffect, useState } from "react";
 import Link from "next/link";
 import { Leaf, Plus, Search, Snowflake } from "lucide-react";
@@ -75,6 +77,7 @@ export default function GardeMangerPage() {
   const [stockError, setStockError] = useState(false);
   const [shoppingError, setShoppingError] = useState(false);
   const retry = () => setRevision((n) => n + 1);
+  const live = useKitchenRevision("stock meals recipes shopping");
   useEffect(() => {
     let active = true;
     fetchList<PantryLine>(apiUrl("/api/pantry"))
@@ -91,7 +94,7 @@ export default function GardeMangerPage() {
       })
       .catch(() => { if (active) setShoppingError(true); });
     return () => { active = false; };
-  }, [revision, weekStart, weekEnd, today]);
+  }, [revision, weekStart, weekEnd, today, live]);
 
   const term = normalize(search.trim());
   const visible = (items ?? []).filter((item) => !term || normalize(item.name).includes(term));

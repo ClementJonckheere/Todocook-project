@@ -251,7 +251,7 @@ obtiennent ce même espace à la création du compte, y compris depuis Expo. La 
 3. Vérifier le compte et le nom du foyer avant de choisir **Rejoindre le foyer**. L'ancien foyer
    individuel est archivé et ses invitations sont annulées. Les données personnelles restent liées au compte.
    Une personne ayant déjà des profils ou d'autres membres doit d'abord organiser son départ.
-4. Actualiser le foyer pour voir les nouveaux membres. Le propriétaire peut déléguer le droit
+4. Les nouveaux membres apparaissent automatiquement dans le foyer. Le propriétaire peut déléguer le droit
    d'inviter et le retirer à tout moment. Les profils sans compte ne peuvent pas se connecter.
 
 Le propriétaire peut retirer un membre, transférer son rôle ou dissoudre le foyer. Lors d'un transfert,
@@ -263,11 +263,24 @@ Les liens sont à usage unique et ne sont pas liés à une adresse électronique
 du lien peut l'accepter avec son compte. En cas d'erreur, révoquer le lien ou retirer le membre.
 Le secret figure après le caractère # dans le lien, seule son empreinte est enregistrée en base.
 
+### Synchronisation entre appareils (web et PWA, migration 031)
+
+Après sauvegarde, exécuter `npm run db:migrate` avant de démarrer la nouvelle version.
+Chaque processus Next.js avec des abonnés utilise une connexion PostgreSQL dédiée à LISTEN.
+Si DATABASE_URL utilise un pool par transaction, définir DATABASE_LISTEN_URL vers la même
+base en connexion directe ou via un pool par session.
+
+Pour `/api/household/events`, laisser passer le flux SSE sans mise en mémoire tampon
+ni cache et prévoir un délai d’inactivité supérieur à 20 secondes. Après validation
+des écritures, le serveur signale les rubriques modifiées. Les écrans relisent les données
+avec les droits du compte connecté. Au retour au premier plan ou après une coupure,
+les écrans se resynchronisent. Si le flux échoue, l’application vérifie la session
+et actualise les données entre les tentatives de reconnexion.
+
 ### Utiliser la cuisine commune (migration 028)
 
 - Le stock initial est celui du propriétaire. Les membres voient et modifient le même garde-manger,
   le congélateur, les lots, les courses de la semaine, les ajouts, les coches et les pense-bêtes.
-  Actualiser la page pour voir les modifications faites sur un autre appareil.
 - Les repas personnels restent individuels. Les besoins des repas planifiés dans le foyer sont additionnés
   avant de déduire le stock commun. Même pour une recette privée, ses ingrédients peuvent donc apparaître
   dans les courses. Pour un repas pris ensemble, utiliser le planning familial ci-dessous.

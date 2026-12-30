@@ -1,5 +1,7 @@
 "use client";
 
+import { useKitchenRevision } from "@/lib/use-kitchen-sync";
+
 import { useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import { ArrowLeft, ChefHat, Lightbulb, Leaf, Minus, TrendingDown, TrendingUp, Undo2 } from "lucide-react";
@@ -33,6 +35,7 @@ export default function WastePage() {
   const undoing = useRef(new Set<number>());
   const [undone, setUndone] = useState<number[]>([]);
 
+  const live = useKitchenRevision("stock meals");
   useEffect(() => {
     let active = true;
     fetch(apiUrl(`/api/waste?today=${today}&weeks=${weeks}`))
@@ -40,7 +43,7 @@ export default function WastePage() {
       .then((body: WasteResponse) => { if (active) { setData(body); setFailed(false); } })
       .catch(() => { if (active) setFailed(true); });
     return () => { active = false; };
-  }, [today, weeks, revision]);
+  }, [today, weeks, revision, live]);
 
   const current = data?.today === today && data.weeks_count === weeks ? data : null;
   const shownData = current ?? (data?.today === today ? data : null);

@@ -1,5 +1,7 @@
 "use client";
 
+import { useKitchenRevision } from "@/lib/use-kitchen-sync";
+
 import { useCallback, useEffect, useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
@@ -33,11 +35,12 @@ export default function MesRecettesPage() {
   }, []);
   const load = useCallback(async () => setRecipes(await fetchRecipes()), [fetchRecipes]);
 
+  const live = useKitchenRevision("recipes");
   useEffect(() => {
     let cancelled = false;
     fetchRecipes().then((list) => { if (!cancelled) setRecipes(list); });
     return () => { cancelled = true; };
-  }, [fetchRecipes]);
+  }, [fetchRecipes, live]);
 
   const remove = async (recipe: Recipe) => {
     if (!window.confirm(`Supprimer « ${recipe.name} » ?`)) return;
