@@ -1,3 +1,5 @@
+import * as catalog from "@/app/api/recipes/route";
+import { parseMealRequest, matchRecipes, suggestDiners } from "@/lib/meal-request";
 import { call, closeDb, createIngredient, createRecipe, createUser, describeDb, query, randomUUID, type TestUser } from "../support/api-harness";
 import * as homes from "@/app/api/household/route";
 import * as stock from "@/app/api/pantry/route";
@@ -257,5 +259,26 @@ describeDb("Repas du foyer", () => {
     const { a, plan, homeId } = await setup("fam14");
     expect((await plan({ home: homeId + 1, guests: 2, members: [], profiles: [] })).status).toBe(409);
     expect(await get(family.GET, a, range)).toEqual([]);
+  });
+
+  it("passe de la phrase au stock commun sans exposer de recette privée", async () => {
+    const { a, b, homeId, recipe, ingredient } = await setup("phrase");
+    const privateDish = await createRecipe(a, { name: "Lasagnes confidentielles" });
+    await query("UPDATE recipes SET name='Lasagnes du dimanche' WHERE id=$1", [recipe.id]);
+    const choices = await get(catalog.GET, b, { picker: 1 });
+    expect(choices.map((r: { id: number }) => r.id)).not.toContain(privateDish.id);
+    const req = parseMealRequest("Je voudrais des lasagnes vendredi soir pour quatre personnes", "2026-11-04");
+    const match = matchRecipes(choices, req.dish).find(r => r.id === recipe.id);
+    expect(match).toBeDefined();
+    expect(match).not.toHaveProperty("instructions");
+    const { diners } = suggestDiners(req, (await get(homes.GET, b)).home, b.id);
+    await query("UPDATE pantry_lots SET quantity=200 WHERE pantry_item_id IN (SELECT id FROM pantry_items WHERE household_id=$1)", [homeId]);
+    const res = await send(family.POST, b, {
+      ...diners, home: homeId, date: req.date, meal_type: req.slot, recipe_id: match!.id, request_id: randomUUID(),
+    });
+    expect(res.status).toBe(201);
+    expect(await get(family.GET, a, range)).toMatchObject([{ date: "2026-11-06", meal_type: "diner", guests: 1 }]);
+    // Deux adultes, un enfant à demi-portion, un invité. 350 g moins les 200 g disponibles.
+    expect(await get(courses.GET, a, { ...range, today: day })).toMatchObject([{ id: ingredient.id, total_needed: 350, to_buy: 150 }]);
   });
 });

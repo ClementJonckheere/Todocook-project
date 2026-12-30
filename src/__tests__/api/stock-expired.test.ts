@@ -23,9 +23,21 @@ describeDb("stock périmé : suggestions et courses", () => {
   const stock = (ingredientId: number, quantity: number, expiresAt: string | null, dateType: string | null, storage = "frais") =>
     query("INSERT INTO pantry_items (user_id, ingredient_id, quantity, unit, expires_at, date_type, storage) VALUES ($1, $2, $3, 'g', $4, $5, $6)",
       [user.id, ingredientId, quantity, expiresAt, dateType, storage]);
-  const suggestion = async (recipeId: number) =>
-    (await call(suggestions.GET, "/x", { token: user.token, query: { today: TODAY, maxMissing: "all" } })).body.recipes
-      .find((recipe: { id: number }) => recipe.id === recipeId);
+  // D'autres suites enrichissent le catalogue public. Une recette à deux ingrédients
+  // manquants peut donc être classée après les dix premières suggestions.
+  const suggestion = async (recipeId: number) => {
+    let offset = 0;
+    for (;;) {
+      const { status, body } = await call(suggestions.GET, "/x", {
+        token: user.token, query: { today: TODAY, maxMissing: "all", offset },
+      });
+      expect(status).toBe(200);
+      const found = body.recipes.find((recipe: { id: number }) => recipe.id === recipeId);
+      if (found) return found;
+      if (!body.hasMore || !body.recipes.length) throw new Error(`Recette ${recipeId} absente des suggestions`);
+      offset += body.recipes.length;
+    }
+  };
   const list = async () =>
     (await call(shoppingList.GET, "/x", { token: user.token, query: { startDate: TODAY, endDate: TODAY, today: TODAY } })).body as
       { id: number; to_buy: number; in_pantry: number; to_check: boolean }[];
