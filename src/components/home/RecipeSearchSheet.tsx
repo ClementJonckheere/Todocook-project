@@ -15,7 +15,7 @@ import { DinersPicker, isFamily } from "@/components/planning/DinersPicker";
 import { dinersText, totalPortions, type Diners, type FamilyMeal } from "@/lib/family-meal";
 import type { Household } from "@/lib/household";
 import { capitalize, quantityText } from "@/lib/units";
-import { matchRecipes, parseMealRequest, suggestDiners, type RecipeChoice as Recipe } from "@/lib/meal-request";
+import { matchRecipes, parseMealRequest, resolveRequest, suggestDiners, type RecipeChoice as Recipe } from "@/lib/meal-request";
 
 const MEALS = [
   { value: "petit-dejeuner", label: "Petit-déj." },
@@ -45,9 +45,7 @@ export function RecipeSearchSheet({ open, today, days: dayOptions, initialDay, o
   const [query, setQuery] = useState("");
   const [index, setIndex] = useState<Recipe[] | null>();
   const [retry, setRetry] = useState(0);
-  const request = useMemo(() => parseMealRequest(query, today), [query, today]);
-  const recipes = useMemo(() => matchRecipes(index ?? [], request.dish), [index, request.dish]);
-  const interpreted = Boolean(request.date || request.slot || request.people || request.names || request.guests);
+  const parsed = useMemo(() => parseMealRequest(query, today), [query, today]);
   const [selectedId, setSelectedId] = useState<Recipe["id"] | null>(null);
   const selected = index?.find(recipe => recipe.id === selectedId);
   const [day, setDay] = useState(today);
@@ -62,6 +60,10 @@ export function RecipeSearchSheet({ open, today, days: dayOptions, initialDay, o
   const [home, setHome] = useState<Household | null>();
   const [attempt, setAttempt] = useState(0);
   const [personalOnly, setPersonalOnly] = useState(false);
+  // « Sauce pour pâtes » : un « pour » suivi d'aucun prénom du foyer peut faire partie du plat
+  const request = useMemo(() => resolveRequest(parsed, home, index), [parsed, home, index]);
+  const recipes = useMemo(() => matchRecipes(index ?? [], request.dish), [index, request.dish]);
+  const interpreted = Boolean(request.date || request.slot || request.people || request.names || request.guests);
   // Convives choisis ; par défaut tout le foyer
   const [chosen, setDiners] = useState<Diners | null>(null);
   const suggestion = home && suggestDiners(request, home, user?.id);
