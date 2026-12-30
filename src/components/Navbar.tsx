@@ -27,7 +27,7 @@ export default function Navbar() {
   const pathname = usePathname();
 
   // Écrans plein cadre, sans barre d'onglets
-  const hiddenPaths = ["/creation-recette", "/suggestions-recettes", "/login", "/mot-de-passe-oublie", "/reinitialiser-mot-de-passe"];
+  const hiddenPaths = ["/installer", "/creation-recette", "/suggestions-recettes", "/login", "/mot-de-passe-oublie", "/reinitialiser-mot-de-passe"];
   if (hiddenPaths.some((p) => pathname.startsWith(p))) return null;
 
   return (

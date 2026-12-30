@@ -19,6 +19,7 @@ const nextConfig: NextConfig = {
       // HSTS et upgrade-insecure-requests seulement si APP_URL est en https://
       { source: "/:path*", headers: securityHeaders(headerOptionsFromEnv()) },
       { source: "/api/:path*", headers: API_HEADERS },
+      { source: "/sw.js", headers: [{ key: "Cache-Control", value: "no-cache, must-revalidate" }] },
     ];
   },
 };

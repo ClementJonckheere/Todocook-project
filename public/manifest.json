@@ -1,4 +1,5 @@
 {
+  "id": "/dashboard",
   "name": "TodoCook - Votre assistant cuisine",
   "short_name": "TodoCook",
   "description": "Gérez vos recettes, votre garde-manger et votre nutrition",

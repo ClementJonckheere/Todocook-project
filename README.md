@@ -239,6 +239,24 @@ src/__tests__/       tests Jest
 mobile/              application Expo
 ```
 
+## Installer TodoCook sur un téléphone
+
+Déployer le site Next.js à la racine d’un domaine HTTPS. Vérifier que `/installer`,
+`/manifest.json`, `/sw.js` et les icônes sont accessibles sans compte. Depuis la page
+de connexion ou le profil, ouvrir le guide et copier le lien public `/installer`.
+Ce lien ne donne aucun accès au foyer. Envoyer séparément une invitation personnelle.
+
+- **iPhone ou iPad** — Dans Safari, choisir **Partager**, **Sur l’écran d’accueil**,
+  puis **Ouvrir comme app web** si proposé et **Ajouter**.
+- **Android** — Dans Chrome, utiliser **Installer sur Android** si disponible,
+  ou ouvrir le menu ⋮ et choisir l’installation depuis le menu de l’écran d’accueil.
+- **Première ouverture** — Lancer TodoCook depuis son icône, se connecter puis
+  ouvrir la liste de courses en ligne. En mode avion, relancer depuis l’icône et
+  vérifier que le lien vers la dernière liste enregistrée fonctionne.
+- **Mises à jour** — Les pages sont chargées en ligne en priorité. Quand un nouveau
+  service worker prend le relais, enregistrer les saisies avant de choisir **Recharger**.
+  Le bouton **Plus tard** permet de poursuivre la saisie.
+
 ## Foyers sur le web et la PWA
 
 La migration 027 crée un foyer individuel pour chaque compte existant. Les inscriptions ultérieures
