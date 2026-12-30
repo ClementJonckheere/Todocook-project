@@ -2,11 +2,13 @@
 
 import { useEffect, useState } from "react";
 import { Heart, Search, Star } from "lucide-react";
-import { addDays, format, parseISO } from "date-fns";
+import { addDays, format, parseISO, startOfWeek } from "date-fns";
 import { fr } from "date-fns/locale";
 import { apiUrl } from "@/lib/api";
 import { BottomSheet } from "@/components/ui/BottomSheet";
-import { capitalize } from "@/lib/units";
+import Link from "next/link";
+import { usePlanRecipe } from "@/lib/use-plan-recipe";
+import { capitalize, quantityText } from "@/lib/units";
 
 interface Recipe {
   id: number;
@@ -45,6 +47,11 @@ export function RecipeSearchSheet({ open, today, days: dayOptions, initialDay, o
   const [selected, setSelected] = useState<Recipe | null>(null);
   const [day, setDay] = useState(today);
   const [meal, setMeal] = useState("diner");
+  const [portions, setPortions] = useState("1");
+  const amount = Number(portions.trim().replace(",", "."));
+  const valid = /^\d+([.,]\d+)?$/.test(portions.trim()) && amount > 0 && amount <= 100;
+  const planRecipe = usePlanRecipe();
+  const [summary, setSummary] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
 
@@ -65,7 +72,13 @@ export function RecipeSearchSheet({ open, today, days: dayOptions, initialDay, o
   const recipes = term.length >= 2 && results.query === term ? results.recipes : [];
   const searched = term.length >= 2 && results.query === term;
 
-  const close = () => { setSelected(null); setError(""); onClose(); };
+  const close = () => {
+    if (busy) return;
+    setSelected(null);
+    setSummary("");
+    setError("");
+    onClose();
+  };
 
   const toggleFavorite = async (recipe: Recipe) => {
     setResults((prev) => ({ ...prev, recipes: prev.recipes.map((r) => (r.id === recipe.id ? { ...r, is_favorite: !r.is_favorite } : r)) }));
@@ -78,22 +91,19 @@ export function RecipeSearchSheet({ open, today, days: dayOptions, initialDay, o
   };
 
   const plan = async () => {
-    if (!selected) return;
+    if (!selected || busy || !valid) return;
+    const payload = { recipe_id: selected.id, date: day, meal_type: meal, planned_portions: amount };
     setBusy(true);
     setError("");
     try {
-      const res = await fetch(apiUrl("/api/meal-plans"), {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ recipe_id: selected.id, date: day, meal_type: meal }),
-      });
-      if (!res.ok) throw new Error();
+      await planRecipe(payload);
       const when = day === today ? "aujourd’hui" : format(parseISO(day), "EEEE d MMMM", { locale: fr });
-      onPlanned(`« ${selected.name} » prévu ${when}.`);
+      const message = `« ${selected.name} » prévu ${when} · ${amount.toLocaleString("fr-FR")} portion${amount > 1 ? "s" : ""}`;
+      setSummary(message);
+      onPlanned(message);
       setQuery("");
-      close();
     } catch {
-      setError("La recette n’a pas pu être ajoutée au planning. Réessayez.");
+      setError("Ajout non confirmé. Réessayez avec les mêmes choix pour éviter un doublon.");
     } finally {
       setBusy(false);
     }
@@ -103,8 +113,10 @@ export function RecipeSearchSheet({ open, today, days: dayOptions, initialDay, o
   const startDay = initialDay && days.includes(initialDay) ? initialDay : days[0];
 
   return (
-    <BottomSheet open={open} title={selected ? "Ajouter au planning" : "Rechercher une recette"} onClose={close}>
-      {!selected ? (
+    <BottomSheet open={open} title={summary ? "Repas ajouté" : selected ? "Ajouter au planning" : "Rechercher une recette"} onClose={close}>
+      {summary ? (
+        <ShoppingSummary day={day} today={today} message={summary} close={close} />
+      ) : !selected ? (
         <div className="flex flex-col gap-3 pb-2">
           <label className="flex h-12 items-center gap-2.5 rounded-full bg-warm-50 px-4 dark:bg-gray-800">
             <Search size={18} className="text-muted" aria-hidden="true" />
@@ -122,7 +134,7 @@ export function RecipeSearchSheet({ open, today, days: dayOptions, initialDay, o
           <ul className="divide-y divide-warm-100 dark:divide-gray-800">
             {recipes.map((recipe) => (
               <li key={recipe.id} className="flex items-center gap-2 py-1">
-                <button type="button" onClick={() => { setSelected(recipe); setDay(startDay); }} className="flex min-h-[52px] flex-1 flex-col justify-center text-left">
+                <button type="button" onClick={() => { setSelected(recipe); setDay(startDay); setPortions("1"); setError(""); }} className="flex min-h-[52px] flex-1 flex-col justify-center text-left">
                   <span className="text-[15px] font-semibold text-ink dark:text-white">{recipe.name}</span>
                   <span className="flex items-center gap-2 text-xs text-muted dark:text-gray-400">
                     {Math.round(recipe.calories / Math.max(recipe.servings || 1, 1))} kcal / portion
@@ -151,7 +163,7 @@ export function RecipeSearchSheet({ open, today, days: dayOptions, initialDay, o
             <span className="text-sm font-semibold text-ink dark:text-white">Jour</span>
             <div className="-mx-5 flex gap-2 overflow-x-auto px-5 scrollbar-hide">
               {days.map((value) => (
-                <button key={value} type="button" aria-pressed={value === day} onClick={() => setDay(value)} className={chip(value === day)}>
+                <button key={value} type="button" disabled={busy} aria-pressed={value === day} onClick={() => setDay(value)} className={chip(value === day)}>
                   {value === today ? "Aujourd’hui" : capitalize(format(parseISO(value), "EEE d", { locale: fr }).replace(".", ""))}
                 </button>
               ))}
@@ -161,21 +173,73 @@ export function RecipeSearchSheet({ open, today, days: dayOptions, initialDay, o
             <span className="text-sm font-semibold text-ink dark:text-white">Repas</span>
             <div className="flex flex-wrap gap-2">
               {MEALS.map((option) => (
-                <button key={option.value} type="button" aria-pressed={option.value === meal} onClick={() => setMeal(option.value)} className={chip(option.value === meal)}>
+                <button key={option.value} type="button" disabled={busy} aria-pressed={option.value === meal} onClick={() => setMeal(option.value)} className={chip(option.value === meal)}>
                   {option.label}
                 </button>
               ))}
             </div>
           </div>
+          <label className="flex items-center justify-between gap-2 text-sm font-semibold">
+            Portions prévues
+            <input inputMode="decimal" value={portions} disabled={busy} aria-invalid={!valid}
+              onChange={(event) => setPortions(event.target.value)}
+              className="h-11 w-24 rounded-xl border bg-transparent px-3 text-base" />
+          </label>
+          {!valid && <p role="alert">Indiquez une quantité supérieure à 0 et jusqu’à 100 portions, par exemple 1,5.</p>}
           {error && <p role="alert" className="text-sm text-accent-700">{error}</p>}
           <div className="flex gap-2.5">
-            <button type="button" disabled={busy} onClick={plan} className="h-12 flex-1 rounded-full bg-primary-500 text-[15px] font-semibold text-white disabled:opacity-60">
+            <button type="button" disabled={busy || !valid} onClick={plan} className="h-12 flex-1 rounded-full bg-primary-500 text-[15px] font-semibold text-white disabled:opacity-60">
               Ajouter au planning
             </button>
-            <button type="button" onClick={() => setSelected(null)} className="h-12 rounded-full px-4 text-[15px] font-semibold text-ink dark:text-white">Retour</button>
+            <button type="button" disabled={busy} onClick={() => setSelected(null)} className="h-12 rounded-full px-4 text-[15px] font-semibold text-ink dark:text-white">Retour</button>
           </div>
         </div>
       )}
     </BottomSheet>
+  );
+}
+
+type Missing = { id: number; name: string; unit: string; to_buy: number };
+
+/** Un échec de lecture après l'ajout ne doit jamais provoquer un second POST. */
+function ShoppingSummary({ day, today, message, close }: {
+  day: string; today: string; message: string; close: () => void;
+}) {
+  const monday = startOfWeek(parseISO(day), { weekStartsOn: 1 });
+  const week = format(monday, "yyyy-MM-dd");
+  const end = format(addDays(monday, 6), "yyyy-MM-dd");
+  const [items, setItems] = useState<Missing[] | null | undefined>(undefined);
+  const [attempt, setAttempt] = useState(0);
+  useEffect(() => {
+    const controller = new AbortController();
+    fetch(apiUrl(`/api/shopping-list?startDate=${week}&endDate=${end}&today=${today}`), { signal: controller.signal })
+      .then((response) => response.ok ? response.json() : null)
+      .then((data) => { if (!controller.signal.aborted) setItems(Array.isArray(data) ? data : null); })
+      .catch(() => { if (!controller.signal.aborted) setItems(null); });
+    return () => controller.abort();
+  }, [week, end, today, attempt]);
+
+  return (
+    <div className="flex flex-col gap-4 pb-2">
+      <p className="font-semibold">{message}</p>
+      <h3>Ingrédients manquants pour tous les repas de la semaine du {format(monday, "d MMMM", { locale: fr })}</h3>
+      <div aria-live="polite">
+        {items === undefined ? "Calcul en cours…" : items === null ? (
+          <p>Repas enregistré. Courses indisponibles.{" "}
+            <button type="button" className="underline" onClick={() => { setItems(undefined); setAttempt(n => n + 1); }}>Réessayer</button>
+          </p>
+        ) : items.length === 0 ? "Aucun ingrédient manquant." : (
+          <ul className="divide-y">
+            {items.map(item => (
+              <li key={JSON.stringify([item.id, item.unit])} className="flex justify-between gap-2 py-2">
+                <span>{item.name}</span><strong className="shrink-0">{quantityText(item.to_buy, item.unit)}</strong>
+              </li>
+            ))}
+          </ul>
+        )}
+      </div>
+      <Link href={`/liste-courses?semaine=${week}`} onClick={close} className="rounded-full bg-primary-500 p-3 text-center font-semibold text-white">Voir les courses</Link>
+      <button type="button" onClick={close} className="h-11 font-semibold">Terminer</button>
+    </div>
   );
 }

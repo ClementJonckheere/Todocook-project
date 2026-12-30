@@ -1,11 +1,11 @@
 "use client";
 
-import { useState, useEffect } from "react";
-import { useRouter } from "next/navigation";
+import { Suspense, useState, useEffect } from "react";
+import { useRouter, useSearchParams } from "next/navigation";
 import {
   ArrowLeft, ShoppingCart, Check, ChevronLeft, ChevronRight, CloudOff, PackageCheck, Pencil, Plus, X,
 } from "lucide-react";
-import { format, addDays, startOfWeek, addWeeks, subWeeks, parseISO } from "date-fns";
+import { isMatch, format, addDays, startOfWeek, addWeeks, subWeeks, parseISO } from "date-fns";
 import { fr } from "date-fns/locale";
 import { apiUrl } from "@/lib/api";
 import { useToday } from "@/lib/use-today";
@@ -36,9 +36,19 @@ interface ShoppingItem {
 }
 
 export default function ListeCoursesPage() {
+  return <Suspense fallback={<p>Chargement des courses…</p>}><Courses /></Suspense>;
+}
+
+function Courses() {
+  const requested = useSearchParams().get("semaine");
+  const valid = requested && /^\d{4}-\d{2}-\d{2}$/.test(requested) && isMatch(requested, "yyyy-MM-dd");
+  return <WeeklyList key={requested} initialDay={valid ? requested : null} />;
+}
+
+function WeeklyList({ initialDay }: { initialDay: string | null }) {
   const router = useRouter();
   const today = useToday();
-  const [currentWeek, setCurrentWeek] = useState(startOfWeek(new Date(), { weekStartsOn: 1 }));
+  const [currentWeek, setCurrentWeek] = useState(() => startOfWeek(initialDay ? parseISO(initialDay) : new Date(), { weekStartsOn: 1 }));
   // Liste rattachée à la semaine qu'elle concerne : « chargement » tant que la semaine affichée n'est pas reçue.
   // Une erreur n'est jamais une liste vide : « Rien à acheter » est réservé à une réponse réussie.
   // extras : articles ajoutés à la main pour cette semaine (enregistrés, coches comprises)
