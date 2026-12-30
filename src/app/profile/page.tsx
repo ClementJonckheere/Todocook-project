@@ -25,6 +25,7 @@ import {
   type ActivityLevel,
   type SportType,
 } from "@/lib/nutrition";
+import { withTimeout } from "@/lib/abort";
 
 interface UserData {
   id: number;
@@ -77,7 +78,7 @@ export default function ProfilePage() {
 
   useEffect(() => {
     const controller = new AbortController();
-    const signal = AbortSignal.any([controller.signal, AbortSignal.timeout(12000)]);
+    const signal = withTimeout(controller.signal, 12000);
     fetch(apiUrl("/api/users"), { signal }).then(async res => {
       if (!res.ok) throw new Error();
       const data = await res.json();
@@ -92,7 +93,7 @@ export default function ProfilePage() {
   // Un historique indisponible ne doit pas bloquer le profil ou la déconnexion.
   useEffect(() => {
     const controller = new AbortController();
-    const signal = AbortSignal.any([controller.signal, AbortSignal.timeout(12000)]);
+    const signal = withTimeout(controller.signal, 12000);
     fetch(apiUrl(`/api/daily-logs?days=30&end=${format(new Date(), "yyyy-MM-dd")}`), { signal })
       .then(async res => {
         if (!res.ok) throw new Error();

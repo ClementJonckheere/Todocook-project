@@ -4,6 +4,7 @@ import { useEffect, useState } from "react";
 import { apiUrl } from "./api";
 import { isKitchenTopic, topics, type KitchenTopic } from "./kitchen-events";
 import { clearOfflineShopping } from "./offline-shopping";
+import { timeoutSignal } from "@/lib/abort";
 
 const eventName = "todocook:kitchen";
 const broadcast = (changes: readonly KitchenTopic[]) =>
@@ -43,7 +44,7 @@ export function useKitchenSync(user?: number, home?: number) {
       disconnect();
       if (!available()) return;
       try {
-        const res = await fetch(apiUrl("/api/auth/me"), { cache: "no-store", signal: AbortSignal.timeout(8000) });
+        const res = await fetch(apiUrl("/api/auth/me"), { cache: "no-store", signal: timeoutSignal(8000) });
         const account = res.ok ? await res.json() : undefined;
         if (!available() || stream) return;
         if (res.status === 401 || (res.ok && (account?.id !== user || account?.household_id !== home))) {

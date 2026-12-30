@@ -6,6 +6,7 @@ import { createContext, useContext, useState, useEffect, useCallback, useRef, Re
 import { apiUrl } from "@/lib/api";
 import { isPublicPage } from "@/lib/public-pages";
 import { clearOfflineShopping, scopeShopping } from "@/lib/offline-shopping";
+import { timeoutSignal } from "@/lib/abort";
 
 interface User {
   id: number;
@@ -53,7 +54,7 @@ const AuthContext = createContext<AuthContextType | null>(null);
 /** Utilisateur de la session courante (null si aucune session valide ou en cas d'erreur réseau). */
 async function fetchSession(): Promise<{ user: User | null; status: number }> {
   try {
-    const res = await fetch(apiUrl("/api/auth/me"), { cache: "no-store", signal: AbortSignal.timeout(12000) });
+    const res = await fetch(apiUrl("/api/auth/me"), { cache: "no-store", signal: timeoutSignal(12000) });
     return { user: res.ok ? await res.json() : null, status: res.status };
   } catch {
     return { user: null, status: 0 };
@@ -164,7 +165,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
 
   const logout = async () => {
     const res = await fetch(apiUrl("/api/auth/logout"), {
-      method: "POST", signal: AbortSignal.timeout(12000),
+      method: "POST", signal: timeoutSignal(12000),
     });
     if (!res.ok || (await res.json())?.success !== true) throw new Error("Déconnexion non confirmée");
     // Invalider les lectures en vol et quitter aussi le cache de navigation Next.
