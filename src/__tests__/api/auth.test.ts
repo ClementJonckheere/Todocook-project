@@ -4,6 +4,7 @@ import { POST as login } from "@/app/api/auth/login/route";
 import { POST as logout } from "@/app/api/auth/logout/route";
 import { GET as me } from "@/app/api/auth/me/route";
 import { POST as register } from "@/app/api/auth/register/route";
+import * as household from "@/app/api/household/route";
 import * as account from "@/app/api/account/route";
 import * as accountEmail from "@/app/api/account/email/route";
 import * as accountPassword from "@/app/api/account/password/route";
@@ -45,7 +46,7 @@ const protectedRoutes: [string, Record<string, unknown>, Record<string, string>?
   ["shopping-lists/[id]/duplicate", listDuplicate, { id: "1" }], ["shopping-lists/[id]/items/[itemId]", listItem, { id: "1", itemId: "1" }],
   ["shopping-lists/[id]/items", listItems, { id: "1" }], ["shopping-lists/[id]", listById, { id: "1" }],
   ["shopping-lists/[id]/uncheck-all", listUncheckAll, { id: "1" }], ["shopping-lists", lists], ["suggestions", suggestions],
-  ["users/dinner-exclusions", dinnerExclusions], ["users", users],
+  ["users/dinner-exclusions", dinnerExclusions], ["users", users], ["household", household],
 ];
 const METHODS = ["GET", "POST", "PUT", "PATCH", "DELETE"] as const;
 const cases = protectedRoutes.flatMap(([path, module, params]) =>

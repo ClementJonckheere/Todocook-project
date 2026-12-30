@@ -162,3 +162,31 @@ describeDb("migration 006 (recettes de référence recalculées depuis leurs ing
     }
   });
 });
+
+describeDb("migration 027 sur des comptes existants", () => {
+  const pool = new Pool({ connectionString: url });
+  afterAll(() => pool.end());
+
+  it("crée un foyer individuel par compte sans modifier les données existantes", async () => {
+    const { readFileSync } = await import("fs");
+    const { MIGRATIONS_DIR } = await import("@/lib/migrate");
+    const db = await pool.connect();
+    try {
+      await db.query("BEGIN");
+      await db.query("CREATE SCHEMA before_households; SET LOCAL search_path TO before_households");
+      await db.query("CREATE TABLE users(id SERIAL PRIMARY KEY, first_name TEXT); INSERT INTO users(first_name) VALUES ('Ada'),('Tom')");
+      await db.query("CREATE TABLE pantry_items(user_id INT REFERENCES users(id), quantity INT); INSERT INTO pantry_items VALUES(1,500),(2,200)");
+      await db.query(readFileSync(MIGRATIONS_DIR + "/027_households.sql", "utf8"));
+      const result = await db.query(`SELECT first_name,quantity,household_id,role FROM users u
+        JOIN household_members m ON m.user_id=u.id JOIN pantry_items p ON p.user_id=u.id ORDER BY u.id`);
+      expect(result.rows).toEqual([
+        { first_name: "Ada", quantity: 500, household_id: expect.any(Number), role: "owner" },
+        { first_name: "Tom", quantity: 200, household_id: expect.any(Number), role: "owner" },
+      ]);
+      expect(result.rows[0].household_id).not.toBe(result.rows[1].household_id);
+    } finally {
+      await db.query("ROLLBACK");
+      db.release();
+    }
+  });
+});
