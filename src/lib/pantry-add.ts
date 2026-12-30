@@ -27,7 +27,7 @@ export async function addPurchase(
   storage: "frais" | "congelateur" = "frais"
 ): Promise<{ itemId: number } | { conflict: string }> {
   const { rows: existing } = await client.query<{ id: number; quantity: number; unit: string | null }>(
-    "SELECT id, quantity, unit FROM pantry_items WHERE user_id = $1 AND ingredient_id = $2 AND storage = $3 FOR UPDATE",
+    "SELECT id, quantity, unit FROM pantry_items WHERE household_id = home_of($1) AND ingredient_id = $2 AND storage = $3 FOR UPDATE",
     [userId, ingredient.id, storage]
   );
   let itemId: number;

@@ -62,7 +62,7 @@ export async function POST(request: Request) {
     const ids = body.items.map((item) => item.ingredient_id);
     const inStock = body.from_pantry
       ? new Set((await client.query<{ ingredient_id: number }>(
-          "SELECT DISTINCT ingredient_id FROM pantry_items WHERE user_id = $1 AND storage = 'frais' AND quantity > 0 AND ingredient_id = ANY($2)",
+          "SELECT DISTINCT ingredient_id FROM pantry_items WHERE household_id = home_of($1) AND storage = 'frais' AND quantity > 0 AND ingredient_id = ANY($2)",
           [user.id, ids]
         )).rows.map((row) => row.ingredient_id))
       : new Set<number>();

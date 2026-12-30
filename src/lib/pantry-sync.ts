@@ -68,7 +68,7 @@ async function freshStock(client: PoolClient, userId: number, ingredientIds: num
     `SELECT i.id AS ingredient_id, i.name, i.unit AS ingredient_unit, i.barcode,
             pi.id AS pantry_id, pi.quantity AS stock, pi.unit AS stock_unit
      FROM ingredients i
-     JOIN pantry_items pi ON pi.ingredient_id = i.id AND pi.user_id = $1 AND pi.storage = 'frais'
+     JOIN pantry_items pi ON pi.ingredient_id = i.id AND pi.household_id = home_of($1) AND pi.storage = 'frais'
      WHERE i.id = ANY($2)
      ORDER BY pi.id
      FOR UPDATE OF pi`,
@@ -141,7 +141,7 @@ export async function syncPantryWithMeal(
   }>(
     `SELECT mp.pantry_deducted, mp.recipe_id, to_char(mp.date, 'YYYY-MM-DD') AS date, mp.ingredients_per_portion, r.servings
      FROM meal_plans mp JOIN recipes r ON r.id = mp.recipe_id
-     WHERE mp.id = $1 AND mp.user_id = $2
+     WHERE mp.id = $1 AND mp.user_id = $2 AND mp.household_id=home_of($2)
      FOR UPDATE OF mp`,
     [mealPlanId, userId]
   );
@@ -185,7 +185,7 @@ export async function restorePantry(client: PoolClient, deducted: DeductionMap |
     const { rows } = await client.query<{ unit: string | null; name: string; ingredient_unit: string | null; barcode: string | null; expires_at: string | null; date_type: DateType }>(
       `SELECT pi.unit, i.name, i.unit AS ingredient_unit, i.barcode, to_char(pi.expires_at, 'YYYY-MM-DD') AS expires_at, pi.date_type
        FROM pantry_items pi JOIN ingredients i ON i.id = pi.ingredient_id
-       WHERE pi.id = $1 AND pi.user_id = $2
+       WHERE pi.id = $1 AND pi.household_id = home_of($2)
        FOR UPDATE OF pi`,
       [Number(pantryItemId), userId]
     );
@@ -216,7 +216,7 @@ export async function restorePantry(client: PoolClient, deducted: DeductionMap |
 export async function syncPantryWithJournalEntry(client: PoolClient, entryId: number, userId: number): Promise<PantrySyncResult> {
   const { rows: entries } = await client.query<{ grams: number; unit: string; date: string; ingredient_id: number | null; from_pantry: boolean; pantry_deducted: DeductionMap }>(
     `SELECT grams, unit, to_char(date, 'YYYY-MM-DD') AS date, ingredient_id, from_pantry, pantry_deducted
-     FROM food_journal WHERE id = $1 AND user_id = $2 FOR UPDATE`,
+     FROM food_journal WHERE id = $1 AND user_id = $2 AND household_id=home_of($2) FOR UPDATE`,
     [entryId, userId]
   );
   const entry = entries[0];

@@ -1,3 +1,4 @@
+import { lockKitchen } from "@/lib/kitchen";
 import { NextRequest, NextResponse } from "next/server";
 import { query } from "@/lib/db";
 import { getAuthUser, UNAUTHENTICATED_RESPONSE } from "@/lib/auth";
@@ -20,7 +21,7 @@ export async function GET(request: NextRequest) {
       `SELECT pi.*, i.name, i.calories, i.protein, i.carbs, i.fat, i.category, i.image_url, i.barcode
        FROM pantry_items pi
        JOIN ingredients i ON pi.ingredient_id = i.id
-       WHERE pi.user_id = $1
+       WHERE pi.household_id = home_of($1)
        ORDER BY i.category, i.name, pi.storage DESC`,
       [userId]
     );
@@ -56,6 +57,7 @@ export async function POST(request: Request) {
     const addedQuantity = quantity ?? 1;
 
     const item = await withTransaction(async (client) => {
+      await lockKitchen(client, userId);
       const current = async (itemId: number) => {
         const { rows } = await client.query(
           "SELECT id, quantity, unit, to_char(expires_at, 'YYYY-MM-DD') AS expires_at, date_type, storage FROM pantry_items WHERE id = $1",
@@ -71,7 +73,7 @@ export async function POST(request: Request) {
         );
         if (claimed.rowCount === 0) {
           const { rows } = await client.query<{ pantry_item_id: number | null }>(
-            "SELECT pantry_item_id FROM pantry_add_requests WHERE user_id = $1 AND request_id = $2",
+            "SELECT pantry_item_id FROM pantry_add_requests WHERE user_id = $1 AND request_id = $2 AND pantry_item_id IN (SELECT id FROM pantry_items WHERE household_id=home_of($1))",
             [userId, request_id]
           );
           const itemId = rows[0]?.pantry_item_id;
@@ -145,7 +147,7 @@ export async function DELETE(request: Request) {
     if (parsed.response) return parsed.response;
     const { id } = parsed.data;
 
-    const result = await query("DELETE FROM pantry_items WHERE id = $1 AND user_id = $2", [id, authUser.id]);
+    const result = await query("DELETE FROM pantry_items WHERE id = $1 AND household_id = home_of($2)", [id, authUser.id]);
     if (result.rowCount === 0) {
       return NextResponse.json({ error: "Article non trouvé" }, { status: 404 });
     }

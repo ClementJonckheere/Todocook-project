@@ -29,7 +29,7 @@ export async function GET(request: NextRequest) {
          LEFT JOIN recipe_ingredients ri ON r.id = ri.recipe_id
          LEFT JOIN ingredients i ON ri.ingredient_id = i.id
          LEFT JOIN recipe_ratings rr ON r.id = rr.recipe_id
-         WHERE (r.is_public = true OR r.created_by = $1)
+         WHERE (r.is_public OR r.created_by = $1 OR r.shared_household_id = home_of($1))
            AND (r.name ILIKE $2 OR i.name ILIKE $2)
          GROUP BY r.id
          ORDER BY r.name`,
@@ -46,7 +46,7 @@ export async function GET(request: NextRequest) {
          LEFT JOIN ingredients i ON ri.ingredient_id = i.id
          LEFT JOIN recipe_ratings rr ON r.id = rr.recipe_id
          LEFT JOIN user_recipes ur ON r.id = ur.recipe_id AND ur.user_id = $1
-         WHERE r.created_by = $1 OR ur.user_id = $1
+         WHERE r.created_by = $1 OR r.shared_household_id = home_of($1) OR (ur.user_id = $1 AND r.is_public)
          GROUP BY r.id
          ORDER BY r.name`,
         [userId]
@@ -61,7 +61,7 @@ export async function GET(request: NextRequest) {
          LEFT JOIN recipe_ingredients ri ON r.id = ri.recipe_id
          LEFT JOIN ingredients i ON ri.ingredient_id = i.id
          LEFT JOIN recipe_ratings rr ON r.id = rr.recipe_id
-         WHERE r.is_public = true OR r.created_by = $1
+         WHERE r.is_public OR r.created_by = $1 OR r.shared_household_id = home_of($1)
          GROUP BY r.id
          ORDER BY r.name`,
         [userId]

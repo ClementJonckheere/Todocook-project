@@ -3,10 +3,11 @@
 import { createContext, useContext, useState, useEffect, useCallback, ReactNode } from "react";
 import { apiUrl } from "@/lib/api";
 import { isPublicPage } from "@/lib/public-pages";
-import { clearOfflineShopping } from "@/lib/offline-shopping";
+import { clearOfflineShopping, scopeShopping } from "@/lib/offline-shopping";
 
 interface User {
   id: number;
+  household_id: number;
   email: string;
   first_name: string;
   last_name: string;
@@ -64,6 +65,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   // Applique la réponse de /api/auth/me ; session expirée ou révoquée (l'API a effacé le cookie) :
   // retour à la connexion, sauf sur les pages publiques
   const applySession = useCallback((session: { user: User | null; status: number }) => {
+    if (session.user) scopeShopping(session.user.id, session.user.household_id);
     setUser(session.user);
     setLoading(false);
     // Aucun utilisateur : 200 avec null (ou 401 d'un serveur plus ancien) ; une erreur réseau ou serveur ne déconnecte pas

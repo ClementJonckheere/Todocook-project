@@ -75,7 +75,7 @@ export async function POST(request: Request) {
                 jsonb_build_object('calories', r.calories / GREATEST(r.servings, 1), 'protein', r.protein / GREATEST(r.servings, 1),
                   'carbs', r.carbs / GREATEST(r.servings, 1), 'fat', r.fat / GREATEST(r.servings, 1)) AS recipe_nutrition
          FROM meal_plans mp JOIN recipes r ON r.id = mp.recipe_id
-         WHERE mp.id = $1 AND mp.user_id = $2 FOR UPDATE OF mp`,
+         WHERE mp.id = $1 AND mp.user_id = $2 AND mp.household_id=home_of($2) FOR UPDATE OF mp`,
         [meal_plan_id, user.id]
       );
       const meal = meals[0];
@@ -216,6 +216,10 @@ export async function DELETE(request: Request) {
       // Les portions comptées n'y servent pas : seuls les ingrédients retirés à la cuisson sont lus
       const locked = await lockPrep(client, user.id, id, todayInAppTimezone());
       if (!locked) throw new Refusal(404, "Plat introuvable");
+      const cancellable = await client.query(
+        `SELECT 1 FROM meal_preps p WHERE p.id=$1 AND p.user_id=$2 AND p.departed_portions=0
+           AND NOT EXISTS (SELECT 1 FROM meal_plans WHERE prep_id=p.id AND user_id<>$2)`, [id, user.id]);
+      if (!cancellable.rowCount) throw new Refusal(409, "Seul le cuisinier peut annuler un plat qui n’a pas été utilisé par un autre membre.");
       const notRestored = await restorePantry(client, locked.pantry_deducted, user.id);
       const { rows: plans } = await client.query<{ id: number; consumed_portions: number }>(
         "UPDATE meal_plans SET prep_id = NULL WHERE prep_id = $1 RETURNING id, consumed_portions", [id]

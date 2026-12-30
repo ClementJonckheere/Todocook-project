@@ -132,9 +132,11 @@ export function AccountSettings({ email, onEmailChanged }: { email: string; onEm
         {open === "delete" && (
           <form onSubmit={submitDelete} className="mt-3 space-y-2">
             <p className="text-xs text-gray-600 dark:text-gray-300">
-              Votre compte et toutes vos données seront définitivement supprimés : profil, garde-manger, planning,
-              journal, listes de courses, recettes privées. Une recette publique utilisée par d&apos;autres personnes
-              est conservée, sans lien avec vous. Pensez à exporter vos données avant.
+              Votre compte, votre journal, votre planning et vos espaces archivés seront supprimés définitivement.
+              Les stocks et listes du foyer restent aux autres membres. Les recettes encore nécessaires à des
+              préparations ou utilisées par d&apos;autres sont conservées sans lien avec votre compte.
+              Pensez à exporter vos données avant.
+              Si vous êtes propriétaire, le membre le plus ancien reprend le foyer. Sans autre membre, le foyer et ses profils disparaissent.
             </p>
             <label className="block text-xs text-gray-600 dark:text-gray-300">Mot de passe
               <input type="password" required autoComplete="current-password" value={deletePassword} onChange={(e) => setDeletePassword(e.target.value)} className={field} />

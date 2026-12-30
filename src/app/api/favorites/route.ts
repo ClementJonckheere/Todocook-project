@@ -22,7 +22,7 @@ export async function GET(request: NextRequest) {
        LEFT JOIN recipe_ingredients ri ON r.id = ri.recipe_id
        LEFT JOIN ingredients i ON ri.ingredient_id = i.id
        LEFT JOIN recipe_ratings rr ON r.id = rr.recipe_id
-       WHERE rf.user_id = $1 AND (r.is_public OR r.created_by = $1)
+       WHERE rf.user_id = $1 AND (r.is_public OR r.created_by = $1 OR r.shared_household_id = home_of($1))
        GROUP BY r.id, rf.created_at
        ORDER BY rf.created_at DESC`,
       [userId]

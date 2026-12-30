@@ -35,7 +35,7 @@ export function stockSql(user: string, today: string) {
         'available', lots.usable, 'stockUnit', pi.unit, 'expiresAt', lots.first_usable, 'unverified', lots.unverified) ORDER BY i.name)`,
     joins: `JOIN recipe_ingredients ri ON ri.recipe_id = r.id
        JOIN ingredients i ON i.id = ri.ingredient_id
-       LEFT JOIN pantry_items pi ON pi.ingredient_id = i.id AND pi.user_id = ${user} AND pi.storage = 'frais'
+       LEFT JOIN pantry_items pi ON pi.ingredient_id = i.id AND pi.household_id = home_of(${user}) AND pi.storage = 'frais'
        LEFT JOIN LATERAL (
          SELECT sum(l.quantity) FILTER (WHERE l.expires_at IS NULL OR l.expires_at >= ${today}::date OR l.date_type = 'ddm') AS usable,
                 min(l.expires_at) FILTER (WHERE l.expires_at >= ${today}::date) AS first_usable,
@@ -62,7 +62,7 @@ export async function stockByRecipe(userId: number, today: string): Promise<Map<
     `SELECT r.id, ${sql.column} AS ingredients
      FROM recipes r
      ${sql.joins}
-     WHERE r.is_public OR r.created_by = $1
+     WHERE r.is_public OR r.created_by = $1 OR r.shared_household_id = home_of($1)
      GROUP BY r.id`,
     [userId, today]
   );

@@ -34,7 +34,7 @@ export interface PantryUpdate {
 export async function applyPantryUpdate(client: PoolClient, userId: number, update: PantryUpdate): Promise<{ status: number; error: string } | null> {
   const { id, lot_id, quantity, expires_at, date_type, lots: lotChanges } = update;
     const { rows: items } = await client.query<{ id: number; quantity: number; expires_at: string | null; date_type: DateType }>(
-      "SELECT id, quantity, to_char(expires_at, 'YYYY-MM-DD') AS expires_at, date_type FROM pantry_items WHERE id = $1 AND user_id = $2 FOR UPDATE",
+      "SELECT id, quantity, to_char(expires_at, 'YYYY-MM-DD') AS expires_at, date_type FROM pantry_items WHERE id = $1 AND household_id = home_of($2) FOR UPDATE",
       [id, userId]
     );
     if (!items[0]) return { status: 404, error: "Article non trouvé" };

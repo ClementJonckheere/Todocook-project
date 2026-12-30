@@ -21,7 +21,7 @@ export async function POST(
 
     // Get original list (with ownership check)
     const { rows: lists } = await query(
-      `SELECT * FROM shopping_lists WHERE id = $1 AND user_id = $2`,
+      `SELECT * FROM shopping_lists WHERE id = $1 AND household_id = home_of($2)`,
       [id, userId]
     );
     if (lists.length === 0) {

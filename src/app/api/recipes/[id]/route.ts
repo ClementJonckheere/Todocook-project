@@ -19,7 +19,7 @@ export async function GET(_: Request, { params }: { params: Promise<{ id: string
 
     // Recette publique ou créée par l'utilisateur ; les recettes privées des autres restent introuvables
     const { rows: recipeRows } = await query(
-      "SELECT * FROM recipes WHERE id = $1 AND (is_public OR created_by = $2)",
+      "SELECT * FROM recipes WHERE id = $1 AND (is_public OR created_by = $2 OR shared_household_id = home_of($2))",
       [recipeId, userId]
     );
     if (recipeRows.length === 0) {
@@ -118,7 +118,7 @@ export async function PUT(request: Request, { params }: { params: Promise<{ id: 
     await client.query("BEGIN");
     await client.query(
       `UPDATE recipes SET name = $1, description = $2, instructions = $3, prep_time = $4, cook_time = $5,
-         servings = $6, calories = $7, protein = $8, carbs = $9, fat = $10, image_url = $11, is_public = $12,
+         servings = $6, calories = $7, protein = $8, carbs = $9, fat = $10, image_url = $11, is_public = $12, shared_household_id = CASE WHEN $12 THEN NULL ELSE shared_household_id END,
          updated_at = NOW()
        WHERE id = $13 AND created_by = $14`,
       [
@@ -157,7 +157,7 @@ export async function DELETE(_: Request, { params }: { params: Promise<{ id: str
       "SELECT 1 FROM meal_plans mp JOIN recipes r ON r.id = mp.recipe_id WHERE r.id = $1 AND r.created_by = $2 LIMIT 1",
       [recipeId, authUser.id]
     );
-    if (planned.rowCount) return NextResponse.json({ error: "Cette recette figure dans le planning ou le journal." }, { status: 409 });
+    if (planned.rowCount || (await query("SELECT 1 FROM meal_preps p JOIN recipes r ON r.id=p.recipe_id WHERE p.recipe_id=$1 AND r.created_by=$2 LIMIT 1", [recipeId, authUser.id])).rowCount) return NextResponse.json({ error: "Cette recette figure dans le planning ou le journal." }, { status: 409 });
 
     const result = await query("DELETE FROM recipes WHERE id = $1 AND created_by = $2", [recipeId, authUser.id]);
     if (result.rowCount === 0) {

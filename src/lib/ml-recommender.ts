@@ -544,7 +544,7 @@ export async function buildRecommenderForUser(db: Queryable, userId: number): Pr
     `SELECT r.*, ARRAY_AGG(ri.ingredient_id) AS ingredient_ids
      FROM recipes r
      JOIN recipe_ingredients ri ON r.id = ri.recipe_id
-     WHERE r.is_public = true OR r.created_by = $1
+     WHERE r.is_public OR r.created_by = $1 OR r.shared_household_id = home_of($1)
      GROUP BY r.id`,
     [userId]
   );

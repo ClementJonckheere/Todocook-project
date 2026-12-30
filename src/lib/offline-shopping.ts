@@ -7,6 +7,21 @@
 import { clearPendingChecks } from "./offline-checks";
 import { clearUnsureWrites } from "./unsure-writes";
 
+const SHOPPING_SCOPE = "todocook.shoppingScope";
+
+/** Les coches en attente et les copies locales appartiennent à un compte et à un foyer précis. */
+export function scopeShopping(user: number, home: number) {
+  const key = user + "/" + home;
+  try {
+    const target = storage();
+    if (!target || target.getItem(SHOPPING_SCOPE) === key) return;
+    clearOfflineShopping();
+    target.setItem(SHOPPING_SCOPE, key);
+  } catch {
+    // Stockage local désactivé.
+  }
+}
+
 export const SHOPPING_SNAPSHOT_KEY = "todocook.shoppingList.v1";
 /** Cache du service worker qui garde la page « Liste de courses » (voir public/sw.js). */
 export const OFFLINE_PAGES_CACHE = "todocook-pages";
@@ -82,6 +97,7 @@ export function clearOfflineShopping(): void {
   clearUnsureWrites();
   try {
     storage()?.removeItem(SHOPPING_SNAPSHOT_KEY);
+    storage()?.removeItem(SHOPPING_SCOPE);
   } catch {
     // rien à effacer
   }

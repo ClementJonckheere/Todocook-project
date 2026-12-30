@@ -14,7 +14,7 @@ export async function GET() {
       return NextResponse.json(null);
     }
 
-    const { rows } = await query("SELECT * FROM users WHERE id = $1", [user.id]);
+    const { rows } = await query("SELECT u.*, home_of(u.id) AS household_id FROM users u WHERE u.id = $1", [user.id]);
     if (rows.length === 0) {
       return NextResponse.json(null);
     }

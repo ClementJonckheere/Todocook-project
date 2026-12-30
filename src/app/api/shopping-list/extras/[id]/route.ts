@@ -29,7 +29,7 @@ export async function PATCH(request: NextRequest, { params }: { params: Promise<
              WHEN (CASE WHEN $4 THEN $5::double precision ELSE quantity END) IS NULL THEN NULL
              WHEN $6 THEN $7::text
              ELSE unit END
-       WHERE id = $1 AND user_id = $2
+       WHERE id = $1 AND household_id = home_of($2)
        RETURNING ${EXTRA_COLUMNS}`,
       [routeParams.data.id, authUser.id, checked ?? null, quantity !== undefined, quantity ?? null, unit !== undefined, unit ?? null]
     );
@@ -47,7 +47,7 @@ export async function DELETE(_request: NextRequest, { params }: { params: Promis
     if (!authUser) return NextResponse.json(UNAUTHENTICATED_RESPONSE, { status: 401 });
     const routeParams = parseWith(listParamsSchema, await params);
     if (routeParams.response) return routeParams.response;
-    const result = await query("DELETE FROM shopping_extras WHERE id = $1 AND user_id = $2", [routeParams.data.id, authUser.id]);
+    const result = await query("DELETE FROM shopping_extras WHERE id = $1 AND household_id = home_of($2)", [routeParams.data.id, authUser.id]);
     if (result.rowCount === 0) return NextResponse.json(NOT_FOUND, { status: 404 });
     return NextResponse.json({ success: true });
   } catch (error) {

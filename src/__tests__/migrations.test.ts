@@ -162,3 +162,68 @@ describeDb("migration 006 (recettes de référence recalculées depuis leurs ing
     }
   });
 });
+
+describeDb("migration 027 sur des comptes existants", () => {
+  const pool = new Pool({ connectionString: url });
+  afterAll(() => pool.end());
+
+  it("crée un foyer individuel par compte sans modifier les données existantes", async () => {
+    const { readFileSync } = await import("fs");
+    const { MIGRATIONS_DIR } = await import("@/lib/migrate");
+    const db = await pool.connect();
+    try {
+      await db.query("BEGIN");
+      await db.query("CREATE SCHEMA before_households; SET LOCAL search_path TO before_households");
+      await db.query("CREATE TABLE users(id SERIAL PRIMARY KEY, first_name TEXT); INSERT INTO users(first_name) VALUES ('Ada'),('Tom')");
+      await db.query("CREATE TABLE pantry_items(user_id INT REFERENCES users(id), quantity INT); INSERT INTO pantry_items VALUES(1,500),(2,200)");
+      await db.query(readFileSync(MIGRATIONS_DIR + "/027_households.sql", "utf8"));
+      const result = await db.query(`SELECT first_name,quantity,household_id,role FROM users u
+        JOIN household_members m ON m.user_id=u.id JOIN pantry_items p ON p.user_id=u.id ORDER BY u.id`);
+      expect(result.rows).toEqual([
+        { first_name: "Ada", quantity: 500, household_id: expect.any(Number), role: "owner" },
+        { first_name: "Tom", quantity: 200, household_id: expect.any(Number), role: "owner" },
+      ]);
+      expect(result.rows[0].household_id).not.toBe(result.rows[1].household_id);
+    } finally {
+      await db.query("ROLLBACK");
+      db.release();
+    }
+  });
+});
+
+describeDb("migration 028 avec un foyer déjà constitué", () => {
+  const pool = new Pool({ connectionString: url });
+  afterAll(() => pool.end());
+
+  it("sépare les stocks et les coches identiques des deux anciens espaces", async () => {
+    const { readFileSync } = await import("fs");
+    const { MIGRATIONS_DIR } = await import("@/lib/migrate");
+    const db = await pool.connect();
+    try {
+      await db.query("BEGIN");
+      await db.query("CREATE SCHEMA before_kitchen; SET LOCAL search_path TO before_kitchen");
+      for (const f of listMigrationFiles().filter(f => f < "028")) {
+        await db.query(readFileSync(MIGRATIONS_DIR + "/" + f, "utf8"));
+      }
+      await db.query(`
+        INSERT INTO users(email,first_name,last_name) VALUES ('a@example.org','A','A'),('b@example.org','B','B');
+        DELETE FROM households WHERE id=(SELECT household_id FROM household_members WHERE user_id=2);
+        INSERT INTO household_members SELECT 2, household_id, 'adult' FROM household_members WHERE user_id=1;
+        INSERT INTO ingredients(name) VALUES ('Riz');
+        INSERT INTO pantry_items(user_id,ingredient_id,quantity) VALUES (1,1,500),(2,1,200);
+        INSERT INTO shopping_checks(user_id,week_start,ingredient_id,unit,quantity)
+          VALUES (1,'2027-01-04',1,'g',30),(2,'2027-01-04',1,'g',60)`);
+      await db.query(readFileSync(MIGRATIONS_DIR + "/028_household_kitchen.sql", "utf8"));
+      const result = await db.query(`SELECT p.quantity AS stock,c.quantity AS checked,h.archived_for,
+        p.household_id=home_of(2) AS active FROM pantry_items p JOIN shopping_checks c USING(household_id)
+        JOIN households h ON h.id=p.household_id ORDER BY p.user_id`);
+      expect(result.rows).toEqual([
+        { stock: 500, checked: 30, archived_for: null, active: true },
+        { stock: 200, checked: 60, archived_for: 2, active: false },
+      ]);
+    } finally {
+      await db.query("ROLLBACK");
+      db.release();
+    }
+  });
+});

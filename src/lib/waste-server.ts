@@ -83,7 +83,7 @@ export async function throwFromPantry(client: PoolClient, userId: number, input:
   }>(
     `SELECT pi.id, pi.quantity, pi.unit, pi.ingredient_id, i.name, i.unit AS ingredient_unit, i.barcode, i.calories
      FROM pantry_items pi JOIN ingredients i ON i.id = pi.ingredient_id
-     WHERE pi.id = $1 AND pi.user_id = $2 FOR UPDATE OF pi`,
+     WHERE pi.id = $1 AND pi.household_id = home_of($2) FOR UPDATE OF pi`,
     [input.pantryItemId, userId]
   );
   const replay = await entryByRequest(client, userId, input.requestId);
@@ -180,7 +180,7 @@ export async function undoWaste(client: PoolClient, userId: number, id: number):
     const { rows: items } = await client.query<{ unit: string | null; name: string; ingredient_unit: string | null; barcode: string | null }>(
       `SELECT pi.unit, i.name, i.unit AS ingredient_unit, i.barcode
        FROM pantry_items pi JOIN ingredients i ON i.id = pi.ingredient_id
-       WHERE pi.id = $1 AND pi.user_id = $2 FOR UPDATE OF pi`, [log.pantry_item_id, userId]
+       WHERE pi.id = $1 AND pi.household_id = home_of($2) FOR UPDATE OF pi`, [log.pantry_item_id, userId]
     );
     const item = items[0];
     // Unité de l'article changée depuis le geste : quantités converties, sinon rien n'est remis
@@ -191,7 +191,7 @@ export async function undoWaste(client: PoolClient, userId: number, id: number):
   } else if (log.source === "plat" && log.prep_id !== null) {
     const { rowCount } = await client.query(
       `UPDATE meal_preps SET discarded_portions = GREATEST(0, discarded_portions - $3), updated_at = NOW()
-       WHERE id = $1 AND user_id = $2`, [log.prep_id, userId, Number(log.quantity)]
+       WHERE id = $1 AND household_id = home_of($2)`, [log.prep_id, userId, Number(log.quantity)]
     );
     restored = (rowCount ?? 0) > 0;
   }
@@ -219,7 +219,7 @@ export async function wasteRisks(userId: number, today: string): Promise<WasteRi
      FROM pantry_items pi
      JOIN ingredients i ON i.id = pi.ingredient_id
      JOIN pantry_lots pl ON pl.pantry_item_id = pi.id
-     WHERE pi.user_id = $1 AND pl.expires_at IS NOT NULL AND pl.expires_at <= $2
+     WHERE pi.household_id = home_of($1) AND pl.expires_at IS NOT NULL AND pl.expires_at <= $2
        AND COALESCE(pi.storage, '') <> 'congelateur'
        -- Lot à date limite (DLC) dépassée : plus rien à sauver, il est à jeter
        AND NOT (pl.expires_at < $3 AND pl.date_type = 'dlc')

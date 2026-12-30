@@ -77,7 +77,7 @@ export async function GET(request: NextRequest) {
 
     // Get user's pantry items
     const { rows: pantryItems } = await query(
-      "SELECT ingredient_id FROM pantry_items WHERE user_id = $1",
+      "SELECT ingredient_id FROM pantry_items WHERE household_id = home_of($1)",
       [userId]
     );
     const pantryIds = new Set(pantryItems.map((p: { ingredient_id: number }) => p.ingredient_id));
@@ -87,7 +87,7 @@ export async function GET(request: NextRequest) {
       `SELECT r.*, STRING_AGG(ri.ingredient_id::text, ',') as ingredient_ids
        FROM recipes r
        JOIN recipe_ingredients ri ON r.id = ri.recipe_id
-       WHERE r.is_public = true OR r.created_by = $1
+       WHERE r.is_public OR r.created_by = $1 OR r.shared_household_id = home_of($1)
        GROUP BY r.id`,
       [userId]
     ) as { rows: Recipe[] };

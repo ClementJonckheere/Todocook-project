@@ -1,8 +1,8 @@
 import { query } from "./db";
 
 /**
- * Règle d'accès aux recettes : une recette est visible si elle est publique
- * ou si l'utilisateur l'a créée. Les recettes privées des autres sont introuvables (404),
+ * Règle d'accès aux recettes : une recette est visible si elle est publique, partagée avec
+ * le foyer actuel ou créée par l’utilisateur. Les recettes privées des autres sont introuvables (404),
  * pour ne pas révéler leur existence.
  */
 
@@ -14,7 +14,7 @@ export function parseRecipeId(value: unknown): number | null {
 
 export async function canAccessRecipe(recipeId: number, userId: number): Promise<boolean> {
   const { rowCount } = await query(
-    "SELECT 1 FROM recipes WHERE id = $1 AND (is_public OR created_by = $2)",
+    "SELECT 1 FROM recipes WHERE id = $1 AND (is_public OR created_by = $2 OR shared_household_id = home_of($2))",
     [recipeId, userId]
   );
   return (rowCount ?? 0) > 0;

@@ -24,7 +24,7 @@ export async function PUT(
 
     // Verify list ownership
     const { rows: lists } = await query(
-      `SELECT id FROM shopping_lists WHERE id = $1 AND user_id = $2`,
+      `SELECT id FROM shopping_lists WHERE id = $1 AND household_id = home_of($2)`,
       [id, userId]
     );
     if (lists.length === 0) {
@@ -66,7 +66,7 @@ export async function DELETE(
 
     // Verify list ownership
     const { rows: lists } = await query(
-      `SELECT id FROM shopping_lists WHERE id = $1 AND user_id = $2`,
+      `SELECT id FROM shopping_lists WHERE id = $1 AND household_id = home_of($2)`,
       [id, userId]
     );
     if (lists.length === 0) {
