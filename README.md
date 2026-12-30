@@ -302,3 +302,22 @@ Le secret figure après le caractère # dans le lien, seule son empreinte est en
   Les invités anonymes sont comptés en portions. Le plat entier est limité à 100 portions.
 - Si le chargement du foyer échoue, réessayer ou choisir explicitement **Prévoir pour moi seul**.
   Un repas non servi disparaît quand son dernier convive quitte le foyer, sauf s’il reste des invités.
+
+### Prévoir un repas en français (web et PWA)
+
+Dans **Planning → Ajouter un repas** ou dans la recherche de l’accueil, saisir une recette, un ingrédient
+ou une phrase. Par exemple « Saumon demain midi pour quatre personnes », « Crêpes samedi matin pour
+moi et Léo » ou « Pâtes le 12 janvier au dîner avec deux invités ».
+
+1. Choisir une recette existante parmi les résultats. En son absence, utiliser **Créer une recette**.
+2. Vérifier la date, le créneau et les convives. Un jour de semaine seul désigne sa prochaine occurrence,
+   aujourd’hui compris. Sans jour ni créneau, la proposition est le dîner du jour sélectionné.
+3. Vérifier les parts puis confirmer. Les courses de la semaine sont recalculées en tenant compte du stock.
+
+Le décompte porte sur les personnes. Un profil à demi-portion compte pour une personne. Au-delà du foyer,
+les personnes supplémentaires sont proposées comme invités. Si le nombre est inférieur ou si un prénom est
+ambigu, sélectionner les convives manuellement. Les parts restent modifiables avant validation.
+
+La phrase est analysée sur l’appareil avec des règles françaises, un repas à la fois. Les nombres de un à
+douze peuvent être écrits en lettres. Le sélecteur charge les titres et ingrédients des recettes accessibles.
+Aucun service d’IA, nouvelle clé ou migration supplémentaire n’est requis.

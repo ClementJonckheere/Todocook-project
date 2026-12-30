@@ -18,6 +18,20 @@ export async function GET(request: NextRequest) {
     const userId = authUser.id;
     const onlyUser = searchParams.get("onlyUser");
 
+    // Index de recherche du sélecteur. La phrase et les prénoms restent sur l'appareil.
+    if (searchParams.get("picker") === "1") {
+      const { rows } = await query(
+        `SELECT r.id, r.name, r.calories, r.servings,
+          (SELECT string_agg(i.name, ' ') FROM recipe_ingredients ri
+             JOIN ingredients i ON i.id=ri.ingredient_id WHERE ri.recipe_id=r.id) AS ingredient_names,
+          COALESCE((SELECT AVG(rr.rating) FROM recipe_ratings rr WHERE rr.recipe_id=r.id), 0) AS avg_rating,
+          EXISTS(SELECT 1 FROM recipe_favorites rf WHERE rf.recipe_id=r.id AND rf.user_id=$1) AS is_favorite
+         FROM recipes r
+         WHERE r.is_public OR r.created_by=$1 OR r.shared_household_id=home_of($1)
+         ORDER BY r.name, r.id`, [userId]);
+      return NextResponse.json(rows, { headers: { "Cache-Control": "private, no-store" } });
+    }
+
     let result;
     if (search) {
       result = await query(

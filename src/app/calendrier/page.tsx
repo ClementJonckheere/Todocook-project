@@ -530,7 +530,12 @@ function Planning() {
         days={days}
         initialDay={selected}
         onClose={() => setSearchOpen(false)}
-        onPlanned={(message) => { setToast({ message, actions: [] }); reload(); }}
+        onPlanned={(message, date) => {
+          setWeekStart(iso(startOfWeek(parseISO(date), { weekStartsOn: 1 })));
+          setPickedDay(date);
+          setToast({ message, actions: [] });
+          reload();
+        }}
       />
       <Toast message={toast?.message ?? null} detail={toast?.detail} actions={toast?.actions} onDismiss={dismissToast} />
     </div>
