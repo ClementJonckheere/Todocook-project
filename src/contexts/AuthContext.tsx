@@ -1,5 +1,7 @@
 "use client";
 
+import { useKitchenSync } from "@/lib/use-kitchen-sync";
+
 import { createContext, useContext, useState, useEffect, useCallback, ReactNode } from "react";
 import { apiUrl } from "@/lib/api";
 import { isPublicPage } from "@/lib/public-pages";
@@ -61,6 +63,8 @@ async function fetchSession(): Promise<{ user: User | null; status: number }> {
 export function AuthProvider({ children }: { children: ReactNode }) {
   const [user, setUser] = useState<User | null>(null);
   const [loading, setLoading] = useState(true);
+
+  useKitchenSync(user?.id, user?.household_id);
 
   // Applique la réponse de /api/auth/me ; session expirée ou révoquée (l'API a effacé le cookie) :
   // retour à la connexion, sauf sur les pages publiques

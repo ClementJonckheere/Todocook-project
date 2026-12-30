@@ -1,0 +1,74 @@
+import { call, closeDb, createIngredient, createRecipe, createUser, describeDb, query, type TestUser } from "../support/api-harness";
+import { requestContext } from "../support/next-headers";
+import { getPool } from "@/lib/db";
+import { hashToken, SESSION_COOKIE } from "@/lib/auth";
+import { GET } from "@/app/api/household/events/route";
+import * as homes from "@/app/api/household/route";
+
+async function open(user?: TestUser, fakeHome = 0) {
+  requestContext.headers = new Headers();
+  requestContext.cookies = new Map(user ? [[SESSION_COOKIE, user.token]] : []);
+  return GET(new Request("http://localhost/api/household/events?household_id=" + fakeHome));
+}
+
+async function listen(user: TestUser, home: number) {
+  const response = await open(user, home + 1);
+  expect(response.headers.get("content-type")).toContain("text/event-stream");
+  const reader = response.body!.getReader();
+  const next = async () => new TextDecoder().decode((await reader.read()).value);
+  expect(await next()).toBe(`data: ready ${user.id} ${home}\n\n`);
+  return { next, close: () => reader.cancel() };
+}
+
+const homeOf = async (u: TestUser) => (await query("SELECT home_of($1) AS id", [u.id])).rows[0].id;
+const change = async (u: TestUser, body: object) =>
+  (await call(homes.POST, "/x", { token: u.token, method: "POST", body: { home: await homeOf(u), ...body } })).body;
+
+describeDb("Flux du foyer", () => {
+  afterAll(closeDb);
+  it("refuse une session absente ou révoquée", async () => {
+    expect((await open()).status).toBe(401);
+    const user = await createUser("flux");
+    await query("DELETE FROM sessions WHERE token_hash=$1", [hashToken(user.token)]);
+    expect((await open(user)).status).toBe(401);
+  });
+
+  it("transmet uniquement les rubriques du foyer validées en base, puis coupe le membre retiré", async () => {
+    const a = await createUser("a"), b = await createUser("b"), outsider = await createUser("x");
+    const id = await homeOf(a);
+    await change(b, { action: "join", token: (await change(a, { action: "invite" })).token });
+    const first = await listen(a, id);
+    const second = await listen(b, id);
+    try {
+      const client = await (await getPool()).connect();
+      try {
+        await client.query("BEGIN");
+        await client.query("INSERT INTO shopping_lists(user_id,title) VALUES($1,'Annulé')", [a.id]);
+        await client.query("ROLLBACK");
+      } finally { client.release(); }
+      await query("INSERT INTO shopping_lists(user_id,title) VALUES($1,'Autre famille')", [outsider.id]);
+      await createRecipe(a, { name: "Recette privée" });
+      const ingredient = await createIngredient();
+      await query("INSERT INTO pantry_items(user_id,ingredient_id,quantity) VALUES($1,$2,100)", [a.id,ingredient.id]);
+      expect(await first.next()).toBe("data: stock\n\n");
+      expect(await second.next()).toBe("data: stock\n\n");
+      await change(a, { action: "remove", id: b.id });
+      expect(await second.next()).toBe("data: reset\n\n");
+      expect(await second.next()).toBe("");
+      expect(await first.next()).toContain("home");
+      await query("INSERT INTO shopping_lists(user_id,title) VALUES($1,'Courses')", [a.id]);
+      expect(await first.next()).toBe("data: lists\n\n");
+    } finally { await first.close(); await second.close(); }
+  }, 20000);
+
+  it("interrompt aussi une connexion ouverte avant la révocation de la session", async () => {
+    const user = await createUser("session");
+    const stream = await listen(user, await homeOf(user));
+    try {
+      await query("DELETE FROM sessions WHERE token_hash=$1", [hashToken(user.token)]);
+      await query("INSERT INTO shopping_lists(user_id,title) VALUES($1,'Après révocation')", [user.id]);
+      expect(await stream.next()).toBe("data: reset\n\n");
+      expect(await stream.next()).toBe("");
+    } finally { await stream.close(); }
+  });
+});

@@ -1,5 +1,7 @@
 "use client";
 
+import { useKitchenRevision } from "@/lib/use-kitchen-sync";
+
 import { useEffect, useState } from "react";
 import Link from "next/link";
 import { ChefHat, ChevronLeft, ChevronRight } from "lucide-react";
@@ -31,6 +33,7 @@ export function EatNowSheet({ open, today, onClose, onAdded, onOpenRecipe }: {
 function EatNow({ today, onAdded, onOpenRecipe }: { today: string; onAdded: (message: string) => void; onOpenRecipe: (id: number, portions: number) => void }) {
   const [state, setState] = useState<{ attempt: number; data: EatNowResponse | null; failed: boolean } | null>(null);
   const [attempt, setAttempt] = useState(0);
+  const live = useKitchenRevision("stock meals recipes");
   const [chosen, setChosen] = useState<EatNowSuggestion | null>(null);
 
   useEffect(() => {
@@ -44,7 +47,7 @@ function EatNow({ today, onAdded, onOpenRecipe }: { today: string; onAdded: (mes
       })
       .catch(() => { if (active) setState({ attempt, data: null, failed: true }); });
     return () => { active = false; };
-  }, [today, attempt]);
+  }, [today, attempt, live]);
 
   const loading = state?.attempt !== attempt;
   const data = loading ? null : state?.data ?? null;

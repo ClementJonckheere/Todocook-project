@@ -7,7 +7,7 @@ types.setTypeParser(types.builtins.DATE, (value: string) => value);
 
 const DEFAULT_DEV_URL = "postgresql://todocook:todocook@localhost:5432/todocook";
 
-function databaseUrl(): string {
+export function databaseUrl(): string {
   const url = process.env.DATABASE_URL;
   if (url) return url;
   if (process.env.NODE_ENV === "production") {

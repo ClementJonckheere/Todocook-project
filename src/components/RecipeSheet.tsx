@@ -1,5 +1,7 @@
 "use client";
 
+import { useKitchenRevision } from "@/lib/use-kitchen-sync";
+
 import { useEffect, useState } from "react";
 import { Clock, Users } from "lucide-react";
 import { apiUrl } from "@/lib/api";
@@ -22,6 +24,7 @@ interface RecipeDetail {
 export function RecipeSheet({ recipeId, portions = 1, onClose }: { recipeId: number | null; portions?: number; onClose: () => void }) {
   const [loaded, setLoaded] = useState<{ id: number; recipe: RecipeDetail | null } | null>(null);
 
+  const live = useKitchenRevision("recipes meals");
   useEffect(() => {
     if (recipeId === null) return;
     let active = true;
@@ -30,7 +33,7 @@ export function RecipeSheet({ recipeId, portions = 1, onClose }: { recipeId: num
       .then((recipe) => { if (active) setLoaded({ id: recipeId, recipe }); })
       .catch(() => { if (active) setLoaded({ id: recipeId, recipe: null }); });
     return () => { active = false; };
-  }, [recipeId]);
+  }, [recipeId, live]);
 
   const current = loaded && loaded.id === recipeId ? loaded : null;
   const recipe = current?.recipe ?? null;

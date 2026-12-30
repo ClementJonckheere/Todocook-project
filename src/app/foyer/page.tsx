@@ -1,5 +1,7 @@
 "use client";
 
+import { useKitchenRevision } from "@/lib/use-kitchen-sync";
+
 import Link from "next/link";
 import { useEffect, useState } from "react";
 import { ArrowLeft, Users, RefreshCw, Copy } from "lucide-react";
@@ -38,6 +40,7 @@ export default function HouseholdPage() {
   const [child, setChild] = useState("");
   const [childShare, setChildShare] = useState(1);
 
+  const live = useKitchenRevision("home", busy);
   useEffect(() => {
     let active = true;
     const token = inviteFragment();
@@ -45,7 +48,7 @@ export default function HouseholdPage() {
       .then(result => { if (active) { setData({ ...result, previewToken: token }); setError(""); } })
       .catch(e => { if (active) setError(e.message || "Connexion interrompue."); });
     return () => { active = false; };
-  }, [revision]);
+  }, [revision, live]);
 
   const home = data?.home;
   const me = home?.members.find(m => m.id === user?.id);

@@ -1,5 +1,7 @@
 "use client";
 
+import { useKitchenRevision } from "@/lib/use-kitchen-sync";
+
 import { useCallback, useEffect, useState } from "react";
 import Link from "next/link";
 import { CalendarDays, ChevronLeft, ChevronRight, History, ScanBarcode, Search, X } from "lucide-react";
@@ -53,6 +55,7 @@ export function FoodJournal({ initialFood, initialDate }: { initialFood: Journal
   const [data, setData] = useState<DayData | null>(null);
   const [goal, setGoal] = useState<number | null>(null);
   const [recent, setRecent] = useState<JournalFood[]>([]);
+  const live = useKitchenRevision("meals recipes");
   const [revision, setRevision] = useState(0);
   const [retrying, setRetrying] = useState(false);
   const [search, setSearch] = useState("");
@@ -92,7 +95,7 @@ export function FoodJournal({ initialFood, initialDate }: { initialFood: Journal
       setRetrying(false);
     });
     return () => { active = false; };
-  }, [day, revision]);
+  }, [day, revision, live]);
 
   useEffect(() => {
     let active = true;

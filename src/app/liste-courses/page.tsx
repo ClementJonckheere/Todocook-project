@@ -1,5 +1,7 @@
 "use client";
 
+import { useKitchenRevision } from "@/lib/use-kitchen-sync";
+
 import { Suspense, useState, useEffect } from "react";
 import { useRouter, useSearchParams } from "next/navigation";
 import {
@@ -83,6 +85,7 @@ function WeeklyList({ initialDay }: { initialDay: string | null }) {
 
   const refreshQueued = () => setQueued(pendingCount(readPending(), week));
 
+  const live = useKitchenRevision("stock meals recipes shopping", sending > 0 || puttingAway);
   useEffect(() => {
     let active = true;
     const end = format(addDays(new Date(`${week}T00:00:00`), 6), "yyyy-MM-dd");
@@ -134,7 +137,7 @@ function WeeklyList({ initialDay }: { initialDay: string | null }) {
       })
       .finally(() => { if (active) setQueued(pendingCount(readPending(), week)); });
     return () => { active = false; };
-  }, [week, today, attempt]);
+  }, [week, today, attempt, live]);
 
   // Chaque liste chargée (coches comprises) est gardée sur l'appareil pour la consulter hors connexion.
   // Hors connexion, la liste enregistrée garde sa date et reçoit les coches faites en magasin.

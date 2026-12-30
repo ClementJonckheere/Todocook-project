@@ -1,5 +1,7 @@
 "use client";
 
+import { useKitchenRevision } from "@/lib/use-kitchen-sync";
+
 import { useState, useEffect } from "react";
 import {
   Plus,
@@ -46,19 +48,23 @@ export default function PenseBetePage() {
   const [editingTitle, setEditingTitle] = useState<number | null>(null);
   const [editTitle, setEditTitle] = useState("");
 
+  const live = useKitchenRevision("lists");
   useEffect(() => {
     let active = true;
     fetch(apiUrl("/api/shopping-lists"))
       .then(async (res) => {
         if (res.ok && active) {
           const data = await res.json();
-          if (active) setLists(Array.isArray(data) ? data : []);
+          if (active && Array.isArray(data)) {
+            setLists(data);
+            setSelectedList(current => current ? data.find((list: ShoppingList) => list.id === current.id) ?? null : null);
+          }
         }
       })
       .catch((err) => console.error("Load lists error:", err))
       .finally(() => { if (active) setLoading(false); });
     return () => { active = false; };
-  }, []);
+  }, [live]);
 
   const createList = async () => {
     if (!newListTitle.trim()) return;

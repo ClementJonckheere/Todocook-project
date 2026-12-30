@@ -1,5 +1,7 @@
 "use client";
 
+import { useKitchenRevision } from "@/lib/use-kitchen-sync";
+
 import { Suspense, useCallback, useEffect, useRef, useState } from "react";
 import { useRouter, useSearchParams } from "next/navigation";
 import Link from "next/link";
@@ -91,6 +93,7 @@ function Planning() {
   // Jour affiché : celui choisi s'il est dans la semaine, sinon aujourd'hui, sinon le lundi
   const selected = pickedDay && days.includes(pickedDay) ? pickedDay : days.includes(today) ? today : weekStart;
 
+  const live = useKitchenRevision("meals recipes stock shopping home", familyBusy);
   useEffect(() => {
     let active = true;
     const read = (path: string) => fetch(apiUrl(path)).then((res) => (res.ok ? res.json() : null));
@@ -117,7 +120,7 @@ function Planning() {
       .then((list) => { if (active) setPreps(Array.isArray(list) ? list : null); })
       .catch(() => { if (active) setPreps(null); });
     return () => { active = false; };
-  }, [weekStart, weekEnd, revision, today]);
+  }, [weekStart, weekEnd, revision, today, live]);
 
   const failed = failedWeek === weekStart;
   const loading = data?.week !== weekStart;
