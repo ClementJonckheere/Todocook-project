@@ -13,6 +13,9 @@ const primary = "rounded-full bg-primary-600 px-4 py-3 text-sm font-bold text-wh
 const action = "py-2 text-sm font-semibold text-primary-700 dark:text-primary-300 underline";
 const danger = "py-2 text-sm font-semibold text-red-700 dark:text-red-300";
 const input = "w-full min-w-0 rounded-xl border bg-transparent px-3 py-3 text-base";
+/** Portions habituelles proposées pour un profil sans compte */
+const SHARES = [0.5, 0.75, 1, 1.5, 2];
+const shareLabel = (value: number) => `${value === 0.5 ? "½" : value === 0.75 ? "¾" : value.toLocaleString("fr-FR")} portion${value > 1 ? "s" : ""}`;
 
 async function request(body?: Record<string, unknown>): Promise<Data> {
   const response = await fetch(apiUrl("/api/household"), {
@@ -33,6 +36,7 @@ export default function HouseholdPage() {
   const [notice, setNotice] = useState("");
   const [revision, setRevision] = useState(0);
   const [child, setChild] = useState("");
+  const [childShare, setChildShare] = useState(1);
 
   useEffect(() => {
     let active = true;
@@ -57,7 +61,7 @@ export default function HouseholdPage() {
     try {
       const result = await request({ action: kind, home: home.id, ...fields });
       if (kind === "join") history.replaceState(null, "", "/foyer");
-      if (kind === "profile") setChild("");
+      if (kind === "profile") { setChild(""); setChildShare(1); }
       if (result.home.id !== home.id) { setChild(""); setLink(null); await refreshUser(); }
       if (result.token && result.invitationId) {
         setLink({ id: result.invitationId, url: `${location.origin}/login#foyer=${result.token}` });
@@ -154,15 +158,24 @@ export default function HouseholdPage() {
 
           <section className={card}>
             <h2 className="font-bold">Profils sans compte</h2>
-            <p className="text-sm">Pour un enfant ou un proche sans téléphone. Seul le prénom est visible dans le foyer.</p>
+            <p className="text-sm">Pour un enfant ou un proche sans téléphone. Seul le prénom est visible dans le foyer. La portion habituelle est proposée quand un repas du foyer est prévu.</p>
             {home.profiles.map(profile => (
               <div className="flex items-center justify-between gap-2" key={profile.id}>
                 <span className="break-all">{profile.name}</span>
+                {owner ? (
+                  <select aria-label={`Portion habituelle de ${profile.name}`} className="ml-auto rounded-lg border bg-transparent p-1 text-sm" disabled={busy}
+                    value={String(profile.portions)} onChange={e => change("profilePortions", { id: profile.id, portions: Number(e.target.value) }, "Portion habituelle enregistrée.")}>
+                    {SHARES.map(value => <option key={value} value={String(value)}>{shareLabel(value)}</option>)}
+                  </select>
+                ) : <span className="ml-auto text-sm">{shareLabel(Number(profile.portions))}</span>}
                 {owner && <button className={danger} onClick={() => confirm(`Supprimer le profil de ${profile.name} ?`) && change("removeProfile", { id: profile.id })}>Supprimer</button>}
               </div>
             ))}
-            {owner && <form className="flex gap-2" onSubmit={e => { e.preventDefault(); change("profile", { name: child }); }}>
+            {owner && <form className="flex gap-2" onSubmit={e => { e.preventDefault(); change("profile", { name: child, portions: childShare }); }}>
               <input aria-label="Prénom du profil" placeholder="Prénom" className={input} required maxLength={40} value={child} onChange={e => setChild(e.target.value)} />
+              <select aria-label="Portion habituelle du nouveau profil" className="rounded-lg border bg-transparent p-1 text-sm" value={String(childShare)} onChange={e => setChildShare(Number(e.target.value))}>
+                {SHARES.map(value => <option key={value} value={String(value)}>{shareLabel(value)}</option>)}
+              </select>
               <button className={primary} disabled={!child.trim()}>Ajouter</button>
             </form>}
           </section>

@@ -3,7 +3,7 @@
 import { Suspense, useCallback, useEffect, useRef, useState } from "react";
 import { useRouter, useSearchParams } from "next/navigation";
 import Link from "next/link";
-import { Check, ChefHat, ChevronLeft, ChevronRight, ClipboardList, MoreHorizontal, NotebookPen, Plus, ShoppingCart } from "lucide-react";
+import { Check, ChefHat, ChevronLeft, ChevronRight, ClipboardList, MoreHorizontal, NotebookPen, Plus, ShoppingCart, Users } from "lucide-react";
 import { addDays, addWeeks, format, parseISO, startOfWeek } from "date-fns";
 import { fr } from "date-fns/locale";
 import { apiUrl } from "@/lib/api";
@@ -17,10 +17,16 @@ import { Toast, type ToastAction } from "@/components/ui/Toast";
 import { requestFor, type PendingRequest } from "@/lib/request-id";
 import { PrepSheet, UseByBadge } from "@/components/planning/PrepSheet";
 import { portionsText, prepSummary, type MealPrep, type PrepStorage } from "@/lib/meal-prep";
+import { FamilyMealSheet } from "@/components/planning/FamilyMealSheet";
+import { dinersText, totalPortions, type Diners, type FamilyMeal } from "@/lib/family-meal";
+import type { Household } from "@/lib/household";
+import { useAuth } from "@/contexts/AuthContext";
 
 interface Meal extends PlannedMeal {
   prep_time: number | null;
   cook_time: number | null;
+  /** Ligne d'un repas du foyer (affiché une seule fois, avec ses convives) */
+  family_meal_id?: number | null;
 }
 
 const MEAL_LABELS: Record<string, string> = {
@@ -59,7 +65,12 @@ function Planning() {
   useEffect(() => {
     if (request) router.replace("/calendrier", { scroll: false });
   }, [request, router]);
-  const [data, setData] = useState<{ week: string; meals: Meal[] } | null>(null);
+  const [data, setData] = useState<{ week: string; meals: Meal[]; family: FamilyMeal[] } | null>(null);
+  const { user } = useAuth();
+  // Foyer : convives possibles pour modifier un repas commun
+  const [home, setHome] = useState<Household | null>(null);
+  const [familyOpen, setFamilyOpen] = useState<number | null>(null);
+  const [familyBusy, setFamilyBusy] = useState(false);
   const [failedWeek, setFailedWeek] = useState<string | null>(null);
   const [toBuy, setToBuy] = useState<{ week: string; count: number | null } | null>(null);
   const [revision, setRevision] = useState(0);
@@ -82,16 +93,21 @@ function Planning() {
 
   useEffect(() => {
     let active = true;
-    fetch(apiUrl(`/api/meal-plans?startDate=${weekStart}&endDate=${weekEnd}`))
-      .then((res) => (res.ok ? res.json() : null))
-      .then((meals) => {
+    const read = (path: string) => fetch(apiUrl(path)).then((res) => (res.ok ? res.json() : null));
+    // Repas personnels et repas du foyer : l'un sans l'autre donnerait un planning trompeur
+    Promise.all([read(`/api/meal-plans?startDate=${weekStart}&endDate=${weekEnd}`), read(`/api/family-meals?startDate=${weekStart}&endDate=${weekEnd}`)])
+      .then(([meals, family]) => {
         if (!active) return;
-        if (!Array.isArray(meals)) { setFailedWeek(weekStart); return; }
+        if (!Array.isArray(meals) || !Array.isArray(family)) { setFailedWeek(weekStart); return; }
         setFailedWeek(null);
-        setData({ week: weekStart, meals });
+        setData({ week: weekStart, meals, family });
         setOptimistic({});
       })
       .catch(() => { if (active) setFailedWeek(weekStart); });
+    fetch(apiUrl("/api/household"))
+      .then((res) => (res.ok ? res.json() : null))
+      .then((body) => { if (active && body?.home) setHome(body.home); })
+      .catch(() => undefined);
     fetch(apiUrl(`/api/shopping-list?startDate=${weekStart}&endDate=${weekEnd}&today=${today}`))
       .then((res) => (res.ok ? res.json() : null))
       .then((items) => { if (active) setToBuy({ week: weekStart, count: Array.isArray(items) ? items.length : null }); })
@@ -111,14 +127,27 @@ function Planning() {
     setPendingMeal(null);
     if (target) setActionsMeal(target);
   }
-  const meals = (loading ? [] : data!.meals).map((meal) => ({ ...meal, consumed_portions: optimistic[meal.id] ?? meal.consumed_portions }));
-  const mealsOf = (day: string) =>
-    meals.filter((meal) => meal.date === day).sort((a, b) => MEAL_ORDER.indexOf(a.meal_type) - MEAL_ORDER.indexOf(b.meal_type));
-  const dayMeals = mealsOf(selected);
-  const dayKcal = dayMeals.reduce((sum, meal) => sum + meal.calories * (meal.consumed_portions || meal.planned_portions), 0);
+  // Les lignes des repas du foyer sont affichées une seule fois, sous la forme du repas commun
+  const meals = (loading ? [] : data!.meals).filter((meal) => !meal.family_meal_id)
+    .map((meal) => ({ ...meal, consumed_portions: optimistic[meal.id] ?? meal.consumed_portions }));
+  const familyMeals = loading ? [] : data!.family;
+  const byMeal = (a: { meal_type: string }, b: { meal_type: string }) => MEAL_ORDER.indexOf(a.meal_type) - MEAL_ORDER.indexOf(b.meal_type);
+  const mealsOf = (day: string) => meals.filter((meal) => meal.date === day).sort(byMeal);
+  const familyOf = (day: string) => familyMeals.filter((meal) => meal.date === day).sort(byMeal);
+  const entriesOf = (day: string) => [
+    ...mealsOf(day).map((meal) => ({ kind: "own" as const, meal_type: meal.meal_type, meal })),
+    ...familyOf(day).map((meal) => ({ kind: "family" as const, meal_type: meal.meal_type, meal })),
+  ].sort(byMeal);
+  const dayEntries = entriesOf(selected);
+  // Calories personnelles : sa propre portion d'un repas du foyer seulement
+  const myFamily = (meal: FamilyMeal) => (meal.mine ? meal.calories * (meal.mine.consumed || meal.mine.portions) : 0);
+  const dayKcal = mealsOf(selected).reduce((sum, meal) => sum + meal.calories * (meal.consumed_portions || meal.planned_portions), 0)
+    + familyOf(selected).reduce((sum, meal) => sum + myFamily(meal), 0);
   const canEat = selected <= today;
-  const plannedDays = days.filter((day) => mealsOf(day).length > 0).length;
-  const weekKcal = meals.reduce((sum, meal) => sum + meal.calories * meal.planned_portions, 0);
+  const plannedDays = days.filter((day) => entriesOf(day).length > 0).length;
+  const weekKcal = meals.reduce((sum, meal) => sum + meal.calories * meal.planned_portions, 0)
+    + familyMeals.reduce((sum, meal) => sum + (meal.mine ? meal.calories * meal.mine.portions : 0), 0);
+  const weekCount = meals.length + familyMeals.length;
 
   const savePortions = async (meal: Meal, portions: number, confirm = true) => {
     const previous = meal.consumed_portions;
@@ -204,6 +233,68 @@ function Planning() {
     reload();
   };
 
+  /* ---------- Repas du foyer ---------- */
+  const familyMeal = data?.family.find((meal) => meal.id === familyOpen) ?? null;
+  const json = (method: string, body: object) => ({ method, headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
+  /** Requête d'un repas du foyer : message d'erreur du serveur, « Réessayer » si la réponse manque */
+  const familyCall = async (path: string, init: RequestInit, retry: () => void, done: (body: Record<string, unknown>) => void, offline: string) => {
+    setFamilyBusy(true);
+    try {
+      const res = await fetch(apiUrl(path), init);
+      const body = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        setToast({ message: body?.error ?? "Le repas n’a pas pu être enregistré.", actions: res.status >= 500 ? [{ label: "Réessayer", onClick: retry }] : [] });
+        return res.status;
+      }
+      done(body);
+      return res.status;
+    } catch {
+      setToast({ message: offline, actions: [{ label: "Réessayer", onClick: retry }] });
+      return 0;
+    } finally {
+      setFamilyBusy(false);
+      reload();
+    }
+  };
+
+  // « Repas servi » : identifiant gardé tant que la demande n'a pas abouti (pas de second service après une coupure)
+  const serveRequest = useRef<PendingRequest | null>(null);
+  const serveMeal = async (meal: FamilyMeal, cooked: number, storage: PrepStorage) => {
+    serveRequest.current = requestFor(serveRequest.current, { id: meal.id, cooked, storage });
+    const request = serveRequest.current;
+    const status = await familyCall("/api/family-meals/serve", json("POST", { id: meal.id, request_id: request.id, cooked, storage, today }),
+      () => serveMeal(meal, cooked, storage),
+      (body) => {
+        setFamilyOpen(null);
+        const kept = Number(body.kept) || 0;
+        setToast({
+          message: `Repas servi · ${portionsText(totalPortions(meal))}${kept > 0 ? ` · ${portionsText(kept)} ${kept > 1 ? "gardées" : "gardée"} ${storage === "congelateur" ? "au congélateur" : "au frais"}` : ""}`,
+          detail: pantryNotice(cooked, body.pantry as Parameters<typeof pantryNotice>[1]) || undefined,
+          actions: [{ label: "Annuler", onClick: () => unserveMeal(meal) }],
+        });
+      },
+      "Pas de connexion : réessayez, le repas ne sera pas servi deux fois.");
+    if (status > 0 && status < 500 && serveRequest.current === request) serveRequest.current = null;
+  };
+  const unserveMeal = (meal: FamilyMeal) => familyCall(`/api/family-meals/serve?id=${meal.id}`, { method: "DELETE" }, () => unserveMeal(meal),
+    (body) => {
+      setFamilyOpen(null);
+      setToast({ message: "Service annulé : les ingrédients sont revenus au garde-manger.", detail: pantryNotice(0, body.pantry as Parameters<typeof pantryNotice>[1]) || undefined, actions: [] });
+    },
+    "Pas de connexion : le service n’a pas été annulé.");
+  const saveDiners = (meal: FamilyMeal, diners: Diners) => familyCall("/api/family-meals", json("PATCH", { id: meal.id, ...diners }), () => saveDiners(meal, diners),
+    () => { setFamilyOpen(null); setToast({ message: `Convives enregistrés · ${portionsText(totalPortions(diners))}`, actions: [] }); },
+    "Pas de connexion : les convives n’ont pas été enregistrés.");
+  const saveMine = (meal: FamilyMeal, portions: number) => meal.mine && familyCall("/api/meal-plans", json("PATCH", { id: meal.mine.meal_plan_id, portions, today }), () => saveMine(meal, portions),
+    () => { setFamilyOpen(null); setToast({ message: portions > 0 ? `${portionsLabel(portions)} dans votre journal` : "Repas marqué comme non mangé", actions: [] }); },
+    "Pas de connexion : votre portion n’a pas été enregistrée.");
+  const removeFamily = (meal: FamilyMeal) => {
+    if (!window.confirm(`Retirer « ${meal.recipe_name} » du planning de tout le foyer ?`)) return;
+    familyCall(`/api/family-meals?id=${meal.id}`, { method: "DELETE" }, () => removeFamily(meal),
+      () => { setFamilyOpen(null); setToast({ message: `« ${meal.recipe_name} » retiré du planning du foyer`, actions: [] }); },
+      "Pas de connexion : le repas n’a pas été retiré.");
+  };
+
   const moveWeek = (delta: number) => {
     setWeekStart(iso(addWeeks(parseISO(weekStart), delta)));
     setPickedDay(null);
@@ -231,7 +322,7 @@ function Planning() {
       <div role="tablist" aria-label="Jours de la semaine" className="mt-5 grid grid-cols-7 gap-1.5">
         {days.map((day) => {
           const on = day === selected;
-          const planned = mealsOf(day).length > 0;
+          const planned = entriesOf(day).length > 0;
           return (
             <button
               key={day}
@@ -257,7 +348,7 @@ function Planning() {
           <h2 id="jour" className="font-display text-xl font-semibold">
             {selected === today ? "Aujourd’hui" : capitalize(format(parseISO(selected), "EEEE d MMMM", { locale: fr }))}
           </h2>
-          {!loading && dayMeals.length > 0 && <span className="font-numeric text-[13px] text-muted dark:text-gray-400">{kcal(dayKcal)} kcal</span>}
+          {!loading && dayEntries.length > 0 && <span className="font-numeric text-[13px] text-muted dark:text-gray-400">{kcal(dayKcal)} kcal</span>}
         </div>
 
         {(failed || (toBuy?.week === weekStart && toBuy.count === null)) && (
@@ -271,7 +362,40 @@ function Planning() {
           [0, 1].map((i) => <div key={i} aria-hidden="true" className="h-[80px] animate-shimmer rounded-[20px] bg-white dark:bg-gray-900" />)
         ) : (
           <ul className="flex flex-col gap-2.5" aria-busy={loading}>
-            {dayMeals.map((meal) => {
+            {dayEntries.map((entry) => {
+              if (entry.kind === "family") {
+                const meal = entry.meal;
+                const served = meal.prep_id !== null;
+                const total = totalPortions(meal);
+                return (
+                  <li key={`f${meal.id}`} className="flex items-center gap-3.5 rounded-[20px] bg-white p-3.5 dark:bg-gray-900">
+                    <button type="button" onClick={() => setFamilyOpen(meal.id)} className="flex min-w-0 flex-1 items-center text-left">
+                      <span className="flex min-w-0 flex-col gap-0.5 pl-0.5">
+                        <span className="inline-flex items-center gap-1 text-xs font-semibold text-primary-700 dark:text-primary-300">
+                          {MEAL_LABELS[meal.meal_type] ?? meal.meal_type} · <Users size={13} aria-hidden="true" /> Foyer
+                        </span>
+                        <span className="line-clamp-2 text-[15px] font-semibold leading-snug">{meal.recipe_name}</span>
+                        <span className="line-clamp-2 text-xs text-muted dark:text-gray-400">
+                          {portionsLabel(total)} · {dinersText(meal) || "aucun convive"}{meal.mine ? "" : " · sans vous"}
+                        </span>
+                      </span>
+                    </button>
+                    {served ? (
+                      <span className="inline-flex shrink-0 items-center gap-1 text-xs font-semibold text-primary-500 dark:text-primary-300">
+                        <Check size={16} strokeWidth={2.5} aria-hidden="true" /> Servi
+                      </span>
+                    ) : canEat ? (
+                      <button type="button" disabled={familyBusy || total <= 0} onClick={() => serveMeal(meal, total, "frais")} className="h-10 shrink-0 rounded-full bg-primary-500 px-3.5 text-[13px] font-semibold text-white active:scale-[0.97] disabled:opacity-60">
+                        Repas servi
+                      </button>
+                    ) : null}
+                    <button type="button" onClick={() => setFamilyOpen(meal.id)} aria-label={`Options de ${meal.recipe_name}`} className="-mr-1 flex h-10 w-8 shrink-0 items-center justify-center rounded-full text-muted dark:text-gray-400">
+                      <MoreHorizontal size={20} aria-hidden="true" />
+                    </button>
+                  </li>
+                );
+              }
+              const meal = entry.meal;
               const eaten = meal.consumed_portions > 0;
               const pending = canEat && !eaten;
               return (
@@ -305,7 +429,7 @@ function Planning() {
                 </li>
               );
             })}
-            {dayMeals.length === 0 && (
+            {dayEntries.length === 0 && (
               <li className="rounded-[20px] bg-white px-4 py-5 text-center text-sm text-muted dark:bg-gray-900 dark:text-gray-400">Rien de prévu ce jour-là.</li>
             )}
           </ul>
@@ -354,7 +478,7 @@ function Planning() {
         <div className="flex items-baseline justify-between gap-3">
           <span className="text-[15px] font-semibold">Semaine du {format(parseISO(weekStart), "d MMM", { locale: fr })}</span>
           <span className="text-[13px] text-warm-400">
-            {loading ? (failed ? "Indisponible" : "…") : `${meals.length} repas prévu${meals.length > 1 ? "s" : ""}`}
+            {loading ? (failed ? "Indisponible" : "…") : `${weekCount} repas prévu${weekCount > 1 ? "s" : ""}`}
           </span>
         </div>
         {!loading && plannedDays > 0 && (
@@ -384,6 +508,20 @@ function Planning() {
         initialDay={selected}
         onClose={() => setPrepOpen(null)}
         onDone={(message) => { setPrepOpen(null); setToast({ message, actions: [] }); reload(); }}
+      />
+      <FamilyMealSheet
+        meal={familyMeal}
+        home={home}
+        me={user?.id}
+        canEat={familyMeal ? familyMeal.date <= today : false}
+        busy={familyBusy}
+        onClose={() => setFamilyOpen(null)}
+        onOpenRecipe={(meal) => { setFamilyOpen(null); setRecipe({ id: meal.recipe_id, portions: totalPortions(meal) }); }}
+        onSaveDiners={saveDiners}
+        onServe={serveMeal}
+        onUnserve={unserveMeal}
+        onSaveMine={saveMine}
+        onRemove={removeFamily}
       />
       <RecipeSheet recipeId={recipe?.id ?? null} portions={recipe?.portions} onClose={() => setRecipe(null)} />
       <RecipeSearchSheet

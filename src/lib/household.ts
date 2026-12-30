@@ -3,7 +3,7 @@ export interface Household {
   name: string;
   archives: { id: number; name: string }[];
   members: { id: number; name: string; role: "owner" | "adult"; can_invite: boolean }[];
-  profiles: { id: number; name: string }[];
+  profiles: { id: number; name: string; portions: number }[];
   invitations: { id: number; expires_at: string }[];
 }
 

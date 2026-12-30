@@ -19,7 +19,8 @@ export const commandSchema = z.discriminatedUnion("action", [
   base.extend({ action: z.literal("remove"), id }),
   base.extend({ action: z.literal("transfer"), id }),
   base.extend({ action: z.literal("permission"), id, allowed: z.boolean() }),
-  base.extend({ action: z.literal("profile"), name: z.string().trim().min(1).max(40) }),
+  base.extend({ action: z.literal("profile"), name: z.string().trim().min(1).max(40), portions: z.number().positive().max(10).optional() }),
+  base.extend({ action: z.literal("profilePortions"), id, portions: z.number().positive().max(10) }),
   base.extend({ action: z.literal("removeProfile"), id }),
   base.extend({ action: z.literal("dissolve") }),
 ]);
@@ -40,7 +41,7 @@ export async function readHome(db: PoolClient, user: number): Promise<Household>
     `SELECT m.user_id AS id, u.first_name AS name, m.role, m.can_invite
      FROM household_members m JOIN users u ON u.id=m.user_id
      WHERE m.household_id=$1 ORDER BY m.joined_at,m.user_id`, [home.id]);
-  const profiles = await db.query("SELECT id,name FROM household_profiles WHERE household_id=$1 ORDER BY id", [home.id]);
+  const profiles = await db.query("SELECT id,name,portions FROM household_profiles WHERE household_id=$1 ORDER BY id", [home.id]);
   const invitations = home.role === "owner" || home.can_invite ? (await db.query(
     `SELECT id,expires_at FROM household_invitations WHERE household_id=$1 AND expires_at>now()
      AND ($2 OR creator_id=$3) ORDER BY id`, [home.id, home.role === "owner", user])).rows : [];
@@ -61,6 +62,10 @@ async function transfer(db: PoolClient, home: number, target: number) {
 }
 
 async function freezeOtherPlans(db: PoolClient, user: number, home: number, recipe?: number) {
+  // Les repas du foyer gardent une copie de la recette de l'auteur qui part ou arrête le partage.
+  await db.query(
+    `SELECT freeze_family_meals(r.id,$2) FROM recipes r
+     WHERE r.shared_household_id=$2 AND r.created_by=$1 AND ($3::int IS NULL OR r.id=$3)`, [user, home, recipe ?? null]);
   // Départ dans les deux sens (auteur ou convive), ou arrêt du partage d'une seule recette.
   await db.query(
     `SELECT freeze_family_plans(r.id,m.user_id)
@@ -72,6 +77,13 @@ async function freezeOtherPlans(db: PoolClient, user: number, home: number, reci
 // Changer de foyer n'emporte ni les achats communs ni les recettes des autres.
 async function detach(db: PoolClient, user: number, home: number) {
   await freezeOtherPlans(db, user, home);
+  // Repas du foyer : retiré de ceux pas encore servis, ceux déjà servis restent à son journal.
+  await db.query(
+    `DELETE FROM meal_plans mp USING family_meals f
+     WHERE mp.family_meal_id=f.id AND f.household_id=$2 AND mp.user_id=$1 AND f.prep_id IS NULL`, [user, home]);
+  await db.query(
+    `UPDATE meal_plans mp SET family_meal_id=NULL FROM family_meals f
+     WHERE mp.family_meal_id=f.id AND f.household_id=$2 AND mp.user_id=$1`, [user, home]);
   await db.query("DELETE FROM household_members WHERE user_id=$1 AND household_id=$2", [user, home]);
   await db.query("DELETE FROM household_invitations WHERE creator_id=$1", [user]);
   await db.query("UPDATE recipes SET shared_household_id=NULL WHERE created_by=$1 AND shared_household_id=$2", [user, home]);
@@ -192,7 +204,10 @@ export async function changeHome(db: PoolClient, user: number, cmd: z.infer<type
       if (!cmd.allowed) await db.query("DELETE FROM household_invitations WHERE household_id=$1 AND creator_id=$2", [id, cmd.id]);
       break;
     case "profile":
-      await db.query("INSERT INTO household_profiles(household_id,name) VALUES($1,$2)", [id, cmd.name]);
+      await db.query("INSERT INTO household_profiles(household_id,name,portions) VALUES($1,$2,$3)", [id, cmd.name, cmd.portions ?? 1]);
+      break;
+    case "profilePortions":
+      if (!(await db.query("UPDATE household_profiles SET portions=$3 WHERE household_id=$1 AND id=$2", [id, cmd.id, cmd.portions])).rowCount) throw changed();
       break;
     case "removeProfile":
       if (!(await db.query("DELETE FROM household_profiles WHERE household_id=$1 AND id=$2", [id, cmd.id])).rowCount) throw changed();

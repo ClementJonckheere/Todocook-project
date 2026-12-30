@@ -7,7 +7,11 @@ import { fr } from "date-fns/locale";
 import { apiUrl } from "@/lib/api";
 import { BottomSheet } from "@/components/ui/BottomSheet";
 import Link from "next/link";
-import { usePlanRecipe } from "@/lib/use-plan-recipe";
+import { usePlanFamilyMeal, usePlanRecipe } from "@/lib/use-plan-recipe";
+import { useAuth } from "@/contexts/AuthContext";
+import { DinersPicker, everyone, isFamily } from "@/components/planning/DinersPicker";
+import { dinersText, totalPortions, type Diners, type FamilyMeal } from "@/lib/family-meal";
+import type { Household } from "@/lib/household";
 import { capitalize, quantityText } from "@/lib/units";
 
 interface Recipe {
@@ -51,6 +55,25 @@ export function RecipeSearchSheet({ open, today, days: dayOptions, initialDay, o
   const amount = Number(portions.trim().replace(",", "."));
   const valid = /^\d+([.,]\d+)?$/.test(portions.trim()) && amount > 0 && amount <= 100;
   const planRecipe = usePlanRecipe();
+  const planFamily = usePlanFamilyMeal();
+  const { user } = useAuth();
+  // Foyer (convives possibles) : sans lui, le repas reste personnel
+  const [home, setHome] = useState<Household | null>(null);
+  // Convives choisis ; par défaut tout le foyer
+  const [chosen, setDiners] = useState<Diners | null>(null);
+  const diners = chosen ?? (home ? everyone(home) : null);
+  useEffect(() => {
+    if (!open) return;
+    const controller = new AbortController();
+    fetch(apiUrl("/api/household"), { signal: controller.signal })
+      .then((res) => (res.ok ? res.json() : null))
+      .then((data) => { if (!controller.signal.aborted) setHome(data?.home ?? null); })
+      .catch(() => { if (!controller.signal.aborted) setHome(null); });
+    return () => controller.abort();
+  }, [open]);
+  const family = isFamily(home) && diners !== null;
+  const solo = !family || (diners!.members.length === 1 && diners!.members[0].id === user?.id && !diners!.profiles.length && diners!.guests === 0);
+  const ready = family ? totalPortions(diners!) > 0 : valid;
   const [summary, setSummary] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
@@ -91,19 +114,28 @@ export function RecipeSearchSheet({ open, today, days: dayOptions, initialDay, o
   };
 
   const plan = async () => {
-    if (!selected || busy || !valid) return;
-    const payload = { recipe_id: selected.id, date: day, meal_type: meal, planned_portions: amount };
+    if (!selected || busy || !ready) return;
     setBusy(true);
     setError("");
     try {
-      await planRecipe(payload);
       const when = day === today ? "aujourd’hui" : format(parseISO(day), "EEEE d MMMM", { locale: fr });
-      const message = `« ${selected.name} » prévu ${when} · ${amount.toLocaleString("fr-FR")} portion${amount > 1 ? "s" : ""}`;
+      let message: string;
+      if (solo) {
+        const planned = family ? diners!.members[0].portions : amount;
+        await planRecipe({ recipe_id: selected.id, date: day, meal_type: meal, planned_portions: planned });
+        message = `« ${selected.name} » prévu ${when} · ${planned.toLocaleString("fr-FR")} portion${planned > 1 ? "s" : ""}`;
+      } else {
+        const created: FamilyMeal = await planFamily({ recipe_id: selected.id, date: day, meal_type: meal, ...diners! });
+        const total = totalPortions(created);
+        message = `« ${selected.name} » prévu ${when} pour le foyer · ${total.toLocaleString("fr-FR")} portion${total > 1 ? "s" : ""} (${dinersText(created)})`;
+      }
       setSummary(message);
       onPlanned(message);
       setQuery("");
-    } catch {
-      setError("Ajout non confirmé. Réessayez avec les mêmes choix pour éviter un doublon.");
+    } catch (failure) {
+      setError(failure instanceof Error && (failure as Error & { refused?: boolean }).refused
+        ? failure.message
+        : "Ajout non confirmé. Réessayez avec les mêmes choix pour éviter un doublon.");
     } finally {
       setBusy(false);
     }
@@ -134,7 +166,7 @@ export function RecipeSearchSheet({ open, today, days: dayOptions, initialDay, o
           <ul className="divide-y divide-warm-100 dark:divide-gray-800">
             {recipes.map((recipe) => (
               <li key={recipe.id} className="flex items-center gap-2 py-1">
-                <button type="button" onClick={() => { setSelected(recipe); setDay(startDay); setPortions("1"); setError(""); }} className="flex min-h-[52px] flex-1 flex-col justify-center text-left">
+                <button type="button" onClick={() => { setSelected(recipe); setDay(startDay); setPortions("1"); setDiners(null); setError(""); }} className="flex min-h-[52px] flex-1 flex-col justify-center text-left">
                   <span className="text-[15px] font-semibold text-ink dark:text-white">{recipe.name}</span>
                   <span className="flex items-center gap-2 text-xs text-muted dark:text-gray-400">
                     {Math.round(recipe.calories / Math.max(recipe.servings || 1, 1))} kcal / portion
@@ -179,16 +211,22 @@ export function RecipeSearchSheet({ open, today, days: dayOptions, initialDay, o
               ))}
             </div>
           </div>
-          <label className="flex items-center justify-between gap-2 text-sm font-semibold">
-            Portions prévues
-            <input inputMode="decimal" value={portions} disabled={busy} aria-invalid={!valid}
-              onChange={(event) => setPortions(event.target.value)}
-              className="h-11 w-24 rounded-xl border bg-transparent px-3 text-base" />
-          </label>
-          {!valid && <p role="alert">Indiquez une quantité supérieure à 0 et jusqu’à 100 portions, par exemple 1,5.</p>}
+          {family ? (
+            <DinersPicker home={home!} me={user?.id} value={diners!} onChange={setDiners} disabled={busy} />
+          ) : (
+            <>
+              <label className="flex items-center justify-between gap-2 text-sm font-semibold">
+                Portions prévues
+                <input inputMode="decimal" value={portions} disabled={busy} aria-invalid={!valid}
+                  onChange={(event) => setPortions(event.target.value)}
+                  className="h-11 w-24 rounded-xl border bg-transparent px-3 text-base" />
+              </label>
+              {!valid && <p role="alert">Indiquez une quantité supérieure à 0 et jusqu’à 100 portions, par exemple 1,5.</p>}
+            </>
+          )}
           {error && <p role="alert" className="text-sm text-accent-700">{error}</p>}
           <div className="flex gap-2.5">
-            <button type="button" disabled={busy || !valid} onClick={plan} className="h-12 flex-1 rounded-full bg-primary-500 text-[15px] font-semibold text-white disabled:opacity-60">
+            <button type="button" disabled={busy || !ready} onClick={plan} className="h-12 flex-1 rounded-full bg-primary-500 text-[15px] font-semibold text-white disabled:opacity-60">
               Ajouter au planning
             </button>
             <button type="button" disabled={busy} onClick={() => setSelected(null)} className="h-12 rounded-full px-4 text-[15px] font-semibold text-ink dark:text-white">Retour</button>

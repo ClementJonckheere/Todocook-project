@@ -545,3 +545,43 @@ export const wasteQuerySchema = z.object({
     z.number().int("Nombre de semaines invalide").min(4, "Entre 4 et 26 semaines").max(26, "Entre 4 et 26 semaines").default(4),
   ),
 });
+
+/* ---------- Repas du foyer ---------- */
+
+const share = z.number().positive("Portion invalide").max(10, "10 portions maximum par personne");
+const diners = {
+  /** Membres du foyer qui mangent (comptes), avec leur part */
+  members: z.array(z.object({ id, portions: share })).max(30).default([]),
+  /** Profils sans compte qui mangent */
+  profiles: z.array(z.object({ id, portions: share })).max(30).default([]),
+  /** Portions des invités */
+  guests: optionalNumber(z.number().min(0).max(50, "50 portions d’invités maximum")).transform((value) => value ?? 0),
+};
+const distinct = (list: { id: number }[]) => new Set(list.map((entry) => entry.id)).size === list.length;
+const someone = (data: { members: unknown[]; profiles: unknown[]; guests: number }) =>
+  data.members.length + data.profiles.length > 0 || data.guests > 0;
+
+export const familyMealCreateSchema = z.object({
+  recipe_id: id,
+  date: isoDate,
+  meal_type: mealType.default("diner"),
+  ...diners,
+  request_id: z.uuid("Identifiant de requête invalide"),
+})
+  .refine((data) => distinct(data.members) && distinct(data.profiles), { message: "Convive en double." })
+  .refine(someone, { message: "Choisissez au moins un convive." });
+
+export const familyMealUpdateSchema = z.object({ id, ...diners })
+  .refine((data) => distinct(data.members) && distinct(data.profiles), { message: "Convive en double." })
+  .refine(someone, { message: "Choisissez au moins un convive." });
+
+/** « Repas servi » : portions cuisinées (au moins celles du repas) et conservation du reste */
+export const familyMealServeSchema = z.object({
+  id,
+  request_id: z.uuid("Identifiant de requête invalide"),
+  cooked: optionalNumber(z.number().positive("Nombre de portions invalide").max(100, "100 portions maximum")),
+  storage: prepStorage.default("frais"),
+  today: isoDate.optional(),
+});
+
+export const familyMealQuerySchema = z.object({ startDate: isoDate, endDate: isoDate });
