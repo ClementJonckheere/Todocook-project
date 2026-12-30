@@ -12,7 +12,7 @@ import {
   Calculator, RefreshCw, BookOpen,
 } from "lucide-react";
 import { apiUrl } from "@/lib/api";
-import { clearOfflineShopping } from "@/lib/offline-shopping";
+import { useAuth } from "@/contexts/AuthContext";
 import { format } from "date-fns";
 import { useTheme } from "@/contexts/ThemeContext";
 import {
@@ -25,6 +25,7 @@ import {
   type ActivityLevel,
   type SportType,
 } from "@/lib/nutrition";
+import { withTimeout } from "@/lib/abort";
 
 interface UserData {
   id: number;
@@ -67,16 +68,43 @@ export default function ProfilePage() {
   const [importing, setImporting] = useState(false);
   const [recalculating, setRecalculating] = useState(false);
 
+  const { logout } = useAuth();
+  const [loggingOut, setLoggingOut] = useState(false);
+  const [logoutError, setLogoutError] = useState(false);
+  const [profileError, setProfileError] = useState(false);
+  const [attempt, setAttempt] = useState(0);
+  const [history, setHistory] = useState<"loading" | "ready" | "error">("loading");
+  const [historyAttempt, setHistoryAttempt] = useState(0);
+
   useEffect(() => {
-    Promise.all([
-      fetch(apiUrl("/api/users")).then((r) => r.json()),
-      fetch(apiUrl(`/api/daily-logs?days=30&end=${format(new Date(), "yyyy-MM-dd")}`)).then((r) => r.json()),
-    ]).then(([userData, logsData]) => {
-      setUser(userData);
-      setForm(userData);
-      setLogs(Array.isArray(logsData) ? logsData : []);
-    }).catch(() => {});
-  }, []);
+    const controller = new AbortController();
+    const signal = withTimeout(controller.signal, 12000);
+    fetch(apiUrl("/api/users"), { signal }).then(async res => {
+      if (!res.ok) throw new Error();
+      const data = await res.json();
+      if (!data?.id || !data.email) throw new Error();
+      if (controller.signal.aborted) return;
+      setUser(data);
+      setForm(data);
+    }).catch(() => { if (!controller.signal.aborted) setProfileError(true); });
+    return () => controller.abort();
+  }, [attempt]);
+
+  // Un historique indisponible ne doit pas bloquer le profil ou la déconnexion.
+  useEffect(() => {
+    const controller = new AbortController();
+    const signal = withTimeout(controller.signal, 12000);
+    fetch(apiUrl(`/api/daily-logs?days=30&end=${format(new Date(), "yyyy-MM-dd")}`), { signal })
+      .then(async res => {
+        if (!res.ok) throw new Error();
+        const data = await res.json();
+        if (!Array.isArray(data)) throw new Error();
+        if (controller.signal.aborted) return;
+        setLogs(data);
+        setHistory("ready");
+      }).catch(() => { if (!controller.signal.aborted) setHistory("error"); });
+    return () => controller.abort();
+  }, [historyAttempt]);
 
   const canRecalculate = form.age && form.weight && form.height && form.gender && form.activity_level;
 
@@ -214,15 +242,44 @@ export default function ProfilePage() {
   };
 
   const handleLogout = async () => {
-    clearOfflineShopping();
-    await fetch(apiUrl("/api/auth/logout"), { method: "POST" });
-    router.push("/login");
+    if (loggingOut) return;
+    setLogoutError(false);
+    setLoggingOut(true);
+    try {
+      await logout();
+    } catch {
+      setLoggingOut(false);
+      setLogoutError(true);
+    }
   };
+
+  const signOut = (
+    <div>
+      {logoutError && <p role="alert" className="mb-2 text-red-700 dark:text-red-300">Déconnexion non confirmée. Vérifiez votre connexion et réessayez.</p>}
+      <button onClick={handleLogout} disabled={loggingOut}
+        className="w-full bg-red-50 dark:bg-red-900/20 text-red-600 dark:text-red-400 py-3 rounded-xl font-medium flex items-center justify-center gap-2 border border-red-200 dark:border-red-800">
+        <LogOut size={18} /> {loggingOut ? "Déconnexion…" : "Se déconnecter"}
+      </button>
+    </div>
+  );
 
   const avgCalories = logs.length ? Math.round(logs.reduce((s, l) => s + l.calories, 0) / logs.length) : 0;
   const avgProtein = logs.length ? Math.round(logs.reduce((s, l) => s + l.protein, 0) / logs.length) : 0;
   const avgCarbs = logs.length ? Math.round(logs.reduce((s, l) => s + l.carbs, 0) / logs.length) : 0;
   const avgFat = logs.length ? Math.round(logs.reduce((s, l) => s + l.fat, 0) / logs.length) : 0;
+
+  if (profileError) {
+    return (
+      <div className="min-h-screen flex flex-col justify-center gap-5 p-6 text-center">
+        <p role="alert">Impossible de charger votre profil.</p>
+        <button className="rounded-xl bg-primary-600 py-3 text-white" onClick={() => {
+          setProfileError(false);
+          setAttempt(n => n + 1);
+        }}>Réessayer</button>
+        {signOut}
+      </div>
+    );
+  }
 
   if (!user) {
     return (
@@ -252,6 +309,7 @@ export default function ProfilePage() {
 
       {/* User details */}
       <Link href="/foyer" className="mx-4 mb-8 -mt-4 flex items-center justify-between rounded-xl bg-white p-4 font-bold shadow-sm dark:bg-gray-800">Mon foyer <span aria-hidden="true">→</span></Link>
+      <Link href="/installer" className="mx-4 mb-8 -mt-4 flex items-center justify-between rounded-xl bg-white p-4 font-bold shadow-sm dark:bg-gray-800">Installer ou partager TodoCook <span aria-hidden="true">→</span></Link>
       <div className="px-4 -mt-4">
         <div className="bg-white dark:bg-gray-800 rounded-xl shadow-sm p-4">
           <div className="flex items-center justify-between mb-3">
@@ -455,6 +513,15 @@ export default function ProfilePage() {
             <TrendingUp size={20} className="text-primary-600 dark:text-primary-400" />
             <h2 className="font-bold text-gray-900 dark:text-white">Consommation confirmée sur 30 jours</h2>
           </div>
+          {history === "loading" ? <p role="status">Chargement…</p> : history === "error" ? (
+            <div role="alert">
+              Historique indisponible.{" "}
+              <button className="underline" onClick={() => {
+                setHistory("loading");
+                setHistoryAttempt(n => n + 1);
+              }}>Réessayer</button>
+            </div>
+          ) : <>
           <div className="grid grid-cols-2 gap-3 mb-4">
             <div className="bg-orange-50 dark:bg-orange-900/20 rounded-lg p-3 flex items-center gap-3">
               <Flame size={20} className="text-orange-500" />
@@ -492,6 +559,7 @@ export default function ProfilePage() {
               <span className="text-[9px] text-gray-400">aujourd&apos;hui</span>
             </div>
           </div>
+          </>}
         </div>
       </div>
 
@@ -528,10 +596,7 @@ export default function ProfilePage() {
 
         {user && <AccountSettings email={user.email} onEmailChanged={(email) => setUser({ ...user, email })} />}
 
-        <button onClick={handleLogout}
-          className="w-full bg-red-50 dark:bg-red-900/20 text-red-600 dark:text-red-400 py-3 rounded-xl font-medium flex items-center justify-center gap-2 border border-red-200 dark:border-red-800">
-          <LogOut size={18} /> Se déconnecter
-        </button>
+        {signOut}
       </div>
     </div>
   );

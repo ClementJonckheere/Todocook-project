@@ -2,6 +2,7 @@ import { useRef } from "react";
 import { apiUrl } from "./api";
 import { requestFor, type PendingRequest } from "./request-id";
 import { clearUnsure, readUnsure, saveUnsure } from "./unsure-writes";
+import { timeoutSignal } from "@/lib/abort";
 
 type RecipePlan = { recipe_id: number; date: string; meal_type: string; planned_portions: number };
 
@@ -19,7 +20,7 @@ export function usePlanRecipe() {
     saveUnsure(scope, request.id, payload);
     const response = await fetch(apiUrl("/api/meal-plans"), {
       method: "POST",
-      signal: AbortSignal.timeout(20000),
+      signal: timeoutSignal(20000),
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ ...payload, request_id: request.id }),
     });
@@ -46,7 +47,7 @@ export function usePlanFamilyMeal() {
     saveUnsure(scope, request.id, payload);
     const response = await fetch(apiUrl("/api/family-meals"), {
       method: "POST",
-      signal: AbortSignal.timeout(20000),
+      signal: timeoutSignal(20000),
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ ...payload, request_id: request.id }),
     });

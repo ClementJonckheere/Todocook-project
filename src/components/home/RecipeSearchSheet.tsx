@@ -16,6 +16,7 @@ import { dinersText, totalPortions, type Diners, type FamilyMeal } from "@/lib/f
 import type { Household } from "@/lib/household";
 import { capitalize, quantityText } from "@/lib/units";
 import { matchRecipes, parseMealRequest, resolveRequest, suggestDiners, type RecipeChoice as Recipe } from "@/lib/meal-request";
+import { withTimeout } from "@/lib/abort";
 
 const MEALS = [
   { value: "petit-dejeuner", label: "Petit-déj." },
@@ -71,7 +72,7 @@ export function RecipeSearchSheet({ open, today, days: dayOptions, initialDay, o
   useEffect(() => {
     if (!open) return;
     const controller = new AbortController();
-    fetch(apiUrl("/api/household"), { signal: AbortSignal.any([controller.signal, AbortSignal.timeout(12000)]) })
+    fetch(apiUrl("/api/household"), { signal: withTimeout(controller.signal, 12000) })
       .then((res) => (res.ok ? res.json() : null))
       .then((data) => { if (!controller.signal.aborted) setHome(data?.home ?? null); })
       .catch(() => { if (!controller.signal.aborted) setHome(null); });
@@ -90,7 +91,7 @@ export function RecipeSearchSheet({ open, today, days: dayOptions, initialDay, o
   useEffect(() => {
     if (!open) return;
     const controller = new AbortController();
-    fetch(apiUrl("/api/recipes?picker=1"), { signal: AbortSignal.any([controller.signal, AbortSignal.timeout(12000)]) })
+    fetch(apiUrl("/api/recipes?picker=1"), { signal: withTimeout(controller.signal, 12000) })
       .then(res => res.ok ? res.json() : null)
       .then(data => { if (!controller.signal.aborted) setIndex(Array.isArray(data) ? data : null); })
       .catch(() => { if (!controller.signal.aborted) setIndex(null); });

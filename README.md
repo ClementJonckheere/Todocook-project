@@ -111,6 +111,16 @@ TEST_DATABASE_URL=postgresql://todocook:todocook@localhost:5432/todocook_test np
   planning et le journal, le garde-manger et la liste de courses, l'import/export, le scanner (Open Food Facts simulé) et le proxy.
 - Les tests s'exécutent en série : ils partagent la même base.
 
+### Parcours familial dans Chromium
+
+Utiliser une base locale jetable avec `DATABASE_URL` et deux comptes créés par le test.
+Exécuter `npm run db:migrate`, `npm run db:seed`, `npm run build` puis `npm start`.
+Dans un environnement Python 3.9+ avec Playwright et Chromium installés, lancer
+`python scripts/check-family.py --port 3000`. La variable facultative `CHROMIUM_PATH`
+permet de préciser le chemin d’un navigateur existant. Ce test contrôle la reprise
+après une ouverture hors ligne, les courses liées à une recette privée, les erreurs
+du profil et la déconnexion après une panne simulée.
+
 ## En-têtes de sécurité
 
 Toutes les réponses portent des en-têtes de sécurité (`src/lib/security-headers.ts`, appliqués par `next.config.ts`) :
@@ -239,6 +249,24 @@ src/__tests__/       tests Jest
 mobile/              application Expo
 ```
 
+## Installer TodoCook sur un téléphone
+
+Déployer le site Next.js à la racine d’un domaine HTTPS. Vérifier que `/installer`,
+`/manifest.json`, `/sw.js` et les icônes sont accessibles sans compte. Depuis la page
+de connexion ou le profil, ouvrir le guide et copier le lien public `/installer`.
+Ce lien ne donne aucun accès au foyer. Envoyer séparément une invitation personnelle.
+
+- **iPhone ou iPad** — Dans Safari, choisir **Partager**, **Sur l’écran d’accueil**,
+  puis **Ouvrir comme app web** si proposé et **Ajouter**.
+- **Android** — Dans Chrome, utiliser **Installer sur Android** si disponible,
+  ou ouvrir le menu ⋮ et choisir l’installation depuis le menu de l’écran d’accueil.
+- **Première ouverture** — Lancer TodoCook depuis son icône, se connecter puis
+  ouvrir la liste de courses en ligne. En mode avion, relancer depuis l’icône et
+  vérifier que le lien vers la dernière liste enregistrée fonctionne.
+- **Mises à jour** — Les pages sont chargées en ligne en priorité. Quand un nouveau
+  service worker prend le relais, enregistrer les saisies avant de choisir **Recharger**.
+  Le bouton **Plus tard** permet de poursuivre la saisie.
+
 ## Foyers sur le web et la PWA
 
 La migration 027 crée un foyer individuel pour chaque compte existant. Les inscriptions ultérieures
@@ -263,9 +291,10 @@ Les liens sont à usage unique et ne sont pas liés à une adresse électronique
 du lien peut l'accepter avec son compte. En cas d'erreur, révoquer le lien ou retirer le membre.
 Le secret figure après le caractère # dans le lien, seule son empreinte est enregistrée en base.
 
-### Synchronisation entre appareils (web et PWA, migration 031)
+### Synchronisation entre appareils (web et PWA, migrations 031 et 032)
 
 Après sauvegarde, exécuter `npm run db:migrate` avant de démarrer la nouvelle version.
+La migration 032 actualise les courses après modification d’une recette privée déjà planifiée.
 Chaque processus Next.js avec des abonnés utilise une connexion PostgreSQL dédiée à LISTEN.
 Si DATABASE_URL utilise un pool par transaction, définir DATABASE_LISTEN_URL vers la même
 base en connexion directe ou via un pool par session.

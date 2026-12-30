@@ -54,6 +54,7 @@ textarea {
 
 /* Standalone PWA mode adjustments */
 @media all and (display-mode: standalone) {
+  .install-link { display: none; }
   body {
     padding-top: var(--safe-area-inset-top);
   }

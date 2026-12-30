@@ -3,6 +3,9 @@ import { requestContext } from "../support/next-headers";
 import { getPool } from "@/lib/db";
 import { hashToken, SESSION_COOKIE } from "@/lib/auth";
 import { GET } from "@/app/api/household/events/route";
+import * as recipes from "@/app/api/recipes/[id]/route";
+import * as plans from "@/app/api/meal-plans/route";
+import * as shopping from "@/app/api/shopping-list/route";
 import * as homes from "@/app/api/household/route";
 
 async function open(user?: TestUser, fakeHome = 0) {
@@ -60,6 +63,30 @@ describeDb("Flux du foyer", () => {
       expect(await first.next()).toBe("data: lists\n\n");
     } finally { await first.close(); await second.close(); }
   }, 20000);
+
+  it("actualise uniquement les courses pour une recette privée planifiée et modifiée", async () => {
+    const author = await createUser("auteur"), member = await createUser("membre");
+    await change(member, { action: "join", token: (await change(author, { action: "invite" })).token });
+    const ingredient = await createIngredient();
+    const recipe = await createRecipe(author, { servings: 1, ingredients: [ingredient] });
+    const date = "2027-01-04";
+    const list = async () => (await call(shopping.GET, "/x", {
+      token: member.token, query: { startDate: date, endDate: date, today: date },
+    })).body;
+    await call(plans.POST, "/x", { token: author.token, method: "POST", body: { recipe_id: recipe.id, date } });
+    expect(await list()).toMatchObject([{ to_buy: 100 }]);
+    const stream = await listen(member, await homeOf(member));
+    try {
+      const params = { id: recipe.id };
+      const edit = await call(recipes.PUT, "/x", { token: author.token, method: "PUT", params,
+        body: { name: recipe.name, servings: 1, ingredients: [{ ingredient_id: ingredient.id, quantity: 300 }] },
+      });
+      expect(edit.status).toBe(200);
+      expect(await stream.next()).toBe("data: shopping\n\n");
+      expect(await list()).toMatchObject([{ to_buy: 300 }]);
+      expect((await call(recipes.GET, "/x", { token: member.token, params })).status).toBe(404);
+    } finally { await stream.close(); }
+  });
 
   it("interrompt aussi une connexion ouverte avant la révocation de la session", async () => {
     const user = await createUser("session");

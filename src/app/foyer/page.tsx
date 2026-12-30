@@ -8,6 +8,7 @@ import { ArrowLeft, Users, RefreshCw, Copy } from "lucide-react";
 import { apiUrl } from "@/lib/api";
 import { useAuth } from "@/contexts/AuthContext";
 import { inviteFragment, type Household } from "@/lib/household";
+import { timeoutSignal } from "@/lib/abort";
 
 type Data = { previewToken?: string; home: Household; token?: string; invitationId?: number; preview?: { id: number; name: string } };
 const card = "rounded-2xl bg-white p-5 shadow-sm dark:bg-gray-900 space-y-3";
@@ -22,7 +23,7 @@ const shareLabel = (value: number) => `${value === 0.5 ? "½" : value === 0.75 ?
 async function request(body?: Record<string, unknown>): Promise<Data> {
   const response = await fetch(apiUrl("/api/household"), {
     ...(body && { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) }),
-    cache: "no-store", signal: AbortSignal.timeout(20000),
+    cache: "no-store", signal: timeoutSignal(20000),
   });
   const result = await response.json();
   if (!response.ok) throw new Error(result.error || "Foyer indisponible.");

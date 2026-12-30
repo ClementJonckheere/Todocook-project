@@ -62,6 +62,11 @@ self.addEventListener("fetch", (event) => {
     event.respondWith(fetch(request).catch(() => caches.match("/offline.html")));
     return;
   }
+  // Le manifeste évolue avec le déploiement. Garder la copie locale en secours.
+  if (url.pathname === "/manifest.json") {
+    event.respondWith(fetch(request).catch(() => caches.match("/manifest.json")));
+    return;
+  }
   if (!url.pathname.startsWith("/_next/static/") && !url.pathname.startsWith("/icons/") &&
       !STATIC_ASSETS.includes(url.pathname)) return;
 

@@ -525,6 +525,7 @@ export default function LoginPage() {
             </div>
           )}
         </form>
+        {!invitation && !isRegister && <Link href="/installer" className="install-link mt-3 block py-2 text-center text-sm font-bold underline underline-offset-4">Installer TodoCook sur mon téléphone</Link>}
 
         <div className="mt-4 text-center">
           <button
