@@ -198,4 +198,64 @@ describeDb("Repas du foyer", () => {
     expect(refused.body.error).toMatch(/supprimé son compte/);
     expect(await stockOf(a)).toBe(550);
   });
+
+  it("protège le repas des profils sans ligne de planning personnel", async () => {
+    const { a, b, recipe, plan } = await setup("fam9");
+    const meal = await plan({ members: [], guests: 11 });
+    expect(meal.status).toBe(201);
+    expect(await toBuy(b)).toBe(150);
+    const deleted = await call(recipeRoute.DELETE, "/x", { token: a.token, method: "DELETE", params: { id: recipe.id } });
+    expect(deleted.status).toBe(409);
+    expect((await send(account.DELETE, a, { password: a.password, confirmation: "SUPPRIMER" }, "DELETE")).status).toBe(200);
+    expect(await get(family.GET, b, range)).toMatchObject([{ id: meal.body.id, guests: 11 }]);
+    expect(await toBuy(b)).toBe(150);
+  });
+
+  it("ne rend pas privée une recette publique planifiée pour des invités seuls", async () => {
+    const { a, ingredient, plan } = await setup("fam10");
+    const pub = await createRecipe(a, { isPublic: true, ingredients: [{ id: ingredient.id }] });
+    expect((await plan({ recipe_id: pub.id, members: [], profiles: [] })).status).toBe(201);
+    const edit = await call(recipeRoute.PUT, "/x", {
+      method: "PUT", token: a.token, params: { id: pub.id },
+      body: { name: "Version privée", is_public: false, ingredients: [{ ingredient_id: ingredient.id, quantity: 200 }] },
+    });
+    expect(edit.status).toBe(409);
+  });
+
+  it("retire les repas non servis devenus vides, sans effacer ceux des invités", async () => {
+    const { a, b, homeId, kid, plan } = await setup("fam11");
+    await plan({ members: [], guests: 0 });
+    await plan({ members: [{ id: b.id, portions: 1 }], profiles: [], guests: 0 });
+    const kept = await plan({ members: [], profiles: [], guests: 1 });
+    await send(homes.POST, a, { home: homeId, action: "removeProfile", id: kid.id });
+    await send(homes.POST, b, { home: homeId, action: "leave" });
+    expect((await get(family.GET, a, range)).map((meal: { id: number }) => meal.id)).toEqual([kept.body.id]);
+  });
+
+  it("évite une double inscription par deux adultes pour un même créneau", async () => {
+    const { a, b, recipe, kid, plan } = await setup("fam12");
+    const first = await plan();
+    const duplicate = await send(family.POST, b, {
+      recipe_id: recipe.id, date: day, meal_type: "diner", request_id: randomUUID(),
+      members: [{ id: b.id, portions: 1 }], profiles: [{ id: kid.id, portions: 0.5 }],
+    });
+    expect(duplicate.status).toBe(409);
+    const second = await plan({ members: [], profiles: [], guests: 1 });
+    expect(second.status).toBe(201);
+    expect((await send(family.PATCH, a, { id: second.body.id, members: [{ id: b.id, portions: 1 }] }, "PATCH")).status).toBe(409);
+    expect((await send(family.PATCH, b, { id: first.body.id, members: [{ id: a.id, portions: 1 }] }, "PATCH")).status).toBe(200);
+  });
+
+  it("refuse avant enregistrement une quantité que le service ne peut pas cuisiner", async () => {
+    const { a, homeId, plan } = await setup("fam13");
+    for (let i = 0; i < 5; i++) await send(homes.POST, a, { home: homeId, action: "profile", name: "P" + i });
+    const profiles = (await get(homes.GET, a)).home.profiles.map(({ id }: { id: number }) => ({ id, portions: 10 }));
+    expect((await plan({ profiles, guests: 50 })).status).toBe(400);
+  });
+
+  it("refuse un formulaire resté ouvert sur un autre foyer, même sans convive nommé", async () => {
+    const { a, plan, homeId } = await setup("fam14");
+    expect((await plan({ home: homeId + 1, guests: 2, members: [], profiles: [] })).status).toBe(409);
+    expect(await get(family.GET, a, range)).toEqual([]);
+  });
 });

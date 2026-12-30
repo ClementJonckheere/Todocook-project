@@ -279,7 +279,7 @@ Le secret figure après le caractère # dans le lien, seule son empreinte est en
   Ses anciens repas restent au calendrier sans alimenter les courses du nouveau foyer.
   En cas de dissolution, le propriétaire conserve la cuisine commune.
 
-### Planning familial (migration 029)
+### Planning familial (migrations 029 et 030)
 
 - Dans **Planning → Ajouter un repas**, la rubrique **Pour qui ?** présélectionne tous les membres et les
   profils sans compte. Décocher une personne absente, ajuster une part (½ portion pour un enfant) et
@@ -297,3 +297,8 @@ Le secret figure après le caractère # dans le lien, seule son empreinte est en
   pas servi. Un membre qui quitte le foyer est retiré des repas pas encore servis.
 - La portion habituelle d'un profil sans compte se règle dans **Profil → Mon foyer** (propriétaire).
   L'écran dédié au planning familial n'existe pour l'instant que sur la PWA.
+- Une même personne ou un même profil ne peut pas figurer dans deux repas familiaux avec la même
+  recette au même créneau le même jour. Modifier les convives du premier repas pour ajuster les parts.
+  Les invités anonymes sont comptés en portions. Le plat entier est limité à 100 portions.
+- Si le chargement du foyer échoue, réessayer ou choisir explicitement **Prévoir pour moi seul**.
+  Un repas non servi disparaît quand son dernier convive quitte le foyer, sauf s’il reste des invités.

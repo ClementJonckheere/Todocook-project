@@ -22,7 +22,7 @@ export async function GET(_: Request, { params }: { params: Promise<{ id: string
     // de la partager) reste lisible par les membres de ce foyer.
     const { rows: recipeRows } = await query(
       `SELECT * FROM recipes r WHERE id = $1 AND (is_public OR created_by = $2 OR shared_household_id = home_of($2)
-         OR EXISTS (SELECT 1 FROM family_meals f WHERE f.recipe_id = r.id AND f.household_id = home_of($2)))`,
+         OR (r.created_by IS NULL AND EXISTS (SELECT 1 FROM family_meals f WHERE f.recipe_id = r.id AND f.household_id = home_of($2))))`,
       [recipeId, userId]
     );
     if (recipeRows.length === 0) {
@@ -95,17 +95,31 @@ export async function PUT(request: Request, { params }: { params: Promise<{ id: 
     const parsed = await parseJsonBody(request, recipeCreateSchema);
     if (parsed.response) return parsed.response;
     const { name, description, instructions, prep_time, cook_time, servings, image_url, is_public, ingredients } = parsed.data;
-    const nextPublic = is_public ?? owned[0].is_public;
+    const computed = await nutritionFromInput(ingredients);
+    if (computed.response) return computed.response;
+    const { nutrition } = computed;
+
+    client = await (await getPool()).connect();
+    await client.query("BEGIN");
+    const { rows: current } = await client.query(
+      "SELECT is_public FROM recipes WHERE id=$1 AND created_by=$2 FOR UPDATE", [recipeId, authUser.id]);
+    if (!current.length) {
+      await client.query("ROLLBACK");
+      return NextResponse.json(RECIPE_NOT_FOUND, { status: 404 });
+    }
+    const nextPublic = is_public ?? current[0].is_public;
 
     // Rendre privée une recette publique déjà utilisée par d'autres la leur retirerait
-    if (owned[0].is_public && !nextPublic) {
-      const { rowCount: usedByOthers } = await query(
+    if (current[0].is_public && !nextPublic) {
+      const { rowCount: usedByOthers } = await client.query(
         `SELECT 1 WHERE EXISTS (SELECT 1 FROM meal_plans WHERE recipe_id = $1 AND user_id <> $2)
+            OR EXISTS (SELECT 1 FROM family_meals WHERE recipe_id = $1)
             OR EXISTS (SELECT 1 FROM recipe_favorites WHERE recipe_id = $1 AND user_id <> $2)
             OR EXISTS (SELECT 1 FROM recipe_ratings WHERE recipe_id = $1 AND user_id <> $2)`,
         [recipeId, authUser.id]
       );
       if (usedByOthers) {
+        await client.query("ROLLBACK");
         return NextResponse.json(
           { error: "Cette recette est utilisée par d'autres personnes : elle ne peut plus redevenir privée." },
           { status: 409 }
@@ -113,12 +127,6 @@ export async function PUT(request: Request, { params }: { params: Promise<{ id: 
       }
     }
 
-    const computed = await nutritionFromInput(ingredients);
-    if (computed.response) return computed.response;
-    const { nutrition } = computed;
-
-    client = await (await getPool()).connect();
-    await client.query("BEGIN");
     await client.query(
       `UPDATE recipes SET name = $1, description = $2, instructions = $3, prep_time = $4, cook_time = $5,
          servings = $6, calories = $7, protein = $8, carbs = $9, fat = $10, image_url = $11, is_public = $12, shared_household_id = CASE WHEN $12 THEN NULL ELSE shared_household_id END,
@@ -150,25 +158,36 @@ export async function PUT(request: Request, { params }: { params: Promise<{ id: 
 }
 
 export async function DELETE(_: Request, { params }: { params: Promise<{ id: string }> }) {
+  let client: PoolClient | undefined;
   try {
     const authUser = await getAuthUser();
     if (!authUser) return NextResponse.json(UNAUTHENTICATED_RESPONSE, { status: 401 });
     const recipeId = parseRecipeId((await params).id);
     if (!recipeId) return NextResponse.json(RECIPE_NOT_FOUND, { status: 404 });
 
-    const planned = await query(
-      "SELECT 1 FROM meal_plans mp JOIN recipes r ON r.id = mp.recipe_id WHERE r.id = $1 AND r.created_by = $2 LIMIT 1",
-      [recipeId, authUser.id]
-    );
-    if (planned.rowCount || (await query("SELECT 1 FROM meal_preps p JOIN recipes r ON r.id=p.recipe_id WHERE p.recipe_id=$1 AND r.created_by=$2 LIMIT 1", [recipeId, authUser.id])).rowCount) return NextResponse.json({ error: "Cette recette figure dans le planning ou le journal." }, { status: 409 });
-
-    const result = await query("DELETE FROM recipes WHERE id = $1 AND created_by = $2", [recipeId, authUser.id]);
-    if (result.rowCount === 0) {
-      return NextResponse.json({ error: "Recette non trouvée ou non autorisé" }, { status: 404 });
+    client = await (await getPool()).connect();
+    await client.query("BEGIN");
+    const owned = await client.query("SELECT id FROM recipes WHERE id=$1 AND created_by=$2 FOR UPDATE", [recipeId, authUser.id]);
+    if (!owned.rowCount) {
+      await client.query("ROLLBACK");
+      return NextResponse.json(RECIPE_NOT_FOUND, { status: 404 });
     }
+    const planned = await client.query(
+      `SELECT 1 WHERE EXISTS (SELECT 1 FROM meal_plans WHERE recipe_id=$1)
+          OR EXISTS (SELECT 1 FROM family_meals WHERE recipe_id=$1)
+          OR EXISTS (SELECT 1 FROM meal_preps WHERE recipe_id=$1)`, [recipeId]);
+    if (planned.rowCount) {
+      await client.query("ROLLBACK");
+      return NextResponse.json({ error: "Cette recette figure dans le planning ou le journal." }, { status: 409 });
+    }
+    await client.query("DELETE FROM recipes WHERE id=$1 AND created_by=$2", [recipeId, authUser.id]);
+    await client.query("COMMIT");
     return NextResponse.json({ success: true });
   } catch (error) {
+    await client?.query("ROLLBACK").catch(() => undefined);
     console.error("DELETE /api/recipes/[id] error:", error);
     return NextResponse.json({ error: "Erreur lors de la suppression" }, { status: 500 });
+  } finally {
+    client?.release();
   }
 }
