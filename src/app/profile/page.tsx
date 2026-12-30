@@ -1,5 +1,6 @@
 "use client";
 
+import Link from "next/link";
 import { GoalSelect } from "@/components/GoalSelect";
 import { AccountSettings } from "@/components/AccountSettings";
 import { GOAL_LABELS, goalIssue, type NutritionGoal } from "@/lib/nutrition";
@@ -250,6 +251,7 @@ export default function ProfilePage() {
       </div>
 
       {/* User details */}
+      <Link href="/foyer" className="mx-4 mb-8 -mt-4 flex items-center justify-between rounded-xl bg-white p-4 font-bold shadow-sm dark:bg-gray-800">Mon foyer <span aria-hidden="true">→</span></Link>
       <div className="px-4 -mt-4">
         <div className="bg-white dark:bg-gray-800 rounded-xl shadow-sm p-4">
           <div className="flex items-center justify-between mb-3">

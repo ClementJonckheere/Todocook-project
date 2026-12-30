@@ -1,21 +1,32 @@
 "use client";
 
+import { inviteFragment } from "@/lib/household";
 import { GoalSelect } from "@/components/GoalSelect";
 import { GOAL_LABELS, goalIssue, type NutritionGoal } from "@/lib/nutrition";
-import { useEffect, useState } from "react";
+import { useEffect, useState, useSyncExternalStore } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useAuth } from "@/contexts/AuthContext";
 import { LogIn, UserPlus, ChefHat, Eye, EyeOff, ChevronRight, ChevronLeft, Calculator } from "lucide-react";
 import { ACTIVITY_LEVELS, SPORT_TYPES, calculateNutrition, type Gender, type ActivityLevel, type SportType } from "@/lib/nutrition";
 
+function subscribeHash(update: () => void) {
+  window.addEventListener("hashchange", update);
+  return () => window.removeEventListener("hashchange", update);
+}
+
 export default function LoginPage() {
+  const invitation = useSyncExternalStore(subscribeHash, inviteFragment, () => "");
   const router = useRouter();
   const { login, register, user, loading: authLoading } = useAuth();
 
   // Session réellement valide (vérifiée par l'API) : inutile de se reconnecter
   useEffect(() => {
-    if (!authLoading && user) router.replace("/dashboard");
+    if (!authLoading && user) {
+      const token = inviteFragment();
+      if (token) window.location.replace(`/foyer#foyer=${token}`);
+      else router.replace("/dashboard");
+    }
   }, [authLoading, user, router]);
   const [isRegister, setIsRegister] = useState(false);
   const [registrationStep, setRegistrationStep] = useState(1);
@@ -59,14 +70,14 @@ export default function LoginPage() {
     }
 
     if (result.success) {
-      router.push("/dashboard");
+      if (!inviteFragment()) router.push("/dashboard");
     } else {
       setError(result.error || "Une erreur est survenue");
     }
     setLoading(false);
   };
 
-  const canProceedToStep2 = firstName && lastName && email && password.length >= 6;
+  const canProceedToStep2 = firstName && lastName && email && password.length >= 8;
   const issue = goalIssue(goal, Number(age), Number(weight), Number(height));
   const canProceedToStep3 = !issue && age && weight && height && gender && activityLevel;
 
@@ -135,8 +146,12 @@ export default function LoginPage() {
             : "Se connecter"}
         </h2>
 
+        {invitation && <p className="mb-4 rounded-xl bg-primary-50 p-3 text-sm text-primary-800">
+          Vous avez reçu une invitation. Connectez-vous ou créez votre compte pour choisir de rejoindre le foyer.
+        </p>}
+
         {/* Registration steps indicator */}
-        {isRegister && (
+        {isRegister && !invitation && (
           <div className="flex items-center justify-center gap-2 mb-4">
             {[1, 2, 3].map((step) => (
               <div
@@ -437,7 +452,17 @@ export default function LoginPage() {
             </button>
           )}
 
-          {isRegister && registrationStep === 1 && (
+          {isRegister && registrationStep === 1 && invitation && (
+            <>
+              <p className="text-xs text-gray-600">Vous pourrez compléter votre profil nutritionnel plus tard.</p>
+              <button type="submit" disabled={loading || !canProceedToStep2}
+                className="w-full rounded-xl bg-primary-600 py-3 font-semibold text-white disabled:opacity-50">
+                {loading ? "Création en cours…" : "Créer mon compte"}
+              </button>
+            </>
+          )}
+
+          {isRegister && registrationStep === 1 && !invitation && (
             <button
               type="button"
               onClick={handleNextStep}
