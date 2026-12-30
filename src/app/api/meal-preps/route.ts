@@ -66,11 +66,11 @@ export async function POST(request: Request) {
   try {
     const result = await inTransaction(async (client) => {
       const { rows: meals } = await client.query<{
-        id: number; recipe_id: number; date: string; planned_portions: number; consumed_portions: number; prep_id: number | null;
+        id: number; recipe_id: number; date: string; planned_portions: number; consumed_portions: number; prep_id: number | null; family_meal_id: number | null;
         nutrition_per_portion: Record<string, number> | null; ingredients_per_portion: PortionLine[] | null;
         pantry_deducted: DeductionMap; recipe_nutrition: Record<string, number>; servings: number;
       }>(
-        `SELECT mp.id, mp.recipe_id, to_char(mp.date, 'YYYY-MM-DD') AS date, mp.planned_portions, mp.consumed_portions, mp.prep_id,
+        `SELECT mp.id, mp.recipe_id, to_char(mp.date, 'YYYY-MM-DD') AS date, mp.planned_portions, mp.consumed_portions, mp.prep_id, mp.family_meal_id,
                 mp.nutrition_per_portion, mp.ingredients_per_portion, mp.pantry_deducted, r.servings,
                 jsonb_build_object('calories', r.calories / GREATEST(r.servings, 1), 'protein', r.protein / GREATEST(r.servings, 1),
                   'carbs', r.carbs / GREATEST(r.servings, 1), 'fat', r.fat / GREATEST(r.servings, 1)) AS recipe_nutrition
@@ -88,6 +88,7 @@ export async function POST(request: Request) {
         return { status: 200, prep: await prepById(client, user.id, existing.rows[0].id, today), pantry: { deducted: [], not_converted: [] } };
       }
       if (meal.prep_id !== null) throw new Refusal(409, "Ce repas vient déjà d’un plat préparé.");
+      if (meal.family_meal_id !== null) throw new Refusal(409, "Repas du foyer : indiquez les portions cuisinées avec « Repas servi ».");
       if (meal.date > addDays(today, 1)) throw new Refusal(400, "Indiquez le plat cuisiné le jour du repas, une fois préparé.");
       const served = Number(meal.consumed_portions) || Number(meal.planned_portions);
       if (portions <= served + EPSILON) {
@@ -216,6 +217,8 @@ export async function DELETE(request: Request) {
       // Les portions comptées n'y servent pas : seuls les ingrédients retirés à la cuisson sont lus
       const locked = await lockPrep(client, user.id, id, todayInAppTimezone());
       if (!locked) throw new Refusal(404, "Plat introuvable");
+      const family = await client.query("SELECT 1 FROM family_meals WHERE prep_id = $1", [id]);
+      if (family.rowCount) throw new Refusal(409, "Plat d’un repas du foyer : annulez le service depuis ce repas.");
       const cancellable = await client.query(
         `SELECT 1 FROM meal_preps p WHERE p.id=$1 AND p.user_id=$2 AND p.departed_portions=0
            AND NOT EXISTS (SELECT 1 FROM meal_plans WHERE prep_id=p.id AND user_id<>$2)`, [id, user.id]);

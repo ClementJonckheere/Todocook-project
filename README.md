@@ -268,9 +268,9 @@ Le secret figure après le caractère # dans le lien, seule son empreinte est en
 - Le stock initial est celui du propriétaire. Les membres voient et modifient le même garde-manger,
   le congélateur, les lots, les courses de la semaine, les ajouts, les coches et les pense-bêtes.
   Actualiser la page pour voir les modifications faites sur un autre appareil.
-- Le planning reste individuel. Les besoins des repas planifiés dans le foyer sont additionnés avant de
-  déduire le stock commun. Même pour une recette privée, ses ingrédients peuvent donc apparaître dans
-  les courses. Pour un même repas familial, une seule personne doit saisir le total des portions.
+- Les repas personnels restent individuels. Les besoins des repas planifiés dans le foyer sont additionnés
+  avant de déduire le stock commun. Même pour une recette privée, ses ingrédients peuvent donc apparaître
+  dans les courses. Pour un repas pris ensemble, utiliser le planning familial ci-dessous.
 - Dans **Mes recettes**, choisir **Partager avec le foyer** pour rendre une recette privée consultable.
   Les préparations issues des recettes publiques ou partagées sont accessibles aux membres.
   Le journal, le poids et les objectifs nutritionnels restent personnels.
@@ -278,3 +278,22 @@ Le secret figure après le caractère # dans le lien, seule son empreinte est en
   pour les invités déjà présents lors de la migration. Après un départ, le compte récupère son espace.
   Ses anciens repas restent au calendrier sans alimenter les courses du nouveau foyer.
   En cas de dissolution, le propriétaire conserve la cuisine commune.
+
+### Planning familial (migration 029)
+
+- Dans **Planning → Ajouter un repas**, la rubrique **Pour qui ?** présélectionne tous les membres et les
+  profils sans compte. Décocher une personne absente, ajuster une part (½ portion pour un enfant) et
+  ajouter des invités. Le total des portions sert à la liste de courses commune, compté une seule fois.
+  Si seul l'auteur mange, le repas reste personnel comme avant.
+- Le repas apparaît chez tous les membres avec la mention **Foyer**, même chez ceux qui n'y mangent pas.
+  Chaque membre qui mange le retrouve dans son propre planning ; ses calories ne comptent que sa part.
+  Une recette privée doit d'abord être partagée avec le foyer (Mes recettes).
+- **Repas servi** (le jour même ou après) retire les ingrédients du garde-manger une seule fois pour tout
+  le repas et inscrit la portion de chaque membre dans son journal. On peut indiquer plus de portions
+  cuisinées : le reste est gardé au frais ou au congélateur comme plat préparé. Le premier « J'ai mangé »
+  d'un membre sert aussi le repas pour tout le monde, y compris depuis l'application Expo.
+- Chacun corrige sa propre portion depuis le repas. **Annuler le service** remet les ingrédients en stock
+  tant que le reste n'a été ni prévu ailleurs ni jeté. Les convives se modifient tant que le repas n'est
+  pas servi. Un membre qui quitte le foyer est retiré des repas pas encore servis.
+- La portion habituelle d'un profil sans compte se règle dans **Profil → Mon foyer** (propriétaire).
+  L'écran dédié au planning familial n'existe pour l'instant que sur la PWA.

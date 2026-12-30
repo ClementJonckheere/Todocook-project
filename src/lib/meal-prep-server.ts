@@ -27,7 +27,9 @@ const PREP_SELECT = `
   FROM meal_preps p
   JOIN recipes r ON r.id = p.recipe_id
   LEFT JOIN meal_plans mp ON mp.prep_id = p.id AND (mp.consumed_portions>0 OR mp.household_id=p.household_id)
-  WHERE p.household_id=home_of($1) AND (p.user_id=$1 OR r.is_public OR r.shared_household_id=p.household_id)`;
+  WHERE p.household_id=home_of($1) AND (p.user_id=$1 OR r.is_public OR r.shared_household_id=p.household_id
+    -- Plat d'un repas du foyer servi : commun à tous les membres, même si sa recette n'est plus partagée
+    OR EXISTS (SELECT 1 FROM family_meals f WHERE f.prep_id=p.id))`;
 
 function toPrep(row: PrepRow, today: string): MealPrep {
   const counts = prepPortions(Number(row.portions), Number(row.discarded_portions), row.plans, today);
@@ -84,7 +86,8 @@ export async function lockPrep(client: PoolClient, userId: number, prepId: numbe
             nutrition_per_portion, ingredients_per_portion, pantry_deducted, portions, discarded_portions + departed_portions AS discarded_portions
      FROM meal_preps p WHERE id = $1 AND household_id=home_of($2)
        AND (user_id=$2 OR EXISTS (SELECT 1 FROM recipes r WHERE r.id=p.recipe_id
-            AND (r.is_public OR r.shared_household_id=p.household_id))) FOR UPDATE`,
+            AND (r.is_public OR r.shared_household_id=p.household_id))
+            OR EXISTS (SELECT 1 FROM family_meals f WHERE f.prep_id=p.id)) FOR UPDATE`,
     [prepId, userId]
   );
   const prep = rows[0];

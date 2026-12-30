@@ -7,6 +7,7 @@ import { EPSILON, isReserving, portionsText } from "@/lib/meal-prep";
 import { todayInAppTimezone } from "@/lib/timezone";
 import { getAuthUser, UNAUTHENTICATED_RESPONSE } from "@/lib/auth";
 import { parseJsonBody, parseQuery } from "@/lib/api-validation";
+import { FamilyRefusal, leaveFamilyMeal, serveFamilyMeal } from "@/lib/family-meals-server";
 import { dateRangeQuerySchema, idQuerySchema, mealPlanConsumeSchema, mealPlanCreateSchema } from "@/lib/schemas";
 
 const round2 = (value: number) => Math.round(value * 100) / 100;
@@ -186,14 +187,25 @@ export async function PATCH(request: Request) {
 
     client = await (await getPool()).connect();
     await client.query("BEGIN");
-    const { rows: plans } = await client.query<{ prep_id: number | null }>(
-      "SELECT prep_id FROM meal_plans WHERE id = $1 AND user_id = $2", [id, user.id]
+    const { rows: plans } = await client.query<{ prep_id: number | null; family_meal_id: number | null }>(
+      "SELECT prep_id, family_meal_id FROM meal_plans WHERE id = $1 AND user_id = $2", [id, user.id]
     );
     if (!plans[0]) {
       await client.query("ROLLBACK");
       return NextResponse.json({ error: "Repas introuvable" }, { status: 404 });
     }
     let pantry: Awaited<ReturnType<typeof consume>> = { deducted: [], not_converted: [] };
+    if (plans[0].family_meal_id !== null && plans[0].prep_id === null) {
+      // Repas du foyer pas encore servi : rien n'a été mangé, rien n'est retiré
+      if (portions === 0) {
+        await client.query("COMMIT");
+        return NextResponse.json({ success: true, pantry });
+      }
+      // Le premier « J'ai mangé » sert tout le repas : ingrédients retirés une seule fois pour tous
+      const served = await serveFamilyMeal(client, user.id, { id: plans[0].family_meal_id, request_id: crypto.randomUUID(), storage: "frais", today });
+      plans[0].prep_id = served.prepId;
+      pantry = served.pantry;
+    }
     if (plans[0].prep_id !== null) {
       // Repas servi depuis un plat préparé : le garde-manger a été ajusté à la cuisson, seules les portions du plat comptent
       const prep = await lockPrep(client, user.id, plans[0].prep_id, today);
@@ -221,6 +233,7 @@ export async function PATCH(request: Request) {
     return NextResponse.json({ success: true, pantry });
   } catch (error) {
     await client?.query("ROLLBACK").catch(() => undefined);
+    if (error instanceof FamilyRefusal) return NextResponse.json({ error: error.message }, { status: error.status });
     console.error("PATCH /api/meal-plans error:", error);
     return NextResponse.json({ error: "Enregistrement impossible" }, { status: 500 });
   } finally {
@@ -229,6 +242,7 @@ export async function PATCH(request: Request) {
 }
 
 export async function DELETE(request: Request) {
+  let client: PoolClient | undefined;
   try {
     const authUser = await getAuthUser(request);
     if (!authUser) return NextResponse.json(UNAUTHENTICATED_RESPONSE, { status: 401 });
@@ -237,13 +251,24 @@ export async function DELETE(request: Request) {
     if (parsed.response) return parsed.response;
     const { id } = parsed.data;
 
-    const result = await query("DELETE FROM meal_plans WHERE id = $1 AND user_id = $2 AND consumed_portions = 0", [id, authUser.id]);
+    // Repas du foyer : seul ce convive se retire, les autres gardent le repas
+    client = await (await getPool()).connect();
+    await client.query("BEGIN");
+    const left = await leaveFamilyMeal(client, authUser.id, id);
+    const result = left ? { rowCount: 1 } : await client.query(
+      "DELETE FROM meal_plans WHERE id = $1 AND user_id = $2 AND consumed_portions = 0", [id, authUser.id]
+    );
+    await client.query("COMMIT");
     if (result.rowCount === 0) {
       return NextResponse.json({ error: "Repas non trouvé" }, { status: 404 });
     }
     return NextResponse.json({ success: true });
   } catch (error) {
+    await client?.query("ROLLBACK").catch(() => undefined);
+    if (error instanceof FamilyRefusal) return NextResponse.json({ error: error.message }, { status: error.status });
     console.error("DELETE /api/meal-plans error:", error);
     return NextResponse.json({ error: "Erreur lors de la suppression" }, { status: 500 });
+  } finally {
+    client?.release();
   }
 }
