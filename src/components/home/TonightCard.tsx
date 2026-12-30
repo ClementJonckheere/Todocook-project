@@ -3,6 +3,7 @@
 import { useEffect, useState } from "react";
 import Link from "next/link";
 import { Check, Minus, Plus } from "lucide-react";
+import { usePlanRecipe } from "@/lib/use-plan-recipe";
 import { apiUrl } from "@/lib/api";
 import { pantryNotice } from "@/components/MealConsumption";
 import { readAdaptDay, writeAdaptDay } from "@/lib/adapt-day";
@@ -108,16 +109,12 @@ export function TonightCard({ dinner, today, loading, onChanged, onOpenRecipe }:
     }
   };
 
+  const planRecipe = usePlanRecipe();
   const planSuggestion = async (recipe: Suggestion) => {
     setBusy(true);
     setNotice("");
     try {
-      const res = await fetch(apiUrl("/api/meal-plans"), {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ recipe_id: recipe.id, date: today, meal_type: "diner", planned_portions: recipe.suggested_portions || 1 }),
-      });
-      if (!res.ok) throw new Error();
+      await planRecipe({ recipe_id: recipe.id, date: today, meal_type: "diner", planned_portions: recipe.suggested_portions || 1 });
       onChanged();
     } catch {
       setNotice("Le dîner n’a pas pu être prévu. Réessayez.");

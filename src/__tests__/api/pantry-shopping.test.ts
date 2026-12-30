@@ -1,4 +1,4 @@
-import { call, closeDb, createIngredient, createRecipe, createUser, describeDb, query, type TestUser } from "../support/api-harness";
+import { randomUUID, call, closeDb, createIngredient, createRecipe, createUser, describeDb, query, type TestUser } from "../support/api-harness";
 import { convertQuantity } from "@/lib/pantry-sync";
 import * as mealPlans from "@/app/api/meal-plans/route";
 import * as shoppingList from "@/app/api/shopping-list/route";
@@ -29,6 +29,30 @@ describeDb("garde-manger et liste de courses", () => {
     (await call(mealPlans.POST, "/x", { method: "POST", token: user.token, body: { recipe_id: recipeId, date, planned_portions: planned } })).body.id as number;
   const list = async (start: string, end = start) =>
     (await call(shoppingList.GET, "/x", { token: user.token, query: { startDate: start, endDate: end } })).body as { id: number; to_buy: number; in_pantry: number; total_needed: number; unit: string }[];
+
+  it("réserve le stock du dimanche sans ajouter ses manques à la semaine suivante", async () => {
+    const riz = await createIngredient(), sel = await createIngredient();
+    const recipe = await createRecipe(user, { servings: 4, ingredients: [{ id: riz.id, quantity: 400 }] });
+    const earlier = await createRecipe(user, { servings: 1, ingredients: [{ id: riz.id, quantity: 300 }, { id: sel.id, quantity: 5 }] });
+    await addStock(user, riz.id, 500);
+    const sunday = await plan(earlier.id, "2030-01-06", 1);
+    const body = { recipe_id: recipe.id, date: "2030-01-07", planned_portions: 4, request_id: randomUUID() };
+    const submit = () => call(mealPlans.POST, "/x", { method: "POST", token: user.token, body });
+    const first = await submit();
+    expect(first.status).toBe(201);
+    expect((await submit()).body.id).toBe(first.body.id);
+    const nextWeek = async (today: string) => (await call(shoppingList.GET, "/x", {
+      token: user.token, query: { startDate: "2030-01-07", endDate: "2030-01-13", today },
+    })).body;
+    expect(await nextWeek("2030-01-06")).toEqual([
+      expect.objectContaining({ id: riz.id, total_needed: 400, in_pantry: 200, to_buy: 200 }),
+    ]);
+    expect(await stockOf(user, riz.id)).toBe(500);
+    expect(await nextWeek("2030-01-07")).toEqual([]);
+    const removed = await call(mealPlans.DELETE, "/x", { method: "DELETE", token: user.token, query: { id: sunday } });
+    expect(removed.status).toBe(200);
+    expect(await nextWeek("2030-01-06")).toEqual([]);
+  });
 
   it("manger un repas retire ses ingrédients du garde-manger ; ajuster ou annuler les remet exactement", async () => {
     const pates = await createIngredient(), creme = await createIngredient();

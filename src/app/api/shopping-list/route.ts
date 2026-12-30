@@ -45,7 +45,8 @@ export async function GET(request: NextRequest) {
          AND mp.prep_id IS NULL
        GROUP BY i.id, COALESCE(ri.unit, 'g'), mp.date
        ORDER BY i.category, i.name, mp.date`,
-      [userId, startDate, endDate]
+      // Les repas à venir avant la période réservent les lots en premier.
+      [userId, today < startDate ? today : startDate, endDate]
     );
     const { rows: pantryRows } = await query<{ ingredient_id: number; quantity: number; unit: string; expires_at: string | null; date_type: DateType }>(
       // Un lot par achat (frais et congelé), chacun avec sa date
@@ -76,9 +77,10 @@ export async function GET(request: NextRequest) {
       const unit = converted === null ? row.recipe_unit : row.unit;
       const needed = converted ?? Number(row.needed);
       const key = JSON.stringify([row.id, unit]);
-      const item = items.get(key) ?? { id: row.id, name: row.name, category: row.category, unit, total_needed: 0, in_pantry: 0 };
+      const item = (row.date >= startDate ? items.get(key) : undefined) ?? { id: row.id, name: row.name, category: row.category, unit, total_needed: 0, in_pantry: 0 };
       item.total_needed += needed;
-      items.set(key, item);
+      // Hors période, seul le solde des lots est affecté, jamais les totaux affichés.
+      if (row.date >= startDate) items.set(key, item);
       needs.push({ item, row, needed });
     }
     // Affectation du stock aux repas dans l'ordre des dates : un lot ne couvre un repas que s'il est
@@ -94,7 +96,7 @@ export async function GET(request: NextRequest) {
         if (missing <= 0) break;
         if (lot.left <= 0) continue;
         const usability = stockUsability(lot.expiresAt, day, lot.dateType);
-        if (usability === "unverified") toCheck.add(row.id);
+        if (row.date >= startDate && usability === "unverified") toCheck.add(row.id);
         if (usability !== "usable") continue;
         const inItemUnit = convertQuantity(measure, lot.left, lot.unit, item.unit);
         if (inItemUnit === null) continue;

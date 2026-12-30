@@ -6,6 +6,7 @@ import { ArrowLeft, RefreshCw, AlertTriangle, ChefHat, Clock, Users, Flame, Slid
 import { format } from "date-fns";
 import { GOAL_LABELS, type NutritionGoal } from "@/lib/nutrition";
 import { DinnerExclusions } from "@/components/DinnerExclusions";
+import { usePlanRecipe } from "@/lib/use-plan-recipe";
 import { apiUrl } from "@/lib/api";
 import { readAdaptDay, writeAdaptDay } from "@/lib/adapt-day";
 import { adaptParams, dinnerTargetText, type DinnerTargetInfo } from "@/lib/dinner-target";
@@ -102,16 +103,12 @@ function SuggestionsContent() {
     return () => controller.abort();
   }, [filter, minutes, offset, retry, aliment, adapt]);
 
+  const planRecipe = usePlanRecipe();
   const planDinner = async (recipe: SuggestedRecipe) => {
     setSaving(true);
     setError("");
     try {
-      const response = await fetch(apiUrl("/api/meal-plans"), {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ recipe_id: recipe.id, planned_portions: recipe.suggested_portions, date: format(new Date(), "yyyy-MM-dd"), meal_type: "diner" }),
-      });
-      if (!response.ok) throw new Error();
+      await planRecipe({ recipe_id: recipe.id, planned_portions: recipe.suggested_portions, date: format(new Date(), "yyyy-MM-dd"), meal_type: "diner" });
       router.push("/dashboard");
     } catch {
       setError("Impossible de planifier le dîner. Réessayez.");
