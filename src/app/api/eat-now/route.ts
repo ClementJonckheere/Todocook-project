@@ -103,7 +103,7 @@ export async function GET(request: NextRequest) {
             pi.unit AS stock_unit, lots.usable, lots.first_usable
      FROM history h
      JOIN ingredients i ON i.id = h.ingredient_id
-     JOIN pantry_items pi ON pi.ingredient_id = i.id AND pi.user_id = $1 AND pi.storage = 'frais' AND pi.quantity > 0
+     JOIN pantry_items pi ON pi.ingredient_id = i.id AND pi.household_id = home_of($1) AND pi.storage = 'frais' AND pi.quantity > 0
      JOIN LATERAL (
        SELECT sum(l.quantity) FILTER (WHERE l.expires_at IS NULL OR l.expires_at >= $2::date OR l.date_type = 'ddm') AS usable,
               min(l.expires_at) FILTER (WHERE l.expires_at >= $2::date) AS first_usable
@@ -137,7 +137,7 @@ export async function GET(request: NextRequest) {
     const { rows: recipeRows } = await query<{ id: number; name: string; servings: number; calories: number; protein: number; prep_time: number | null; cook_time: number | null; ingredients: StockCheck[] }>(
       `SELECT r.id, r.name, r.servings, r.calories, r.protein, r.prep_time, r.cook_time, ${stock.column} AS ingredients
        FROM recipes r ${stock.joins}
-       WHERE (r.is_public OR r.created_by = $1) AND r.calories > 0
+       WHERE (r.is_public OR r.created_by = $1 OR r.shared_household_id = home_of($1)) AND r.calories > 0
        GROUP BY r.id`,
       [user.id, today]
     );

@@ -16,7 +16,7 @@ import { AddShoppingExtraSheet } from "@/components/shopping/AddShoppingExtraShe
 import { EditShoppingExtraSheet } from "@/components/shopping/EditShoppingExtraSheet";
 import { PutAwaySheet } from "@/components/shopping/PutAwaySheet";
 import { putAwayCandidates } from "@/lib/put-away";
-import { keepPageOffline, latestSnapshot, readShoppingStore, saveShoppingSnapshot, type ShoppingSnapshot } from "@/lib/offline-shopping";
+import { clearOfflineShopping, scopeShopping, keepPageOffline, latestSnapshot, readShoppingStore, saveShoppingSnapshot, type ShoppingSnapshot } from "@/lib/offline-shopping";
 import {
   applyPending, dropPending, dropPutAway, flushPendingChecks, pendingCount, queueCheck, readPending, shouldRetry, type PendingCheckInput,
 } from "@/lib/offline-checks";
@@ -93,7 +93,18 @@ function WeeklyList({ initialDay }: { initialDay: string | null }) {
       return data as T[];
     };
     // Les coches faites hors connexion partent d'abord : la liste rechargée les contient déjà
-    flushPendingChecks((path, init) => fetch(apiUrl(path), init))
+    fetch(apiUrl("/api/auth/me"), { cache: "no-store" })
+      .then(async response => {
+        if (!response.ok) throw new Error("Session indisponible");
+        const account = await response.json();
+        if (!account?.household_id) {
+          clearOfflineShopping();
+          throw new Error("Session terminée");
+        }
+        if (!active) throw new Error("Chargement annulé");
+        scopeShopping(account.id, account.household_id);
+        return flushPendingChecks((path, init) => fetch(apiUrl(path), init));
+      })
       .then((flushed) => Promise.all([
         fetchArray<ShoppingItem>(`/api/shopping-list?startDate=${week}&endDate=${end}&today=${today}`),
         fetchArray<ShoppingExtra>(`/api/shopping-list/extras?week=${week}`),

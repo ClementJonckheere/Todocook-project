@@ -77,7 +77,7 @@ export async function GET(request: NextRequest) {
       `SELECT r.*, ${stock.column} AS ingredients
        FROM recipes r
        ${stock.joins}
-       WHERE (r.is_public OR r.created_by = $1)
+       WHERE (r.is_public OR r.created_by = $1 OR r.shared_household_id = home_of($1))
          AND ($2::integer IS NULL OR (r.prep_time >= 0 AND r.cook_time >= 0 AND r.prep_time + r.cook_time <= $2))
          AND (NOT $3::boolean OR NOT EXISTS (
            SELECT 1 FROM recipe_ingredients line

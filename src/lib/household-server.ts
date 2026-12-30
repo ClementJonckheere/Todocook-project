@@ -9,6 +9,8 @@ const token = z.string().regex(/^[A-Za-z0-9_-]{43}$/);
 const base = z.object({ home: id });
 export const commandSchema = z.discriminatedUnion("action", [
   z.object({ action: z.literal("preview"), token }),
+  base.extend({ action: z.literal("shareRecipe"), id, shared: z.boolean() }),
+  base.extend({ action: z.literal("restore"), id }),
   base.extend({ action: z.literal("join"), token }),
   base.extend({ action: z.literal("rename"), name: z.string().trim().min(1).max(60) }),
   base.extend({ action: z.literal("invite") }),
@@ -42,7 +44,8 @@ export async function readHome(db: PoolClient, user: number): Promise<Household>
   const invitations = home.role === "owner" || home.can_invite ? (await db.query(
     `SELECT id,expires_at FROM household_invitations WHERE household_id=$1 AND expires_at>now()
      AND ($2 OR creator_id=$3) ORDER BY id`, [home.id, home.role === "owner", user])).rows : [];
-  return { id: home.id, name: home.name, members: members.rows, profiles: profiles.rows, invitations };
+  const archives = await db.query("SELECT id,name FROM households WHERE archived_for=$1 ORDER BY id DESC", [user]);
+  return { id: home.id, name: home.name, archives: archives.rows, members: members.rows, profiles: profiles.rows, invitations };
 }
 
 // Toujours verrouiller les deux foyers dans le même ordre avant de revérifier les droits.
@@ -57,6 +60,41 @@ async function transfer(db: PoolClient, home: number, target: number) {
   await db.query("DELETE FROM household_invitations WHERE household_id=$1", [home]);
 }
 
+async function freezeOtherPlans(db: PoolClient, user: number, home: number, recipe?: number) {
+  // Départ dans les deux sens (auteur ou convive), ou arrêt du partage d'une seule recette.
+  await db.query(
+    `SELECT freeze_family_plans(r.id,m.user_id)
+     FROM recipes r JOIN household_members m ON m.household_id=r.shared_household_id
+     WHERE r.shared_household_id=$2 AND r.created_by<>m.user_id
+       AND (r.created_by=$1 OR m.user_id=$1) AND ($3::int IS NULL OR r.id=$3)`, [user, home, recipe ?? null]);
+}
+
+// Changer de foyer n'emporte ni les achats communs ni les recettes des autres.
+async function detach(db: PoolClient, user: number, home: number) {
+  await freezeOtherPlans(db, user, home);
+  await db.query("DELETE FROM household_members WHERE user_id=$1 AND household_id=$2", [user, home]);
+  await db.query("DELETE FROM household_invitations WHERE creator_id=$1", [user]);
+  await db.query("UPDATE recipes SET shared_household_id=NULL WHERE created_by=$1 AND shared_household_id=$2", [user, home]);
+  await db.query("DELETE FROM pantry_moves WHERE user_id=$1", [user]);
+  await db.query("DELETE FROM shopping_put_away_requests WHERE user_id=$1", [user]);
+}
+
+async function restore(db: PoolClient, user: number, archive: number) {
+  const claimed = await db.query("UPDATE households SET archived_for=NULL WHERE id=$1 AND archived_for=$2", [archive, user]);
+  if (!claimed.rowCount) throw changed();
+  await db.query("INSERT INTO household_members(user_id,household_id,role) VALUES($1,$2,'owner')", [user, archive]);
+}
+
+async function leave(db: PoolClient, user: number, home: number) {
+  await detach(db, user, home);
+  // Les anciens repas restent au calendrier personnel, sans réserver les achats du foyer quitté.
+  await db.query("UPDATE meal_plans SET household_id=NULL WHERE user_id=$1 AND household_id=$2", [user, home]);
+  await db.query("UPDATE food_journal SET household_id=NULL WHERE user_id=$1 AND household_id=$2", [user, home]);
+  const archive = (await db.query("SELECT id FROM households WHERE archived_for=$1 ORDER BY id DESC LIMIT 1", [user])).rows[0];
+  if (archive) await restore(db, user, archive.id);
+  else await db.query("SELECT create_personal_household($1)", [user]);
+}
+
 // Dans la transaction de suppression du compte, le plus ancien adulte prend la relève.
 export async function beforeAccountDeletion(db: PoolClient, user: number) {
   const id = (await db.query("SELECT household_id FROM household_members WHERE user_id=$1", [user])).rows[0]?.household_id;
@@ -64,6 +102,10 @@ export async function beforeAccountDeletion(db: PoolClient, user: number) {
   await lock(db, [id]);
   const home = await readHome(db, user);
   if (home.id !== id) throw changed();
+  // Le retrait du journal ne rend pas les portions déjà mangées à la famille.
+  await db.query(`UPDATE meal_preps p SET departed_portions=departed_portions+e.n
+    FROM (SELECT prep_id, SUM(consumed_portions) n FROM meal_plans WHERE user_id=$1 AND prep_id IS NOT NULL GROUP BY prep_id) e
+    WHERE p.id=e.prep_id`, [user]);
   if (home.members.length === 1) await db.query("DELETE FROM households WHERE id=$1", [id]);
   else if (home.members.find(m => m.id === user)?.role === "owner") {
     await transfer(db, id, home.members.find(m => m.id !== user)!.id);
@@ -89,16 +131,29 @@ export async function changeHome(db: PoolClient, user: number, cmd: z.infer<type
   const actor = home.members.find(m => m.id === user)!;
   const owner = actor.role === "owner";
 
-  if (cmd.action === "join") {
-    if (destination.id === id) throw new HouseholdError("Vous faites déjà partie de ce foyer.");
+  if (cmd.action === "shareRecipe") {
+    if (!cmd.shared) await freezeOtherPlans(db, user, id, cmd.id);
+    const saved = await db.query(
+      "UPDATE recipes SET shared_household_id=$3 WHERE id=$1 AND created_by=$2 AND NOT is_public",
+      [cmd.id, user, cmd.shared ? id : null]);
+    if (!saved.rowCount) throw new HouseholdError("Recette privée introuvable.", 404);
+    return {};
+  }
+  if (cmd.action === "join" || cmd.action === "restore") {
+    if (destination?.id === id) throw new HouseholdError("Vous faites déjà partie de ce foyer.");
     if (!owner || home.members.length > 1 || home.profiles.length) {
       throw new HouseholdError("Quittez d’abord votre foyer ou transférez sa propriété. Conservez ou retirez vos profils avant de changer de foyer.");
+    }
+    await detach(db, user, id);
+    await db.query("UPDATE households SET archived_for=$1 WHERE id=$2", [user, id]);
+    if (cmd.action === "restore") {
+      await restore(db, user, cmd.id);
+      return {};
     }
     const used = await db.query(
       "DELETE FROM household_invitations WHERE household_id=$1 AND token_hash=$2 AND expires_at>clock_timestamp() RETURNING id",
       [destination.id, hashToken(cmd.token)]);
     if (!used.rowCount) throw invalid();
-    await db.query("DELETE FROM households WHERE id=$1", [id]);
     await db.query("INSERT INTO household_members(user_id,household_id,role) VALUES($1,$2,'adult')", [user, destination.id]);
     return {};
   }
@@ -120,9 +175,7 @@ export async function changeHome(db: PoolClient, user: number, cmd: z.infer<type
     if (!home.members.some(m => m.id === target && m.role === "adult")) {
       throw new HouseholdError("Le propriétaire doit d’abord transférer son rôle.");
     }
-    await db.query("DELETE FROM household_invitations WHERE household_id=$1 AND creator_id=$2", [id, target]);
-    await db.query("DELETE FROM household_members WHERE household_id=$1 AND user_id=$2", [id, target]);
-    await db.query("SELECT create_personal_household($1)", [target]);
+    await leave(db, target, id);
     return {};
   }
   if (!owner) throw denied();
@@ -145,8 +198,11 @@ export async function changeHome(db: PoolClient, user: number, cmd: z.infer<type
       if (!(await db.query("DELETE FROM household_profiles WHERE household_id=$1 AND id=$2", [id, cmd.id])).rowCount) throw changed();
       break;
     case "dissolve":
-      await db.query("DELETE FROM households WHERE id=$1", [id]);
-      for (const member of home.members) await db.query("SELECT create_personal_household($1)", [member.id]);
+      for (const member of home.members) if (member.id !== user) await leave(db, member.id, id);
+      await db.query("DELETE FROM household_profiles WHERE household_id=$1", [id]);
+      await db.query("DELETE FROM household_invitations WHERE household_id=$1", [id]);
+      await db.query("UPDATE recipes SET shared_household_id=NULL WHERE shared_household_id=$1", [id]);
+      await db.query("UPDATE households SET name='Mon foyer' WHERE id=$1", [id]);
       break;
   }
   return {};

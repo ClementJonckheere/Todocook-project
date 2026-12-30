@@ -1,3 +1,4 @@
+import { lockKitchen } from "@/lib/kitchen";
 import { NextResponse } from "next/server";
 import { getAuthUser, UNAUTHENTICATED_RESPONSE } from "@/lib/auth";
 import { parseJsonBody } from "@/lib/api-validation";
@@ -35,6 +36,7 @@ export async function POST(request: Request) {
     const userId = authUser.id;
 
     const result = await withTransaction(async (client): Promise<PutAwayResult & { replayed?: boolean }> => {
+      await lockKitchen(client, userId);
       if (request_id !== undefined) {
         // Un second envoi de la même demande attend ici la fin du premier, puis retrouve son résultat
         const claimed = await client.query(
@@ -58,7 +60,7 @@ export async function POST(request: Request) {
         let mark: () => Promise<unknown>;
         if (item.source === "check") {
           const { rows } = await client.query(
-            "SELECT 1 FROM shopping_checks WHERE user_id = $1 AND week_start = $2 AND ingredient_id = $3 AND unit = $4 FOR UPDATE",
+            "SELECT 1 FROM shopping_checks WHERE household_id = home_of($1) AND week_start = $2 AND ingredient_id = $3 AND unit = $4 FOR UPDATE",
             [userId, week, item.ingredient_id, item.list_unit]
           );
           if (!rows[0]) throw new PutAwayError(409, "Un article n’est plus coché dans la liste : rechargez-la, puis réessayez.");
@@ -66,13 +68,13 @@ export async function POST(request: Request) {
           alreadyStored = false;
           // Rangé : la coche disparaît, ce qui reste à acheter réapparaît décoché
           mark = () => client.query(
-            "DELETE FROM shopping_checks WHERE user_id = $1 AND week_start = $2 AND ingredient_id = $3 AND unit = $4",
+            "DELETE FROM shopping_checks WHERE household_id = home_of($1) AND week_start = $2 AND ingredient_id = $3 AND unit = $4",
             [userId, week, item.ingredient_id, item.list_unit]
           );
         } else {
           const { rows } = await client.query<{ ingredient_id: number | null; name: string; checked: boolean; stored: boolean }>(
             `SELECT ingredient_id, name, checked, stored_at IS NOT NULL AS stored FROM shopping_extras
-             WHERE id = $1 AND user_id = $2 AND week_start = $3 FOR UPDATE`,
+             WHERE id = $1 AND household_id = home_of($2) AND week_start = $3 FOR UPDATE`,
             [item.extra_id, userId, week]
           );
           const extra = rows[0];

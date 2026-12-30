@@ -15,7 +15,7 @@ export async function GET(request: NextRequest) {
     const parsed = parseQuery(request, shoppingChecksQuerySchema);
     if (parsed.response) return parsed.response;
     const { rows } = await query<ShoppingCheck>(
-      "SELECT ingredient_id, unit, quantity FROM shopping_checks WHERE user_id = $1 AND week_start = $2 ORDER BY checked_at",
+      "SELECT ingredient_id, unit, quantity FROM shopping_checks WHERE household_id = home_of($1) AND week_start = $2 ORDER BY checked_at",
       [authUser.id, parsed.data.week]
     );
     return NextResponse.json(rows);
@@ -36,7 +36,7 @@ export async function PUT(request: NextRequest) {
 
     if (!checked) {
       await query(
-        "DELETE FROM shopping_checks WHERE user_id = $1 AND week_start = $2 AND ingredient_id = $3 AND unit = $4",
+        "DELETE FROM shopping_checks WHERE household_id = home_of($1) AND week_start = $2 AND ingredient_id = $3 AND unit = $4",
         [authUser.id, week, ingredient_id, unit]
       );
       return NextResponse.json({ ingredient_id, unit, quantity, checked: false });
@@ -46,7 +46,7 @@ export async function PUT(request: NextRequest) {
     await query(
       `INSERT INTO shopping_checks (user_id, week_start, ingredient_id, unit, quantity)
        VALUES ($1, $2, $3, $4, $5)
-       ON CONFLICT (user_id, week_start, ingredient_id, unit)
+       ON CONFLICT (household_id, week_start, ingredient_id, unit)
        DO UPDATE SET quantity = EXCLUDED.quantity, checked_at = NOW()`,
       [authUser.id, week, ingredient_id, unit, quantity]
     );

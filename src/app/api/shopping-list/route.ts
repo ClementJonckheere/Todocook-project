@@ -39,7 +39,7 @@ export async function GET(request: NextRequest) {
        JOIN recipes r ON mp.recipe_id = r.id
        JOIN recipe_ingredients ri ON r.id = ri.recipe_id
        JOIN ingredients i ON ri.ingredient_id = i.id
-       WHERE mp.user_id = $1 AND mp.date BETWEEN $2 AND $3
+       WHERE mp.household_id = home_of($1) AND mp.date BETWEEN $2 AND $3
          AND mp.planned_portions > mp.consumed_portions
          -- Portion d'un plat déjà cuisiné : rien à acheter
          AND mp.prep_id IS NULL
@@ -52,7 +52,7 @@ export async function GET(request: NextRequest) {
       // Un lot par achat (frais et congelé), chacun avec sa date
       `SELECT pi.ingredient_id, l.quantity, pi.unit, to_char(l.expires_at, 'YYYY-MM-DD') AS expires_at, l.date_type
        FROM pantry_lots l JOIN pantry_items pi ON pi.id = l.pantry_item_id
-       WHERE pi.user_id = $1 AND pi.ingredient_id = ANY($2)
+       WHERE pi.household_id = home_of($1) AND pi.ingredient_id = ANY($2)
        ORDER BY l.expires_at ASC NULLS LAST, l.id`,
       [userId, [...new Set(rows.map((row) => row.id))]]
     );

@@ -1,6 +1,7 @@
 export interface Household {
   id: number;
   name: string;
+  archives: { id: number; name: string }[];
   members: { id: number; name: string; role: "owner" | "adult"; can_invite: boolean }[];
   profiles: { id: number; name: string }[];
   invitations: { id: number; expires_at: string }[];

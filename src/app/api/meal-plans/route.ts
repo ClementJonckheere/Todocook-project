@@ -109,7 +109,7 @@ export async function POST(request: Request) {
       await client.query("BEGIN");
       const { rows: planRows } = await client.query(
         `INSERT INTO meal_plans (user_id, recipe_id, date, meal_type, planned_portions, request_id)
-         SELECT $1::integer, id, $3, $4, $5, $6 FROM recipes WHERE id = $2 AND (is_public OR created_by = $1)
+         SELECT $1::integer, id, $3, $4, $5, $6 FROM recipes WHERE id = $2 AND (is_public OR created_by = $1 OR shared_household_id = home_of($1))
          ON CONFLICT (user_id, request_id) WHERE request_id IS NOT NULL DO NOTHING RETURNING id`,
         [userId, recipe_id, date, meal_type, planned_portions, request_id ?? null]
       );
@@ -197,6 +197,10 @@ export async function PATCH(request: Request) {
     if (plans[0].prep_id !== null) {
       // Repas servi depuis un plat préparé : le garde-manger a été ajusté à la cuisson, seules les portions du plat comptent
       const prep = await lockPrep(client, user.id, plans[0].prep_id, today);
+      if (!prep) {
+        await client.query("ROLLBACK");
+        return NextResponse.json({ error: "Ce plat n’est plus disponible dans votre foyer." }, { status: 409 });
+      }
       // Relu sous le verrou du plat (pris aussi sur ses repas) : valeurs à jour
       const { rows: own } = await client.query<{ planned_portions: number; consumed_portions: number; date: string }>(
         "SELECT planned_portions, consumed_portions, to_char(date, 'YYYY-MM-DD') AS date FROM meal_plans WHERE id = $1", [id]

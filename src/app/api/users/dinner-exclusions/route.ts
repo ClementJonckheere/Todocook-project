@@ -16,7 +16,7 @@ export async function GET(request: Request) {
      LEFT JOIN dinner_exclusions x ON x.ingredient_id = i.id AND x.user_id = $1
      WHERE x.ingredient_id IS NOT NULL OR EXISTS (
        SELECT 1 FROM recipe_ingredients ri JOIN recipes r ON r.id = ri.recipe_id
-       WHERE ri.ingredient_id = i.id AND (r.is_public OR r.created_by = $1)
+       WHERE ri.ingredient_id = i.id AND (r.is_public OR r.created_by = $1 OR r.shared_household_id = home_of($1))
      )
      ORDER BY i.name, i.brand, i.id`, [user.id]
   );

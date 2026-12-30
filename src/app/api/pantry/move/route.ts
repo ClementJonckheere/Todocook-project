@@ -1,3 +1,4 @@
+import { lockKitchen } from "@/lib/kitchen";
 import { NextResponse } from "next/server";
 import type { PoolClient } from "pg";
 import { addDays, addMonths, format, parseISO } from "date-fns";
@@ -50,6 +51,7 @@ export async function POST(request: Request) {
   try {
     client = await (await getPool()).connect();
     await client.query("BEGIN");
+    await lockKitchen(client, authUser.id);
     const fail = async (status: number, error: string) => {
       await client!.query("ROLLBACK");
       return NextResponse.json({ error }, { status });
@@ -83,7 +85,7 @@ export async function POST(request: Request) {
       `SELECT pi.id, pi.ingredient_id, pi.quantity, pi.unit, to_char(pi.expires_at, 'YYYY-MM-DD') AS expires_at,
               pi.date_type, pi.storage, i.name, i.unit AS ingredient_unit, i.barcode
        FROM pantry_items pi JOIN ingredients i ON i.id = pi.ingredient_id
-       WHERE pi.id = $1 AND pi.user_id = $2
+       WHERE pi.id = $1 AND pi.household_id = home_of($2)
        FOR UPDATE OF pi`,
       [id, authUser.id]
     );
@@ -138,7 +140,7 @@ export async function POST(request: Request) {
     const targetType = to === "congelateur" ? "ddm" : "dlc";
 
     const { rows: targets } = await client.query<{ id: number; quantity: number; unit: string | null }>(
-      "SELECT id, quantity, unit FROM pantry_items WHERE user_id = $1 AND ingredient_id = $2 AND storage = $3 FOR UPDATE",
+      "SELECT id, quantity, unit FROM pantry_items WHERE household_id = home_of($1) AND ingredient_id = $2 AND storage = $3 FOR UPDATE",
       [authUser.id, source.ingredient_id, to]
     );
     const target = targets[0];

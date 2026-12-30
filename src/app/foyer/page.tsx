@@ -25,7 +25,7 @@ async function request(body?: Record<string, unknown>): Promise<Data> {
 }
 
 export default function HouseholdPage() {
-  const { user } = useAuth();
+  const { user, refreshUser } = useAuth();
   const [data, setData] = useState<Data | null>(null);
   const [link, setLink] = useState<{ id: number; url: string } | null>(null);
   const [busy, setBusy] = useState(false);
@@ -58,7 +58,7 @@ export default function HouseholdPage() {
       const result = await request({ action: kind, home: home.id, ...fields });
       if (kind === "join") history.replaceState(null, "", "/foyer");
       if (kind === "profile") setChild("");
-      if (result.home.id !== home.id) { setChild(""); setLink(null); }
+      if (result.home.id !== home.id) { setChild(""); setLink(null); await refreshUser(); }
       if (result.token && result.invitationId) {
         setLink({ id: result.invitationId, url: `${location.origin}/login#foyer=${result.token}` });
       }
@@ -88,7 +88,7 @@ export default function HouseholdPage() {
         <section className={card}>
           <h2 className="break-words text-xl font-bold">Rejoindre « {data.preview.name} » ?</h2>
           <p>Vous êtes connecté avec le compte {user.email}. Les membres verront votre prénom.</p>
-          <p className="text-sm">Votre foyer individuel et ses invitations seront remplacés. Vos recettes, stocks, courses et données personnelles resteront sur votre compte.</p>
+          <p className="text-sm">Votre stock et vos listes actuels seront mis de côté jusqu’à votre départ. Vos liens seront révoqués. Vous utiliserez ensuite le stock et les courses de la famille. Vos données nutritionnelles resteront privées.</p>
           <div className="flex gap-4">
             <button disabled={busy} className={primary} onClick={() => change("join", { token: data.previewToken }, "Vous avez rejoint le foyer.")}>Rejoindre le foyer</button>
             <button disabled={busy} className={action} onClick={cancel}>Annuler</button>
@@ -100,7 +100,7 @@ export default function HouseholdPage() {
             <Users aria-hidden="true" />
             <h2 className="break-words font-display text-2xl font-bold">{home.name}</h2>
             <p>{home.members.length} compte{home.members.length > 1 ? "s" : ""} · {home.profiles.length} profil{home.profiles.length > 1 ? "s" : ""} sans compte</p>
-            <p className="text-sm">Le foyer regroupe les membres. Pour le moment, les repas, les stocks et les courses restent individuels.</p>
+            <p className="text-sm">Le garde-manger, les courses et les pense-bêtes sont communs. Les ingrédients des repas prévus alimentent les courses. Votre journal et vos objectifs restent personnels.</p>
             {owner && <details>
               <summary className="cursor-pointer text-sm font-bold">Renommer le foyer</summary>
               <form className="mt-3 flex gap-2" onSubmit={e => {
@@ -135,7 +135,7 @@ export default function HouseholdPage() {
 
           {(owner || me.can_invite) && <section className={card}>
             <h2 className="font-bold">Inviter un adulte</h2>
-            <p className="text-sm">Lien à usage unique, valable 48 h. Partagez-le en privé avec une seule personne.</p>
+            <p className="text-sm">Lien à usage unique, valable 48 h. La personne qui accepte ce lien pourra consulter et modifier le stock et les listes de ce foyer. Partagez-le en privé.</p>
             <button className={primary} onClick={() => change("invite", {}, "Lien créé. Copiez-le avant de quitter la page.")}>Créer un lien</button>
             {home.invitations.map(invite => (
               <div key={invite.id} className="border-t pt-3 text-sm">
@@ -166,10 +166,25 @@ export default function HouseholdPage() {
               <button className={primary} disabled={!child.trim()}>Ajouter</button>
             </form>}
           </section>
+          <section className={card}>
+            <h2 className="font-bold">Cuisine du foyer</h2>
+            <div className="flex flex-wrap gap-x-4">
+              <Link className={action} href="/garde-manger">Stock et plats préparés</Link>
+              <Link className={action} href="/liste-courses">Courses</Link>
+              <Link className={action} href="/pense-bete">Pense-bêtes</Link>
+              <Link className={action} href="/mes-recettes">Recettes du foyer</Link>
+            </div>
+            <p className="text-sm">Les plats issus des recettes publiques ou partagées sont accessibles à tous les membres. Dans Mes recettes, choisissez les recettes privées à partager.</p>
+          </section>
+          {owner && home.members.length === 1 && !home.profiles.length && home.archives.map(archive => (
+            <button key={archive.id} className={action} onClick={() => confirm("Mettre de côté la cuisine actuelle, révoquer ses liens et retrouver cette ancienne cuisine ?") && change("restore", { id: archive.id })}>
+              Retrouver ma cuisine « {archive.name} » nº {archive.id}
+            </button>
+          ))}
           {owner ? (
-            <button className={danger} onClick={() => confirm("Dissoudre ce foyer ? Les profils sans compte et les liens seront supprimés. Chacun retrouvera un foyer individuel avec ses données personnelles.") && change("dissolve", {}, "Foyer dissous.")}>Dissoudre le foyer</button>
+            <button className={danger} onClick={() => confirm("Dissoudre ce foyer ? Les profils sans compte et les liens seront supprimés. Vous garderez la cuisine commune. Les autres membres retrouveront leur espace individuel.") && change("dissolve", {}, "Foyer dissous.")}>Dissoudre le foyer</button>
           ) : (
-            <button className={danger} onClick={() => confirm("Quitter le foyer et retrouver un foyer individuel ? Vos données personnelles seront conservées.") && change("leave", {}, "Vous avez quitté le foyer.")}>Quitter le foyer</button>
+            <button className={danger} onClick={() => confirm("Quitter le foyer et retrouver un foyer individuel ? Les achats communs restent dans le foyer. Vous retrouverez votre espace individuel.") && change("leave", {}, "Vous avez quitté le foyer.")}>Quitter le foyer</button>
           )}
         </fieldset>
       ))}

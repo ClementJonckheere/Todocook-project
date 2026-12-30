@@ -20,7 +20,7 @@ export async function GET(
     const { id } = routeParams.data;
 
     const { rows: lists } = await query(
-      `SELECT * FROM shopping_lists WHERE id = $1 AND user_id = $2`,
+      `SELECT * FROM shopping_lists WHERE id = $1 AND household_id = home_of($2)`,
       [id, userId]
     );
 
@@ -58,7 +58,7 @@ export async function PUT(
 
     if (title !== undefined) {
       const result = await query(
-        `UPDATE shopping_lists SET title = $1, updated_at = NOW() WHERE id = $2 AND user_id = $3`,
+        `UPDATE shopping_lists SET title = $1, updated_at = NOW() WHERE id = $2 AND household_id = home_of($3)`,
         [title, id, userId]
       );
       if (result.rowCount === 0) {
@@ -66,12 +66,12 @@ export async function PUT(
       }
     } else {
       await query(
-        `UPDATE shopping_lists SET updated_at = NOW() WHERE id = $1 AND user_id = $2`,
+        `UPDATE shopping_lists SET updated_at = NOW() WHERE id = $1 AND household_id = home_of($2)`,
         [id, userId]
       );
     }
 
-    const { rows } = await query(`SELECT * FROM shopping_lists WHERE id = $1 AND user_id = $2`, [id, userId]);
+    const { rows } = await query(`SELECT * FROM shopping_lists WHERE id = $1 AND household_id = home_of($2)`, [id, userId]);
     if (rows.length === 0) {
       return NextResponse.json({ error: "Liste non trouvée" }, { status: 404 });
     }
@@ -94,7 +94,7 @@ export async function DELETE(
     const routeParams = parseWith(listParamsSchema, await params);
     if (routeParams.response) return routeParams.response;
     const { id } = routeParams.data;
-    const result = await query(`DELETE FROM shopping_lists WHERE id = $1 AND user_id = $2`, [id, userId]);
+    const result = await query(`DELETE FROM shopping_lists WHERE id = $1 AND household_id = home_of($2)`, [id, userId]);
     if (result.rowCount === 0) {
       return NextResponse.json({ error: "Liste non trouvée" }, { status: 404 });
     }

@@ -1,3 +1,4 @@
+import { lockKitchen } from "@/lib/kitchen";
 import { NextRequest, NextResponse } from "next/server";
 import type { PoolClient } from "pg";
 import { getPool, query } from "@/lib/db";
@@ -16,7 +17,7 @@ export async function GET(request: NextRequest) {
     const parsed = parseQuery(request, shoppingExtrasQuerySchema);
     if (parsed.response) return parsed.response;
     const { rows } = await query<ShoppingExtra>(
-      `SELECT ${EXTRA_COLUMNS} FROM shopping_extras WHERE user_id = $1 AND week_start = $2 ORDER BY created_at, id`,
+      `SELECT ${EXTRA_COLUMNS} FROM shopping_extras WHERE household_id = home_of($1) AND week_start = $2 ORDER BY created_at, id`,
       [authUser.id, parsed.data.week]
     );
     return NextResponse.json(rows);
@@ -51,6 +52,7 @@ export async function POST(request: NextRequest) {
 
     client = await (await getPool()).connect();
     await client.query("BEGIN");
+    await lockKitchen(client, authUser.id);
     if (request_id !== undefined) {
       // Un second envoi du même ajout attend ici la fin du premier, puis le retrouve
       const claimed = await client.query(
@@ -60,7 +62,7 @@ export async function POST(request: NextRequest) {
       if (claimed.rowCount === 0) {
         const { rows } = await client.query<ShoppingExtra>(
           `SELECT ${EXTRA_COLUMNS} FROM shopping_extras
-           WHERE id = (SELECT extra_id FROM shopping_extra_requests WHERE user_id = $1 AND request_id = $2)`,
+           WHERE household_id = home_of($1) AND id = (SELECT extra_id FROM shopping_extra_requests WHERE user_id = $1 AND request_id = $2)`,
           [authUser.id, request_id]
         );
         await client.query("COMMIT");
@@ -75,7 +77,7 @@ export async function POST(request: NextRequest) {
     let status = 200;
     const { rows: same } = await client.query<ShoppingExtra>(
       `SELECT ${EXTRA_COLUMNS} FROM shopping_extras
-       WHERE user_id = $1 AND week_start = $2 AND NOT checked
+       WHERE household_id = home_of($1) AND week_start = $2 AND NOT checked
          AND ${ingredient_id !== undefined ? "ingredient_id = $3" : "ingredient_id IS NULL AND lower(name) = lower($3)"}
          AND unit IS NOT DISTINCT FROM $4
        ORDER BY id LIMIT 1 FOR UPDATE`,

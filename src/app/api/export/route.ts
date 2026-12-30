@@ -46,7 +46,7 @@ export async function GET(request: NextRequest) {
          FROM pantry_items pi
          JOIN ingredients i ON pi.ingredient_id = i.id
          LEFT JOIN pantry_lots l ON l.pantry_item_id = pi.id
-         WHERE pi.user_id = $1
+         WHERE pi.household_id = home_of($1)
          ORDER BY i.name, pi.storage, l.expires_at ASC NULLS LAST, l.id`,
         [userId]
       );
@@ -66,7 +66,7 @@ export async function GET(request: NextRequest) {
       const preps = await query(
         `SELECT to_char(p.cooked_on, 'YYYY-MM-DD') AS cooked_on, r.name AS recipe_name, p.portions, p.discarded_portions,
                 p.storage, to_char(p.use_by, 'YYYY-MM-DD') AS use_by, p.nutrition_per_portion
-         FROM meal_preps p JOIN recipes r ON r.id = p.recipe_id WHERE p.user_id = $1 ORDER BY p.cooked_on, p.id`,
+         FROM meal_preps p JOIN recipes r ON r.id = p.recipe_id WHERE p.household_id = home_of($1) AND (p.user_id=$1 OR r.is_public OR r.shared_household_id=p.household_id) ORDER BY p.cooked_on, p.id`,
         [userId]
       );
       exportData.meal_preps = preps.rows;

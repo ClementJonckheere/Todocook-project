@@ -21,7 +21,7 @@ export async function GET(request: NextRequest) {
         COALESCE(SUM(CASE WHEN sli.checked THEN 1 ELSE 0 END), 0) as checked_items
       FROM shopping_lists sl
       LEFT JOIN shopping_list_items sli ON sl.id = sli.list_id
-      WHERE sl.user_id = $1
+      WHERE sl.household_id = home_of($1)
       GROUP BY sl.id
       ORDER BY sl.updated_at DESC`,
       [userId]

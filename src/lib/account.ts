@@ -24,7 +24,8 @@ export async function deleteAccount(client: PoolClient, userId: number): Promise
   await beforeAccountDeletion(client, userId);
   const { rowCount: anonymized } = await client.query(
     `UPDATE recipes r SET created_by = NULL, updated_at = NOW()
-     WHERE r.created_by = $1 AND r.is_public AND (
+     WHERE r.created_by = $1 AND (
+       EXISTS (SELECT 1 FROM meal_preps p WHERE p.recipe_id=r.id) OR
        EXISTS (SELECT 1 FROM meal_plans mp WHERE mp.recipe_id = r.id AND mp.user_id <> $1)
        OR EXISTS (SELECT 1 FROM recipe_favorites f WHERE f.recipe_id = r.id AND f.user_id <> $1)
        OR EXISTS (SELECT 1 FROM recipe_ratings rr WHERE rr.recipe_id = r.id AND rr.user_id <> $1)
