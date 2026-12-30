@@ -163,7 +163,7 @@ export function RecipeSearchSheet({ open, today, days: dayOptions, initialDay, o
             <span className="text-sm font-semibold text-ink dark:text-white">Jour</span>
             <div className="-mx-5 flex gap-2 overflow-x-auto px-5 scrollbar-hide">
               {days.map((value) => (
-                <button key={value} type="button" aria-pressed={value === day} onClick={() => setDay(value)} className={chip(value === day)}>
+                <button key={value} type="button" disabled={busy} aria-pressed={value === day} onClick={() => setDay(value)} className={chip(value === day)}>
                   {value === today ? "Aujourd’hui" : capitalize(format(parseISO(value), "EEE d", { locale: fr }).replace(".", ""))}
                 </button>
               ))}
@@ -173,7 +173,7 @@ export function RecipeSearchSheet({ open, today, days: dayOptions, initialDay, o
             <span className="text-sm font-semibold text-ink dark:text-white">Repas</span>
             <div className="flex flex-wrap gap-2">
               {MEALS.map((option) => (
-                <button key={option.value} type="button" aria-pressed={option.value === meal} onClick={() => setMeal(option.value)} className={chip(option.value === meal)}>
+                <button key={option.value} type="button" disabled={busy} aria-pressed={option.value === meal} onClick={() => setMeal(option.value)} className={chip(option.value === meal)}>
                   {option.label}
                 </button>
               ))}

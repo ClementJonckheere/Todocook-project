@@ -19,6 +19,7 @@ export function usePlanRecipe() {
     saveUnsure(scope, request.id, payload);
     const response = await fetch(apiUrl("/api/meal-plans"), {
       method: "POST",
+      signal: AbortSignal.timeout(20000),
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ ...payload, request_id: request.id }),
     });
