@@ -98,4 +98,34 @@ describeDb("Flux du foyer", () => {
       expect(await stream.next()).toBe("");
     } finally { await stream.close(); }
   });
+
+  it("propose un relais avant la limite de durée de la fonction", async () => {
+    const user = await createUser("relais");
+    process.env.KITCHEN_STREAM_SECONDS = "1";
+    try {
+      const stream = await listen(user, await homeOf(user));
+      try {
+        expect(await stream.next()).toBe("data: rotate\n\n");
+      } finally { await stream.close(); }
+    } finally { delete process.env.KITCHEN_STREAM_SECONDS; }
+  }, 10000);
+
+  it("signale une écoute qui ne reçoit pas les écritures (autre base, pool par transaction)", async () => {
+    const user = await createUser("sourd");
+    const url = new URL(process.env.DATABASE_URL!);
+    url.pathname = "/postgres";
+    process.env.DATABASE_LISTEN_URL = url.href;
+    const error = jest.spyOn(console, "error").mockImplementation(() => undefined);
+    try {
+      const response = await open(user);
+      const reader = response.body!.getReader();
+      expect(new TextDecoder().decode((await reader.read()).value)).toBe("data: poll\n\n");
+      expect((await reader.read()).done).toBe(true);
+      expect(error).toHaveBeenCalledWith(expect.stringContaining("DATABASE_LISTEN_URL"));
+    } finally {
+      delete process.env.DATABASE_LISTEN_URL;
+      error.mockRestore();
+    }
+  }, 15000);
 });
+

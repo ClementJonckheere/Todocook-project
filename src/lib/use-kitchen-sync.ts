@@ -14,17 +14,23 @@ export function useKitchenSync(user?: number, home?: number) {
   useEffect(() => {
     if (!user || !home) return;
     let stream: EventSource | undefined;
+    // Flux suivant ouvert sur « rotate » : il remplace l'actuel dès son « ready », sans rechargement.
+    let relay: EventSource | undefined;
     let retry: ReturnType<typeof setTimeout> | undefined;
     let watchdog: ReturnType<typeof setTimeout> | undefined;
     let resetTimer: ReturnType<typeof setTimeout> | undefined;
     let stopped = false;
     let delay = 2000;
+    // Serveur sans LISTEN fonctionnel (« poll ») : relecture régulière plutôt que des reconnexions rapprochées.
+    let maxDelay = 30000;
     const available = () => !stopped && !document.hidden && navigator.onLine;
     function disconnect() {
       clearTimeout(retry);
       clearTimeout(watchdog);
       stream?.close();
       stream = undefined;
+      relay?.close();
+      relay = undefined;
     }
     function reset() {
       disconnect();
@@ -48,11 +54,55 @@ export function useKitchenSync(user?: number, home?: number) {
       } catch { /* nouvel essai après temporisation */ }
       if (!available() || stream) return;
       retry = setTimeout(connect, delay);
-      delay = Math.min(30000, delay * 2);
+      delay = Math.min(maxDelay, delay * 2);
     }
     function arm(timeout: number) {
       clearTimeout(watchdog);
       watchdog = setTimeout(fallback, timeout);
+    }
+    const mismatch = (data: string) => data === "reset" || data.startsWith("ready ") && data !== `ready ${user} ${home}`;
+    /** Relais demandé par le serveur avant sa limite de durée : l'ancien flux reste actif jusqu'au « ready » du nouveau. */
+    function rotate() {
+      if (relay || !available()) return;
+      const source = new EventSource(apiUrl("/api/household/events"), { withCredentials: true });
+      relay = source;
+      source.onmessage = ({ data }) => {
+        if (relay !== source) return;
+        if (mismatch(data)) { reset(); return; }
+        if (!data.startsWith("ready ")) return;
+        const previous = stream;
+        stream = source;
+        relay = undefined;
+        previous?.close();
+        arm(45000);
+        listen(source);
+      };
+      source.onerror = () => {
+        if (relay !== source) return;
+        source.close();
+        relay = undefined;
+      };
+    }
+    function listen(source: EventSource) {
+      source.onmessage = ({ data }) => {
+        if (stream !== source) return;
+        arm(45000);
+        delay = 2000;
+        maxDelay = 30000;
+        if (data === "ping") return;
+        if (data === "rotate") { rotate(); return; }
+        if (data === "poll") {
+          delay = maxDelay = 60000;
+          void fallback();
+          return;
+        }
+        if (mismatch(data)) {
+          reset();
+          return;
+        }
+        broadcast(data.startsWith("ready ") ? topics : data.split(" ").filter(isKitchenTopic));
+      };
+      source.onerror = () => { if (stream === source) void fallback(); };
     }
     function connect() {
       disconnect();
@@ -61,18 +111,7 @@ export function useKitchenSync(user?: number, home?: number) {
       const source = new EventSource(apiUrl("/api/household/events"), { withCredentials: true });
       stream = source;
       arm(12000);
-      source.onmessage = ({ data }) => {
-        if (stream !== source) return;
-        arm(45000);
-        delay = 2000;
-        if (data === "ping") return;
-        if (data === "reset" || data.startsWith("ready ") && data !== `ready ${user} ${home}`) {
-          reset();
-          return;
-        }
-        broadcast(data.startsWith("ready ") ? topics : data.split(" ").filter(isKitchenTopic));
-      };
-      source.onerror = () => { if (stream === source) void fallback(); };
+      listen(source);
     }
     connect();
     document.addEventListener("visibilitychange", connect);
