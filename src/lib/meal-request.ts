@@ -72,7 +72,9 @@ export function parseMealRequest(input: string, today: string): MealRequest {
     if (request.guests > 50) request.issue = "Prévoyez au maximum 50 invités.";
     return " ";
   });
-  text = text.replace(new RegExp("\\b(?:pour |on sera |nous serons )(" + numberPattern + ")(?: personnes?| convives?| pers)?\\b", "g"), (_, n) => {
+  // « pour une fête » n'est pas un nombre de convives : « un » / « une » exigent « personne » ou la fin de la phrase.
+  const headcount = "(?:(?:un|une)(?= (?:personnes?|convives?|pers)\\b| *$)|\\d+|" + numbers.filter(n => n !== "un").join("|") + ")";
+  text = text.replace(new RegExp("\\b(?:pour |on sera |nous serons )(" + headcount + ")(?: personnes?| convives?| pers)?\\b", "g"), (_, n) => {
     if (request.people !== undefined) request.issue = "Précisez un seul nombre de personnes.";
     request.people = numberOf(n);
     if (!request.people || request.people > 100) request.issue = "Indiquez entre 1 et 100 personnes.";
@@ -80,7 +82,9 @@ export function parseMealRequest(input: string, today: string): MealRequest {
   });
   text = text.replace(/\s+/g, " ").trim().replace(/\b(pour )?(toute la famille|tout le foyer|tout le monde|la famille|nous tous)\b/g, " ");
   // Ne pas confondre « pour demain » avec le prénom d'un convive.
-  text = text.trim().replace(/\bpour (.+)$/, (_, names: string) => {
+  // « pour une fête », « pour le goûter des enfants » : la suite décrit le plat, pas des prénoms.
+  text = text.trim().replace(/\bpour (.+)$/, (whole, names: string) => {
+    if (/^(?:un|une|le|la|les|l|des|du|de|d|mon|ma|mes|ton|ta|tes|son|sa|ses|nos|vos|leurs?)\b/.test(names.trim())) return whole;
     request.names = names.trim().replace(/^(moi) seul[e]?$/, "$1").split(/\s+et\s+/);
     return " ";
   });
@@ -129,18 +133,47 @@ export interface RecipeChoice {
   is_favorite: boolean;
 }
 
-const keywords = (s: string) => normalize(s).split(/[ -]+/).filter(w => w.length > 1 && !["au","aux","de","du","des","la","le","les","et"].includes(w))
+const ignored = ["au", "aux", "de", "du", "des", "la", "le", "les", "et", "avec", "en", "sans", "pour", "un", "une", "sur", "son", "sa", "ses", "mon", "ma", "mes"];
+const keywords = (s: string) => normalize(s).split(/[ -]+/).filter(w => w.length > 1 && !ignored.includes(w))
   .map(word => word.length > 3 ? word.replace(/s$/, "") : word);
 
-/** Titres exacts en premier, puis titres partiels et enfin ingrédients. */
+/**
+ * Titres exacts en premier, puis titres partiels et enfin ingrédients. Les recettes qui reprennent
+ * tous les mots passent seules ; à défaut (« gâteau fête »), celles qui en reprennent une partie.
+ */
 export function matchRecipes(recipes: RecipeChoice[], dish: string) {
+  const scored = scoreRecipes(recipes, dish);
+  const complete = scored.filter(r => r.all);
+  return (complete.length ? complete : scored)
+    .sort((a, b) => Number(b.exact) - Number(a.exact) || b.score - a.score)
+    .map(r => r.recipe);
+}
+
+function scoreRecipes(recipes: RecipeChoice[], dish: string) {
   const words = keywords(dish);
   if (!words.length) return [];
   return recipes.map(recipe => {
     const title = keywords(recipe.name);
     const ingredients = keywords(recipe.ingredient_names || "");
-    const score = title.join(" ") === words.join(" ") ? Infinity
-      : words.reduce((n, w) => n + (title.some(t => t.includes(w)) ? 2 : ingredients.some(t => t.includes(w)) ? 1 : -Infinity), 0);
-    return { recipe, score };
-  }).filter(r => r.score > 0).sort((a, b) => b.score - a.score).map(r => r.recipe);
+    const hits = words.map(w => title.some(t => t.includes(w)) ? 2 : ingredients.some(t => t.includes(w)) ? 1 : 0);
+    const exact = title.join(" ") === words.join(" ");
+    return { recipe, exact, all: hits.every(Boolean), score: hits.reduce((n: number, h) => n + h, 0) };
+  }).filter(r => r.score > 0);
+}
+
+/**
+ * « Sauce pour pâtes » : quand aucun prénom ne correspond au foyer et que la phrase complète
+ * désigne une recette, la suite après « pour » fait partie du plat.
+ */
+export function resolveRequest(request: MealRequest, home: Household | null | undefined, recipes: RecipeChoice[] | null | undefined): MealRequest {
+  if (!request.names || !recipes?.length) return request;
+  const known = home ? [...home.members, ...home.profiles].map(p => normalize(p.name)) : [];
+  if (request.names.some(name => name === "moi" || known.includes(name))) return request;
+  const dish = [request.dish, "pour", ...request.names].filter(Boolean).join(" ");
+  // Seule une recette qui reprend tous les mots (« sauce » et « pâtes ») justifie de lire « pour » ainsi.
+  if (!scoreRecipes(recipes, dish).some(r => r.all)) return request;
+  const resolved: MealRequest = { ...request, dish };
+  delete resolved.names;
+  if (resolved.issue === "Précisez les prénoms ou le nombre de personnes, au choix.") delete resolved.issue;
+  return resolved;
 }

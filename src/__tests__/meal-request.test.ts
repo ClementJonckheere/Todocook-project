@@ -1,4 +1,4 @@
-import { parseMealRequest, suggestDiners, matchRecipes, type RecipeChoice } from "@/lib/meal-request";
+import { parseMealRequest, resolveRequest, suggestDiners, matchRecipes, type RecipeChoice } from "@/lib/meal-request";
 import { totalPortions } from "@/lib/family-meal";
 import type { Household } from "@/lib/household";
 
@@ -55,4 +55,35 @@ describe("Repas en français", () => {
     expect(matchRecipes(list, "pates").map(r => r.name)).toEqual(["Pâtes", "Pâtes au pesto", "Gratin"]);
     expect(matchRecipes(list, "lasagnes")).toEqual([]);
   });
+
+  describe("tournures de plats", () => {
+    const recipe = (name: string, ingredient_names = ""): RecipeChoice =>
+      ({ name, ingredient_names, id: name.length, calories: 0, servings: 1, avg_rating: 0, is_favorite: false });
+    const catalog = [recipe("Gâteau au chocolat", "Chocolat"), recipe("Sauce pour pâtes", "Tomate"), recipe("Poulet au riz", "Riz")];
+    it("« pour une fête » ne compte pas une personne", () => {
+      const req = parse("Gâteau pour une fête samedi");
+      expect(req.people).toBeUndefined();
+      expect(req.names).toBeUndefined();
+      expect(req.date).toBe("2027-01-02");
+      expect(matchRecipes(catalog, req.dish).map(r => r.name)).toEqual(["Gâteau au chocolat"]);
+    });
+    it("« pour une personne » et « pour un » restent des nombres de convives", () => {
+      expect(parse("Omelette pour une personne").people).toBe(1);
+      expect(parse("Omelette pour un").people).toBe(1);
+      expect(parse("Omelette pour deux").people).toBe(2);
+    });
+    it("« avec » ne bloque pas la recherche", () => {
+      expect(matchRecipes(catalog, parse("Poulet avec du riz demain").dish).map(r => r.name)).toEqual(["Poulet au riz"]);
+    });
+    it("« Sauce pour pâtes » désigne la recette quand « pâtes » n'est pas un convive", () => {
+      const req = resolveRequest(parse("Sauce pour pâtes"), home, catalog);
+      expect(req.names).toBeUndefined();
+      expect(matchRecipes(catalog, req.dish).map(r => r.name)).toEqual(["Sauce pour pâtes"]);
+      // Un vrai prénom du foyer reste un convive
+      expect(resolveRequest(parse("Sauce pour Julie"), home, catalog).names).toEqual(["julie"]);
+      // Prénom inconnu et aucune recette : la question des convives reste posée
+      expect(resolveRequest(parse("Pâtes pour Alex"), home, catalog).names).toEqual(["alex"]);
+    });
+  });
 });
+

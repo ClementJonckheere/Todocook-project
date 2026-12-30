@@ -271,7 +271,13 @@ Si DATABASE_URL utilise un pool par transaction, définir DATABASE_LISTEN_URL ve
 base en connexion directe ou via un pool par session.
 
 Pour `/api/household/events`, laisser passer le flux SSE sans mise en mémoire tampon
-ni cache et prévoir un délai d’inactivité supérieur à 20 secondes. Après validation
+ni cache et prévoir un délai d’inactivité supérieur à 20 secondes.
+Sur Vercel, la fonction du flux est limitée à 300 secondes (`maxDuration`). Le serveur
+propose un relais après 240 secondes (`KITCHEN_STREAM_SECONDS` pour un autre délai, à garder
+sous la limite de l’hébergeur) : l’appareil ouvre le flux suivant et ne ferme l’ancien qu’une
+fois le nouveau prêt, sans rechargement des écrans. À l’ouverture, le serveur vérifie que
+LISTEN reçoit bien un NOTIFY envoyé par DATABASE_URL. Sinon (pool par transaction, autre base),
+il l’écrit dans les journaux et les appareils relisent les données toutes les minutes. Après validation
 des écritures, le serveur signale les rubriques modifiées. Les écrans relisent les données
 avec les droits du compte connecté. Au retour au premier plan ou après une coupure,
 les écrans se resynchronisent. Si le flux échoue, l’application vérifie la session
