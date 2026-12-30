@@ -135,6 +135,7 @@ export function AccountSettings({ email, onEmailChanged }: { email: string; onEm
               Votre compte et toutes vos données seront définitivement supprimés : profil, garde-manger, planning,
               journal, listes de courses, recettes privées. Une recette publique utilisée par d&apos;autres personnes
               est conservée, sans lien avec vous. Pensez à exporter vos données avant.
+              Si vous êtes propriétaire, le membre le plus ancien reprend le foyer. Sans autre membre, le foyer et ses profils disparaissent.
             </p>
             <label className="block text-xs text-gray-600 dark:text-gray-300">Mot de passe
               <input type="password" required autoComplete="current-password" value={deletePassword} onChange={(e) => setDeletePassword(e.target.value)} className={field} />

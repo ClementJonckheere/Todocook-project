@@ -238,3 +238,27 @@ src/lib/             accès base, auth, nutrition, portions, recommandations…
 src/__tests__/       tests Jest
 mobile/              application Expo
 ```
+
+## Foyers sur le web et la PWA
+
+La migration 027 crée un foyer individuel pour chaque compte existant. Les inscriptions ultérieures
+obtiennent ce même espace à la création du compte, y compris depuis Expo. La gestion se fait dans
+**Profil → Mon foyer**. À ce stade, le stock, le planning, les courses et la nutrition restent individuels.
+
+1. Renommer le foyer puis choisir **Créer un lien**. Copier le lien avant de quitter la page.
+2. Transmettre ce lien en privé à une seule personne. Il expire après 48 heures. Son destinataire peut
+   se connecter ou créer un compte. Le prénom sera visible dans le foyer après confirmation.
+3. Vérifier le compte et le nom du foyer avant de choisir **Rejoindre le foyer**. L'ancien foyer
+   individuel et ses invitations disparaissent. Les données personnelles restent liées au compte.
+   Une personne ayant déjà des profils ou d'autres membres doit d'abord organiser son départ.
+4. Actualiser le foyer pour voir les nouveaux membres. Le propriétaire peut déléguer le droit
+   d'inviter et le retirer à tout moment. Les profils sans compte ne peuvent pas se connecter.
+
+Le propriétaire peut retirer un membre, transférer son rôle ou dissoudre le foyer. Lors d'un transfert,
+les invitations sont annulées. Lors d'une dissolution, les profils sans compte disparaissent et
+chaque membre retrouve un foyer individuel. La suppression du compte propriétaire transfère le rôle
+au membre restant le plus ancien, ou supprime le foyer s'il n'y a aucun autre membre.
+
+Les liens sont à usage unique et ne sont pas liés à une adresse électronique. Toute personne disposant
+du lien peut l'accepter avec son compte. En cas d'erreur, révoquer le lien ou retirer le membre.
+Le secret figure après le caractère # dans le lien, seule son empreinte est enregistrée en base.

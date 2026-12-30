@@ -1,3 +1,4 @@
+import { beforeAccountDeletion } from "./household-server";
 import crypto from "crypto";
 import type { PoolClient } from "pg";
 import { hashToken } from "./auth";
@@ -20,6 +21,7 @@ export interface DeletionSummary {
  *   mais anonymisée (created_by = NULL), pour ne pas effacer l'historique des autres.
  */
 export async function deleteAccount(client: PoolClient, userId: number): Promise<DeletionSummary> {
+  await beforeAccountDeletion(client, userId);
   const { rowCount: anonymized } = await client.query(
     `UPDATE recipes r SET created_by = NULL, updated_at = NOW()
      WHERE r.created_by = $1 AND r.is_public AND (
