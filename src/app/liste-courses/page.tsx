@@ -15,6 +15,7 @@ import { useToday } from "@/lib/use-today";
 import { quantityText } from "@/lib/units";
 import { extraQuantityLabel, type ShoppingExtra } from "@/lib/shopping-extras";
 import { isItemChecked, type ShoppingCheck } from "@/lib/shopping-checks";
+import { Recurring } from "@/components/shopping/Recurring";
 import { AddShoppingExtraSheet } from "@/components/shopping/AddShoppingExtraSheet";
 import { EditShoppingExtraSheet } from "@/components/shopping/EditShoppingExtraSheet";
 import { euros } from "@/lib/receipt-budget";
@@ -347,6 +348,8 @@ function WeeklyList({ initialDay }: { initialDay: string | null }) {
 
       {/* Content */}
       <div className="px-4 mt-4">
+        {!loading && !failed && !readOnly && week===format(startOfWeek(parseISO(today),{weekStartsOn:1}),"yyyy-MM-dd") &&
+          <Recurring key={week} week={week} revision={live+attempt} refresh={()=>setAttempt(n=>n+1)}/>}
         {loading ? (
           <div className="bg-white dark:bg-gray-800 rounded-xl p-8 text-center">
             <div className="animate-spin w-8 h-8 border-4 border-primary-500 border-t-transparent rounded-full mx-auto" />
