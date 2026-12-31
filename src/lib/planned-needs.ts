@@ -1,8 +1,9 @@
-import { query } from "./db";
+import type { PoolClient } from "pg";
+import { getPool } from "./db";
 
 /** Besoins communs au calcul des courses et aux suggestions de la semaine. */
-export async function plannedNeeds(userId: number, startDate: string, endDate: string, today: string) {
-  return query<{
+export async function plannedNeeds(userId: number, startDate: string, endDate: string, today: string, client?: PoolClient) {
+  return (client ?? await getPool()).query<{
     id: number; name: string; category: string; unit: string; barcode: string | null;
     package_quantity: number | null; package_unit: string | null;
     recipe_unit: string; date: string; needed: number;

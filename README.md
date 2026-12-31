@@ -134,8 +134,23 @@ PDF.js lit les lignes par position. Tesseract.js lit en français les images et 
 pages sans texte exploitable. Si seul un en-tête est reconnu, réimporter le PDF
 avec l’option de lecture de chaque page comme image. Vérifier les montants et les
 quantités. Le retrait des chevauchements entre pages est facultatif. Copier le
-texte corrigé avant de quitter la page. Aucun enregistrement de ticket, ajout au
-stock ou calcul de dépenses à cette étape.
+texte corrigé avant de quitter la page pour en garder une copie locale.
+
+### V2.5 · Budget alimentaire
+
+La migration 034 ajoute le budget et les tickets du foyer. Le lecteur de lignes structurées cible
+les tickets Auchan en français avec magasin, horodatage, caisse, articles et total.
+Les autres mises en page restent lisibles en texte brut. Plusieurs captures complètes peuvent être importées ensemble.
+Vérifier les quantités, les montants et les catégories avant validation. La date, l’heure, le magasin et le total
+identifient les doublons dans le foyer. Les fichiers, le texte brut et la partie paiement restent sur l’appareil.
+Seul un ticket confirmé envoie les champs de vente et les lignes vérifiées, sans modifier le stock.
+
+Dans « Budget du foyer », régler l’objectif hebdomadaire, consulter les 200 derniers tickets,
+rechercher un produit ou une enseigne, modifier les catégories et associations ou supprimer un ticket.
+Pour un prix exploitable, associer la ligne à un ingrédient et confirmer la quantité totale dans son unité.
+Le dernier prix connu par unité alimente les estimations de la liste de courses et du planning hebdomadaire.
+Le coût par portion couvre les ingrédients de la recette. Le panier déduit le stock et tient compte des formats.
+L’objectif oriente le classement des menus. Il ne garantit pas un prix en magasin et les prix manquants sont signalés.
 
 Les commandes `npm run dev` et `npm run build` préparent les fichiers locaux dans
 `public/receipt-assets`. Utiliser ces commandes pour inclure les moteurs dans le
@@ -440,3 +455,38 @@ Dans « Générer ma semaine », sélectionner son propre compte seul pour propo
 Les portions libres sont réparties jusqu’à leur date limite, avec une option pour désactiver la réutilisation.
 Ces réservations individuelles ne demandent aucun nouvel achat. Les repas à plusieurs restent des recettes à cuisiner.
 Les plats congelés sont disponibles après décongélation dans leur fiche.
+
+### V2.6 — Des tickets au garde-manger
+
+Appliquer la migration 035 après la 034. Pour un nouveau ticket, TodoCook reprend
+la dernière association du même magasin et du même libellé parmi les 200 tickets
+affichés du foyer, par date d’achat. Les chiffres sont conservés. Une ligne sans
+association dans le dernier achat écarte les anciennes propositions. Le poids ou
+le volume est prérempli si le format correspond à la quantité par article validée.
+Pour le vrac, ouvrir la ligne pour vérifier la suggestion. Aucun service d’IA.
+
+Enregistrer le ticket, puis ouvrir « Ranger au garde-manger » directement ou dans
+« Budget du foyer ». Décocher les produits déjà ajoutés par un autre moyen, ajuster
+les quantités, la destination et la date éventuelle, puis confirmer. Les lignes
+décochées restent disponibles. La quantité confirmée clôture chaque ligne choisie.
+Deux membres ne peuvent pas ranger deux fois la même ligne d’un ticket conservé.
+Corriger le stock dans le garde-manger si nécessaire. Supprimer le ticket conserve
+le stock mais efface sa trace de rangement, y compris en cas de réimport.
+
+### V2.7 — Tickets et liste de courses
+
+Appliquer la migration 036 après la 035. À la confirmation du rangement, choisir
+la semaine des courses (la semaine en cours par défaut). Le ticket enregistré
+seul ne change ni les quantités ni les coches.
+
+- Les lots couvrent en priorité les repas, en tenant compte des dates. Le reste
+  à acheter réapparaît décoché. Le surplus réduit les ajouts du catalogue de la
+  semaine dans l’ordre d’ajout. Un ajout sans quantité absorbe le surplus restant.
+  Les textes libres et les unités incompatibles ne sont pas rapprochés.
+- Après un rangement via la liste, un nouvel import du même ingrédient pour
+  la même semaine demande si c’est le même achat ou une quantité supplémentaire.
+  Le premier choix clôture la ligne du ticket sans remettre le produit en stock.
+  Pour un achat partiellement rangé, ajouter seulement la quantité manquante.
+- Cette détection commence à la migration 036. Elle ne couvre pas les entrées
+  directes dans le garde-manger ni les autres semaines. Après confirmation,
+  ouvrir « Voir les courses restantes » pour retrouver la semaine choisie.

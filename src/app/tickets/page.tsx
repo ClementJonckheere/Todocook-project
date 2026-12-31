@@ -5,12 +5,13 @@ import { useEffect, useRef, useState } from "react";
 import { ArrowLeft, ArrowUp, Camera, Check, Copy, FileText, Images, ReceiptText, ShieldCheck, X } from "lucide-react";
 import { fileIssue, isPdf, joinPages } from "@/lib/receipt";
 import { readReceipt } from "@/lib/read-receipt";
+import { ReceiptBudget } from "@/components/shopping/ReceiptBudget";
 
 const primary = "flex min-h-12 w-full items-center justify-center gap-2 rounded-2xl bg-primary-600 px-4 font-semibold text-white disabled:opacity-50";
 const panel = "rounded-3xl bg-white p-5 shadow-sm dark:bg-gray-800";
 const choices = [
   { title: "Photographier le ticket", detail: "Ticket papier, à plat et bien éclairé", icon: Camera, accept: "image/*" },
-  { title: "Photos ou captures", detail: "Jusqu’à 6 images d’un même ticket", icon: Images, accept: "image/jpeg,image/png,image/webp,image/heic,image/heif" },
+  { title: "Photos ou captures", detail: "Jusqu’à 6 images de tickets", icon: Images, accept: "image/jpeg,image/png,image/webp,image/heic,image/heif" },
   { title: "Ouvrir un PDF", detail: "Ticket reçu par e-mail ou téléchargé", icon: FileText, accept: "application/pdf,.pdf" },
 ];
 
@@ -90,6 +91,7 @@ export default function TicketPage() {
         <h1 className="font-display text-2xl font-bold">{result ? "Vérifier le ticket" : "Importer un ticket"}</h1>
       </header>
       {error && <p role="alert" className="rounded-xl bg-amber-100 p-3 text-sm text-amber-950">{error}</p>}
+      <ReceiptBudget text={result ? text : ""} />
       {result && merged ? <section className={panel + " space-y-4"}>
         <p className="text-sm">{result.usedOcr ? "Reconnaissance de caractères" : "Texte extrait du PDF"} · {result.pages.length} page(s)</p>
         {result.pages.some(p => !p) && <p role="alert">Pages illisibles ou vides · {result.pages.flatMap((p,i) => p ? [] : [i+1]).join(", ")}</p>}
@@ -143,9 +145,9 @@ export default function TicketPage() {
           {busy ? <><p role="status">{status}</p><button className="w-full py-3 font-semibold" onClick={cancel}>Annuler</button></>
             : <button className={primary} onClick={run}>Lire le ticket</button>}
         </section>}
-        <p className="text-sm">Un seul ticket à la fois · PDF de 8 pages maximum · 15 Mo par fichier et 30 Mo au total.</p>
+        <p className="text-sm">Images ou un PDF de 8 pages maximum · 15 Mo par fichier et 30 Mo au total.</p>
       </>}
-      <p className="flex gap-2 text-sm"><ShieldCheck size={20} className="shrink-0" />Le ticket reste sur cet appareil. Le texte est temporaire. Aucun achat n’est ajouté au stock.</p>
+      <p className="flex gap-2 text-sm"><ShieldCheck size={20} className="shrink-0" />Les fichiers et le texte brut restent sur cet appareil. Le stock change uniquement après confirmation du rangement.</p>
     </div>
   );
 }
