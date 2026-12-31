@@ -455,3 +455,20 @@ Dans « Générer ma semaine », sélectionner son propre compte seul pour propo
 Les portions libres sont réparties jusqu’à leur date limite, avec une option pour désactiver la réutilisation.
 Ces réservations individuelles ne demandent aucun nouvel achat. Les repas à plusieurs restent des recettes à cuisiner.
 Les plats congelés sont disponibles après décongélation dans leur fiche.
+
+### V2.6 — Des tickets au garde-manger
+
+Appliquer la migration 035 après la 034. Pour un nouveau ticket, TodoCook reprend
+la dernière association du même magasin et du même libellé parmi les 200 tickets
+affichés du foyer, par date d’achat. Les chiffres sont conservés. Une ligne sans
+association dans le dernier achat écarte les anciennes propositions. Le poids ou
+le volume est prérempli si le format correspond à la quantité par article validée.
+Pour le vrac, ouvrir la ligne pour vérifier la suggestion. Aucun service d’IA.
+
+Enregistrer le ticket, puis ouvrir « Ranger au garde-manger » directement ou dans
+« Budget du foyer ». Décocher les produits déjà ajoutés par un autre moyen, ajuster
+les quantités, la destination et la date éventuelle, puis confirmer. Les lignes
+décochées restent disponibles. La quantité confirmée clôture chaque ligne choisie.
+Deux membres ne peuvent pas ranger deux fois la même ligne d’un ticket conservé.
+Corriger le stock dans le garde-manger si nécessaire. Supprimer le ticket conserve
+le stock mais efface sa trace de rangement, y compris en cas de réimport.

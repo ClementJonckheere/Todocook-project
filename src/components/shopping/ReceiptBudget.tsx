@@ -1,18 +1,26 @@
 "use client";
 import { useEffect, useMemo, useState } from "react";
 import { format, parseISO, startOfWeek } from "date-fns";
+import { ReceiptStock } from "./ReceiptStock";
+import { receiptLinks, suggestion, unlinked, type CatalogItem as Ingredient } from "@/lib/receipt-links";
 import { apiUrl } from "@/lib/api";
 import { balanced, billKey, euros, foodTotal, measure, parseBills, plain, type Bill, type Budget, type Entry } from "@/lib/receipt-budget";
 
 const field = "w-full rounded-xl border bg-transparent p-2 text-base";
 const button = "w-full min-h-11 rounded-xl bg-primary-600 px-3 font-semibold text-white disabled:opacity-50";
-type Ingredient = { id: number; name: string; unit: string };
+
 type Write = (payload: object) => Promise<void>;
 const date = (d: string) => d.split("-").reverse().join("/");
 
-function Review({bill, catalog, write, busy, edit}: {edit?: {id:number;revision:number}; bill: Bill; catalog: Ingredient[]; write:Write; busy:boolean}) {
-  const [lines,setLines] = useState(bill.lines);
-  const change = (i: number, entry: Entry) => setLines(old => old.map((l,n) => n===i ? entry : l));
+function Review({bill, catalog, write, busy, edit, links}: {edit?: {id:number;revision:number}; bill: Bill;
+  catalog: Map<number,Ingredient>; write:Write; busy:boolean; links?:ReturnType<typeof receiptLinks>}) {
+  const [edits,setEdits] = useState<Record<number,Entry>>({});
+  const guesses = bill.lines.map((l,i)=>links && !edits[i] ? suggestion(bill.shop,l,links,catalog) : undefined);
+  const lines = bill.lines.map((l,i)=>{
+    const g = guesses[i];
+    return edits[i] ?? (g?.automatic ? {...l,ingredient:g.item.id,unit:g.item.unit,amount:g.amount} : l);
+  });
+  const change = (i: number, entry: Entry) => setEdits(old=>({...old,[i]:entry}));
   if (!balanced(bill)) return <p role="alert">Écart de montant ou d’articles le {date(bill.day)}. Corrigez le texte du ticket avant validation.</p>;
   const ok = lines.every(l => !l.ingredient || (l.amount && l.amount > 0));
   return <fieldset disabled={busy} className="min-w-0 space-y-3 rounded-2xl bg-white p-4 shadow-sm dark:bg-gray-800">
@@ -21,21 +29,26 @@ function Review({bill, catalog, write, busy, edit}: {edit?: {id:number;revision:
     <p className="text-sm">Cochez les achats alimentaires. Ouvrez un produit pour associer son prix à un ingrédient.</p>
     {lines.map((l,i) => <div key={i} className="flex items-start gap-2 border-t pt-2">
       <input type="checkbox" className="mt-1 size-5 shrink-0" checked={l.food} aria-label={"Alimentaire · "+l.label}
-        onChange={e => change(i,{...bill.lines[i],food:e.target.checked})}/>
+        onChange={e => change(i,unlinked(l,e.target.checked))}/>
       <details className="min-w-0 flex-1 text-sm">
         <summary className="cursor-pointer py-1"><span className="float-right ml-1 font-semibold">{euros(l.cents)}</span>
           {l.label}{l.count>1 && <span className="block">{l.count} × {euros(l.cents/l.count)}</span>}
-          {l.ingredient && <span className="block text-primary-700 dark:text-primary-300">Prix associé · {l.amount || "?"} {l.unit}</span>}
+          {l.ingredient && <span className="block text-primary-700 dark:text-primary-300">{guesses[i]?.automatic && "Proposition du foyer · "}{catalog.get(l.ingredient)?.name} · {l.amount || "?"} {l.unit}</span>}
+          {guesses[i] && !l.ingredient && <span className="block">Suggestion du foyer · {guesses[i]?.item.name} · quantité à vérifier</span>}
         </summary>
         {l.food && <div className="space-y-2 py-2">
+          {guesses[i] && !l.ingredient && <button type="button" className="min-h-11 underline" onClick={()=>{
+            const g = guesses[i]!;
+            change(i,{...l,ingredient:g.item.id,unit:g.item.unit,amount:g.amount});
+          }}>Reprendre {guesses[i]?.item.name} {guesses[i]?.amount && "· "+guesses[i]?.amount+" "+guesses[i]?.item.unit}</button>}
           <select className={field} aria-label={"Ingrédient pour "+l.label} value={l.ingredient ?? ""} onChange={e => {
-            const item = catalog.find(c=>c.id===Number(e.target.value));
-            if (!item) return change(i,{...bill.lines[i],food:true});
+            const item = catalog.get(Number(e.target.value));
+            if (!item) return change(i,unlinked(l,true));
             const size = measure(l.label,item.unit);
             change(i,{...l,ingredient:item.id,unit:item.unit,amount:size ? size*l.count : undefined});
           }}>
             <option value="">Sans association</option>
-            {catalog.map(c=><option key={c.id} value={c.id}>{c.name} ({c.unit})</option>)}
+            {Array.from(catalog.values(),c=><option key={c.id} value={c.id}>{c.name} ({c.unit})</option>)}
           </select>
           {l.ingredient && <label className="block">Quantité totale achetée ({l.unit})
             <input key={l.ingredient} className={field} inputMode="decimal" defaultValue={l.amount} onChange={e => {
@@ -57,7 +70,9 @@ function Review({bill, catalog, write, busy, edit}: {edit?: {id:number;revision:
 
 export function ReceiptBudget({text}: {text:string}) {
   const [data,setData] = useState<Budget>();
-  const [catalog,setCatalog] = useState<Ingredient[]>([]);
+  const [ingredients,setCatalog] = useState<Ingredient[]>([]);
+  const catalog = useMemo(()=>new Map(ingredients.map(i=>[i.id,i])),[ingredients]);
+  const links = useMemo(()=>receiptLinks(data?.bills ?? []),[data]);
   const [editing,setEditing] = useState<number>();
   const [busy,setBusy] = useState(false);
   const [error,setError] = useState("");
@@ -71,11 +86,12 @@ export function ReceiptBudget({text}: {text:string}) {
       .catch(()=>{if(!controller.signal.aborted) setError("Budget indisponible.");});
     return ()=>controller.abort();
   },[url,refresh]);
-  const hasText = !!text || !!editing;
+  const hasText = !!text || !!editing || !!data?.bills.length;
   useEffect(()=>{
     if (!hasText) return;
     const controller = new AbortController();
-    fetch(apiUrl("/api/ingredients"),{signal:controller.signal}).then(r=>r.ok?r.json():[]).then(setCatalog).catch(()=>{});
+    fetch(apiUrl("/api/ingredients"),{signal:controller.signal}).then(r=>r.ok?r.json():Promise.reject()).then(setCatalog)
+      .catch(()=>{if(!controller.signal.aborted) setError("Catalogue indisponible. Rechargez la page.");});
     return ()=>controller.abort();
   },[hasText]);
   const write: Write = async payload => {
@@ -98,7 +114,7 @@ export function ReceiptBudget({text}: {text:string}) {
     const monday = format(startOfWeek(parseISO(bill.day),{weekStartsOn:1}),"yyyy-MM-dd");
     weeks.set(monday,(weeks.get(monday) ?? 0)+foodTotal(bill));
   }
-  const known = new Set(data.bills.map(billKey));
+  const known = new Map(data.bills.map(b=>[billKey(b),b]));
   const history = data.bills.flatMap(b=>b.lines.map(l=>({...l,shop:b.shop,day:b.day})))
     .filter(l=>search.trim() && plain(l.label+" "+l.shop).includes(plain(search.trim())));
   return <section className="space-y-4">
@@ -106,8 +122,11 @@ export function ReceiptBudget({text}: {text:string}) {
     {text && <p className="text-sm">Lecture locale · {parsed.receipts.length} ticket(s) · {parsed.duplicates} doublon(s) ignoré(s). Seules les lignes et informations de vente confirmées sont partagées avec le foyer.</p>}
     {text && (!parsed.receipts.length || !!parsed.unreadable) && <p role="alert">Format incomplet ou non reconnu. Vérifiez le magasin, la date, la caisse, le total et le nombre d’articles dans le texte.</p>}
     {parsed.receipts.map((bill,i)=>known.has(billKey(bill)) ?
-      <p key={i}>Déjà enregistré · {date(bill.day)} · {euros(bill.total)}</p> :
-      <Review key={JSON.stringify(bill)+i} bill={bill} catalog={catalog} busy={busy} write={write}/>)}
+      <div key={i}>Déjà enregistré · {date(bill.day)} · {euros(bill.total)}
+        <ReceiptStock key={known.get(billKey(bill))!.id+"-"+known.get(billKey(bill))!.revision}
+          bill={known.get(billKey(bill))!} catalog={catalog} busy={busy} write={write}/>
+      </div> :
+      <Review links={links} key={JSON.stringify(bill)+i} bill={bill} catalog={catalog} busy={busy} write={write}/>)}
     <details className="space-y-3 rounded-2xl bg-white p-4 shadow-sm dark:bg-gray-800">
       <summary className="cursor-pointer font-bold">Budget du foyer · {data.bills.length} ticket(s)</summary>
       <form className="space-y-2" onSubmit={e=>{
@@ -131,12 +150,14 @@ export function ReceiptBudget({text}: {text:string}) {
         {search.trim() ? history.length ? history.map((l,i)=><p key={i} className="text-sm">{date(l.day)} · {l.shop} · {l.label} · {euros(l.cents/l.count)} par article</p>) : <p>Aucun résultat.</p> :
           data.bills.map(b=><details key={b.id} className="border-t py-2 text-sm">
             <summary>{date(b.day)} · {b.shop} · {euros(b.total)}</summary>
+            {editing !== b.id && <ReceiptStock key={b.revision} bill={b} catalog={catalog} busy={busy} write={write}/>}
+            {editing === b.id && !!b.stored_lines.length && <p>Corrigez les quantités déjà rangées directement dans le garde-manger.</p>}
             {editing === b.id ? <Review key={b.revision} bill={b} edit={{id:b.id,revision:b.revision}} catalog={catalog} write={write} busy={busy}/> :
               b.lines.map((l,i)=><p key={i}>{l.count} × {l.label} · {euros(l.cents)}{!l.food && " · hors budget"}</p>)}
             <button type="button" disabled={busy} className="block py-3 font-semibold" onClick={()=>setEditing(editing===b.id?undefined:b.id)}>
               {editing===b.id?"Annuler":"Modifier les associations et catégories"}
             </button>
-            <button type="button" disabled={busy} className="py-3 text-red-600" onClick={()=>{if(confirm("Supprimer ce ticket et ses prix pour tout le foyer ?")) void write({action:"remove",id:b.id});}}>Supprimer le ticket</button>
+            <button type="button" disabled={busy} className="py-3 text-red-600" onClick={()=>{if(confirm("Supprimer ce ticket et ses prix pour tout le foyer ? Les stocks resteront inchangés. Un nouvel import permettra un nouveau rangement.")) void write({action:"remove",id:b.id});}}>Supprimer le ticket</button>
           </details>)}
         {data.bills.length===200 && <p>Les 200 derniers tickets sont affichés.</p>}
       </>}

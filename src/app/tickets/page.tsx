@@ -147,7 +147,7 @@ export default function TicketPage() {
         </section>}
         <p className="text-sm">Images ou un PDF de 8 pages maximum · 15 Mo par fichier et 30 Mo au total.</p>
       </>}
-      <p className="flex gap-2 text-sm"><ShieldCheck size={20} className="shrink-0" />Les fichiers et le texte brut restent sur cet appareil. Aucun achat n’est ajouté au stock.</p>
+      <p className="flex gap-2 text-sm"><ShieldCheck size={20} className="shrink-0" />Les fichiers et le texte brut restent sur cet appareil. Le stock change uniquement après confirmation du rangement.</p>
     </div>
   );
 }
