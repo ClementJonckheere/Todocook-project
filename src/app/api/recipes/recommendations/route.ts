@@ -1,3 +1,5 @@
+import { outOfSeason } from "@/lib/season";
+import { todayInAppTimezone } from "@/lib/timezone";
 import { NextRequest, NextResponse } from "next/server";
 import { query } from "@/lib/db";
 import { getAuthUser, UNAUTHENTICATED_RESPONSE } from "@/lib/auth";
@@ -16,6 +18,7 @@ interface Recipe {
   cook_time: number;
   servings: number;
   ingredient_ids: string;
+  foods: string[];
 }
 
 interface ScoredRecipe extends Recipe {
@@ -84,9 +87,9 @@ export async function GET(request: NextRequest) {
 
     // Get all recipes with their ingredients
     const { rows: recipes } = await query(
-      `SELECT r.*, STRING_AGG(ri.ingredient_id::text, ',') as ingredient_ids
+      `SELECT r.*, array_agg(i.name) AS foods, STRING_AGG(ri.ingredient_id::text, ',') as ingredient_ids
        FROM recipes r
-       JOIN recipe_ingredients ri ON r.id = ri.recipe_id
+       JOIN recipe_ingredients ri ON r.id = ri.recipe_id JOIN ingredients i ON i.id=ri.ingredient_id
        WHERE r.is_public OR r.created_by = $1 OR r.shared_household_id = home_of($1)
        GROUP BY r.id`,
       [userId]
@@ -119,7 +122,9 @@ export async function GET(request: NextRequest) {
     // Score and filter recipes
     const scoredRecipes: ScoredRecipe[] = [];
 
+    const today = todayInAppTimezone();
     for (const recipe of recipes) {
+      if (outOfSeason(recipe.foods, today).length) continue;
       const ingredientIds = recipe.ingredient_ids
         .split(",")
         .map((id: string) => parseInt(id));

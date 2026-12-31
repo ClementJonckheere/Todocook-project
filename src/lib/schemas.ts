@@ -590,3 +590,18 @@ export const familyMealServeSchema = z.object({
 });
 
 export const familyMealQuerySchema = z.object({ startDate: isoDate, endDate: isoDate });
+
+export const slotSchema = z.object({ date: isoDate, meal_type: mealType });
+export const choiceSchema = slotSchema.extend({
+  home: id.optional(),
+  request_id: z.uuid(),
+  recipe_id: id.optional(),
+  draft: z.string().min(1).max(200).optional(),
+  // Une cible précise, ou l'accord explicite pour conserver les plats du créneau.
+  replace: z.string().regex(/^(empty|keep|(family|personal):\d+:\d+)$/),
+  planned_portions: z.number().positive().max(100).optional(),
+  ...diners,
+}).refine(data => Boolean(data.recipe_id) !== Boolean(data.draft), { message: "Choisissez une seule recette." })
+  .refine(data => data.planned_portions !== undefined ? !someone(data) :
+    data.home && distinct(data.members) && distinct(data.profiles) && someone(data) && canCook(data),
+  { message: "Vérifiez les convives et les portions." });

@@ -32,20 +32,26 @@ export function usePlanRecipe() {
   };
 }
 
-type FamilyPlan = RecipePlan & { home: number; members: { id: number; portions: number }[]; profiles: { id: number; portions: number }[]; guests: number };
+type Choice = {
+  home?: number;
+  recipe_id?: number;
+  draft?: string;
+  replace: string;
+  date: string;
+  meal_type: string;
+} & ({ planned_portions: number } | import("./family-meal").Diners);
 
-/** Repas du foyer : même protection contre le doublon après une réponse perdue. Renvoie le repas créé. */
-export function usePlanFamilyMeal() {
+/** Un seul envoi pour créer la recette éventuelle et remplacer le plat choisi. */
+export function usePlanChoice() {
   const pending = useRef<PendingRequest | null>(null);
-  return async ({ home, recipe_id, date, meal_type, members, profiles, guests }: Omit<FamilyPlan, "planned_portions">) => {
-    const payload = { home, recipe_id, date, meal_type, members, profiles, guests };
+  return async (payload: Choice) => {
     const key = JSON.stringify(payload);
-    const scope = "family:" + key;
+    const scope = "choice:" + key;
     const saved = readUnsure(scope);
     const request = saved ? { key, id: saved.id } : requestFor(pending.current, payload);
     pending.current = request;
     saveUnsure(scope, request.id, payload);
-    const response = await fetch(apiUrl("/api/family-meals"), {
+    const response = await fetch(apiUrl("/api/meal-choice"), {
       method: "POST",
       signal: timeoutSignal(20000),
       headers: { "Content-Type": "application/json" },

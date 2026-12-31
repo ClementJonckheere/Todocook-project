@@ -1,4 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
+import { outOfSeason } from "@/lib/season";
 import { addDays, format, parseISO } from "date-fns";
 import { getAuthUser, UNAUTHENTICATED_RESPONSE } from "@/lib/auth";
 import { query } from "@/lib/db";
@@ -142,6 +143,7 @@ export async function GET(request: NextRequest) {
       [user.id, today]
     );
     recipes = recipeRows.flatMap((recipe) => {
+      if (outOfSeason(recipe.ingredients.map(food => food.name), today).length) return [];
       const servings = Math.max(1, recipe.servings || 1);
       const perPortion = { calories: Number(recipe.calories) / servings, protein: Number(recipe.protein) / servings };
       const fit = dinnerSuggestionFor(perPortion.calories, perPortion.protein, target);

@@ -8,6 +8,21 @@ objectifs nutritionnels personnalisés et listes de courses.
 - **Base de données** : PostgreSQL 16 (driver `pg`, SQL écrit à la main, sans ORM)
 - **Mobile** : Expo SDK 58 / React Native 0.88 dans `mobile/` (Node.js 22.13 minimum), qui consomme la même API
 
+## Planifier un dîner dans la PWA
+
+Dans « Ajouter un repas », saisir par exemple « Je voudrais un poulet au curry thaïlandais avec du riz vendredi soir pour 4 personnes ».
+Vérifier la proposition, les portions et les convives. Si le créneau est occupé, choisir le plat à remplacer ou conserver les deux.
+La confirmation enregistre ensemble la recette éventuelle et le nouveau repas. Les courses sont recalculées à partir du planning et du stock.
+Un repas déjà entamé ou associé à une préparation reste protégé.
+
+La composition locale couvre certains currys, soupes, omelettes et plats de pâtes ou de riz aux légumes.
+Pour les autres plats, utiliser le catalogue ou la création manuelle. Les nouvelles recettes sont privées ou partagées avec le foyer selon les convives.
+Appliquer la migration 033 et disposer des ingrédients de référence pour le curry.
+
+Les idées de la semaine utilisent le mois du repas et un calendrier indicatif pour la France métropolitaine.
+Seuls les fruits et légumes reconnus sont filtrés. Les tomates fraîches sont proposées de juin à septembre.
+Les conserves et sauces restent disponibles. La recherche explicite permet de choisir un produit hors saison.
+
 ## Démarrage rapide
 
 ```bash

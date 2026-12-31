@@ -70,8 +70,7 @@ export async function GET(request: NextRequest) {
     const highProtein = searchParams.get("highProtein") === "true";
     const includeSuggestions = searchParams.get("includeSuggestions") === "true";
 
-    // Modèle construit pour cet utilisateur uniquement (recettes publiques + les siennes)
-    const recommender = await buildRecommenderForUser(await getPool(), userId);
+
 
     // Date locale du client (son fuseau) : un lot dont la DLC est dépassée ne compte plus
     const rawToday = searchParams.get("today");
@@ -79,6 +78,7 @@ export async function GET(request: NextRequest) {
       return NextResponse.json({ error: "Date invalide." }, { status: 400 });
     }
     const today = rawToday ?? todayInAppTimezone();
+    const recommender = await buildRecommenderForUser(await getPool(), userId, today);
 
     // Même calcul que les Suggestions : quantités, unités et lots utilisables du frais.
     // Un ingrédient en quantité insuffisante ou dont le seul lot est périmé est manquant.
@@ -274,7 +274,7 @@ export async function POST(request: NextRequest) {
       return NextResponse.json(RECIPE_NOT_FOUND, { status: 404 });
     }
 
-    const recommender = await buildRecommenderForUser(await getPool(), userId);
+    const recommender = await buildRecommenderForUser(await getPool(), userId, todayInAppTimezone(), recipeId);
 
     const similarRecipes = recommender.findSimilarRecipes(
       recipeId,

@@ -1,3 +1,4 @@
+import { outOfSeason } from "@/lib/season";
 /**
  * Machine Learning Recipe Recommender
  *
@@ -539,7 +540,7 @@ export interface Queryable {
  * (quelques dizaines à centaines de recettes) ; s'il fallait un cache, il devrait être indexé
  * par utilisateur ou ne contenir que des recettes publiques.
  */
-export async function buildRecommenderForUser(db: Queryable, userId: number): Promise<MLRecipeRecommender> {
+export async function buildRecommenderForUser(db: Queryable, userId: number, date?: string, keepId?: number): Promise<MLRecipeRecommender> {
   const { rows: recipeRows } = await db.query(
     `SELECT r.*, ARRAY_AGG(ri.ingredient_id) AS ingredient_ids
      FROM recipes r
@@ -549,9 +550,11 @@ export async function buildRecommenderForUser(db: Queryable, userId: number): Pr
     [userId]
   );
   const { rows: ingredientRows } = await db.query("SELECT id, name, category FROM ingredients");
+  const names = new Map(ingredientRows.map(row => [row.id, row.name]));
   const recommender = new MLRecipeRecommender();
   recommender.initialize(
-    recipeRows.map((row) => ({ ...row, ingredient_ids: row.ingredient_ids || [] })),
+    recipeRows.filter(row => !date || row.id === keepId ||
+      !outOfSeason((row.ingredient_ids ?? []).map((id: number) => names.get(id) ?? ""), date).length).map((row) => ({ ...row, ingredient_ids: row.ingredient_ids || [] })),
     ingredientRows
   );
   return recommender;

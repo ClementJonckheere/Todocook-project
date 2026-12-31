@@ -9,7 +9,9 @@ import { fr } from "date-fns/locale";
 import { apiUrl } from "@/lib/api";
 import { BottomSheet } from "@/components/ui/BottomSheet";
 import Link from "next/link";
-import { usePlanFamilyMeal, usePlanRecipe } from "@/lib/use-plan-recipe";
+import { composeDish } from "@/lib/meal-draft";
+import { outOfSeason, weekIdeas } from "@/lib/season";
+import { usePlanChoice } from "@/lib/use-plan-recipe";
 import { useAuth } from "@/contexts/AuthContext";
 import { DinersPicker, isFamily } from "@/components/planning/DinersPicker";
 import { dinersText, totalPortions, type Diners, type FamilyMeal } from "@/lib/family-meal";
@@ -18,6 +20,7 @@ import { capitalize, quantityText } from "@/lib/units";
 import { matchRecipes, parseMealRequest, resolveRequest, suggestDiners, type RecipeChoice as Recipe } from "@/lib/meal-request";
 import { withTimeout } from "@/lib/abort";
 
+type Slot = { token: string; family: boolean; name: string };
 const MEALS = [
   { value: "petit-dejeuner", label: "Petit-déj." },
   { value: "dejeuner", label: "Déjeuner" },
@@ -48,14 +51,15 @@ export function RecipeSearchSheet({ open, today, days: dayOptions, initialDay, o
   const [retry, setRetry] = useState(0);
   const parsed = useMemo(() => parseMealRequest(query, today), [query, today]);
   const [selectedId, setSelectedId] = useState<Recipe["id"] | null>(null);
-  const selected = index?.find(recipe => recipe.id === selectedId);
+  const [slot, setSlot] = useState<{ key: string; rows: Slot[] | null }>();
+  const [target, setTarget] = useState<string>("");
+  const [refresh, setRefresh] = useState(0);
   const [day, setDay] = useState(today);
   const [meal, setMeal] = useState("diner");
   const [portions, setPortions] = useState("1");
   const amount = Number(portions.trim().replace(",", "."));
   const valid = /^\d+([.,]\d+)?$/.test(portions.trim()) && amount > 0 && amount <= 100;
-  const planRecipe = usePlanRecipe();
-  const planFamily = usePlanFamilyMeal();
+  const planChoice = usePlanChoice();
   const { user } = useAuth();
   // Distinguer une liste en chargement, une erreur et un vrai foyer individuel.
   const [home, setHome] = useState<Household | null>();
@@ -64,6 +68,12 @@ export function RecipeSearchSheet({ open, today, days: dayOptions, initialDay, o
   // « Sauce pour pâtes » : un « pour » suivi d'aucun prénom du foyer peut faire partie du plat
   const request = useMemo(() => resolveRequest(parsed, home, index), [parsed, home, index]);
   const recipes = useMemo(() => matchRecipes(index ?? [], request.dish), [index, request.dish]);
+  const draft = useMemo(() => composeDish(request.dish), [request.dish]);
+  const proposal = draft && !index?.some(r => r.name === draft.name ||
+    r.name.toLocaleLowerCase("fr") === request.dish.toLocaleLowerCase("fr")) ? draft : null;
+  const selected = selectedId === 0 && draft ? { id: 0, name: draft.name, foods: draft.ingredients.map(i => i.name) }
+    : index?.find(recipe => recipe.id === selectedId);
+  const outside = outOfSeason(selected?.foods ?? [], day);
   const interpreted = Boolean(request.date || request.slot || request.people || request.names || request.guests);
   // Convives choisis ; par défaut tout le foyer
   const [chosen, setDiners] = useState<Diners | null>(null);
@@ -98,6 +108,26 @@ export function RecipeSearchSheet({ open, today, days: dayOptions, initialDay, o
     return () => controller.abort();
   }, [open, retry, catalog]);
 
+  const slotKey = day + ":" + meal + ":" + refresh;
+  const rows = slot?.key === slotKey ? slot.rows : undefined;
+  const matching = rows?.find(row => row.token === target);
+  const replace = !rows ? "" : !rows.length ? "empty" : matching ? matching.token : target === "keep" ? "keep" : "";
+  const scaled = family && diners ? totalPortions(diners) : valid ? amount : 1;
+  useEffect(() => {
+    if (!open || selectedId === null || !day || summary) return;
+    const controller = new AbortController();
+    const params = new URLSearchParams({ date: day, meal_type: meal });
+    fetch(apiUrl("/api/meal-choice?" + params), { signal: withTimeout(controller.signal, 12000) })
+      .then(res => res.ok ? res.json() : null)
+      .then(items => {
+        if (controller.signal.aborted) return;
+        setSlot({ key: slotKey, rows: Array.isArray(items) ? items : null });
+        setTarget("");
+      })
+      .catch(() => { if (!controller.signal.aborted) setSlot({ key: slotKey, rows: null }); });
+    return () => controller.abort();
+  }, [open, selectedId, day, meal, slotKey, summary]);
+
   const close = () => {
     if (busy) return;
     setSelectedId(null);
@@ -122,25 +152,29 @@ export function RecipeSearchSheet({ open, today, days: dayOptions, initialDay, o
   };
 
   const plan = async () => {
-    if (!selected || busy || !ready) return;
+    if (!selected || busy || !ready || !replace) return;
     setBusy(true);
     setError("");
     try {
       const when = day === today ? "aujourd’hui" : format(parseISO(day), "EEEE d MMMM", { locale: fr });
+      const choice = { home: home?.id, date: day, meal_type: meal, replace,
+        ...(selected.id ? { recipe_id: selected.id } : { draft: selected.name }) };
       let message: string;
       if (solo) {
         const planned = family ? diners!.members[0].portions : amount;
-        await planRecipe({ recipe_id: selected.id, date: day, meal_type: meal, planned_portions: planned });
+        await planChoice({ ...choice, planned_portions: planned });
         message = `« ${selected.name} » prévu ${when} · ${planned.toLocaleString("fr-FR")} portion${planned > 1 ? "s" : ""}`;
       } else {
-        const created: FamilyMeal = await planFamily({ home: home!.id, recipe_id: selected.id, date: day, meal_type: meal, ...diners! });
+        const created: FamilyMeal = await planChoice({ ...choice, ...diners! });
         const total = totalPortions(created);
         message = `« ${selected.name} » prévu ${when} pour le foyer · ${total.toLocaleString("fr-FR")} portion${total > 1 ? "s" : ""} (${dinersText(created)})`;
       }
+      if (matching) message += " · remplace « " + matching.name + " »";
       setSummary(message);
       onPlanned(message, day);
       setQuery("");
     } catch (failure) {
+      if (failure instanceof Error && "refused" in failure && failure.refused) setRefresh(n => n + 1);
       setError(failure instanceof Error && (failure as Error & { refused?: boolean }).refused
         ? failure.message
         : "Ajout non confirmé. Réessayez avec les mêmes choix pour éviter un doublon.");
@@ -154,10 +188,13 @@ export function RecipeSearchSheet({ open, today, days: dayOptions, initialDay, o
   const days = day && !initialDays.includes(day)
     ? Array.from({ length: 7 }, (_, i) => format(addDays(parseISO(day), i), "yyyy-MM-dd"))
     : initialDays;
-  const choose = (recipe: Recipe) => {
+  const ideas = weekIdeas(index ?? [], initialDays.filter(date => date >= today));
+  const choose = (recipe: { id: number }, date = startDay) => {
+    setSlot(undefined);
+    setTarget("");
     setSelectedId(recipe.id);
     setMeal(request.slot ?? "diner");
-    setDay(startDay);
+    setDay(date);
     setPortions("1");
     setDiners(null);
     setError("");
@@ -187,6 +224,14 @@ export function RecipeSearchSheet({ open, today, days: dayOptions, initialDay, o
             <button type="button" className="mt-2 text-left font-semibold text-primary-700 underline dark:text-primary-300"
               onClick={() => setQuery("Saumon demain midi pour quatre personnes")}>Saumon demain midi pour quatre personnes</button>
           </div>}
+          {!query && !!ideas.length && <section className="rounded-2xl bg-primary-50 p-3 dark:bg-primary-900/30">
+            <h3 className="font-semibold">Idées de saison pour la semaine</h3>
+            <p className="text-xs">France métropolitaine · touchez un plat pour choisir les convives.</p>
+            {ideas.map(({ date, recipe }) => <button key={date} type="button" onClick={() => choose(recipe, date)}
+              className="flex min-h-11 w-full items-center gap-2 border-b border-primary-200 py-2 text-left text-sm last:border-0">
+              <span className="w-16 shrink-0 font-semibold">{format(parseISO(date), "EEE d", { locale: fr })}</span>{recipe.name}
+            </button>)}
+          </section>}
           {request.issue ? <p role="alert" className="p-2 text-sm text-accent-700">{request.issue}</p> :
             interpreted && <p role="status" className="rounded-xl bg-primary-100 p-3 text-sm dark:bg-primary-900/40">
               {[capitalize(request.dish), format(parseISO(startDay), "EEEE d MMMM", { locale: fr }),
@@ -194,9 +239,15 @@ export function RecipeSearchSheet({ open, today, days: dayOptions, initialDay, o
                 request.people && `${request.people} pers.`, request.names?.join(" et "),
                 request.guests && `+ ${request.guests} invité(s)`].filter(Boolean).join(" · ")}
             </p>}
+          {index && proposal && !request.issue && <button type="button" onClick={() => choose({ id: 0 })}
+            className="rounded-2xl border border-primary-400 p-4 text-left">
+            <span className="block text-xs font-semibold">Nouvelle proposition · {proposal.minutes} min</span>
+            <span className="font-bold">{proposal.name}</span>
+            <span className="mt-1 block text-sm">Vérifier les ingrédients et les étapes →</span>
+          </button>}
           {index === null ? <p role="alert">Recettes indisponibles. <button className="underline" onClick={() => { setIndex(undefined); setRetry(n => n + 1); }}>Réessayer</button></p>
             : !index ? <p role="status">Chargement des recettes…</p>
-            : !request.issue && query.trim() && !recipes.length && <div role="status" className="px-1 text-sm">
+            : !request.issue && query.trim() && !proposal && !recipes.length && <div role="status" className="px-1 text-sm">
               {!request.dish ? "Précisez le plat à préparer." : <>
                 <p>Aucune recette trouvée. Essayez un nom plus court ou un ingrédient.</p>
                 <Link href="/creation-recette" className="inline-block py-3 font-semibold underline">Créer une recette</Link>
@@ -226,6 +277,9 @@ export function RecipeSearchSheet({ open, today, days: dayOptions, initialDay, o
               </li>
             ))}
           </ul>
+          {!request.issue && !!request.dish && recipes.length > 0 && (
+            <Link href="/creation-recette" className="py-3 text-sm font-semibold underline">Créer une autre recette</Link>
+          )}
         </div>
       ) : (
         <div className="flex flex-col gap-4 pb-2">
@@ -255,6 +309,17 @@ export function RecipeSearchSheet({ open, today, days: dayOptions, initialDay, o
               ))}
             </div>
           </div>
+          {outside.length > 0 && <p role="status" className="rounded-xl bg-amber-100 p-3 text-sm text-amber-950">
+            Hors saison à cette date en France métropolitaine · {outside.join(", ")}. Vous pouvez conserver ce choix ou changer de plat.
+          </p>}
+          {selectedId === 0 && draft && <section className="rounded-2xl border p-4 text-sm">
+            <h3 className="font-bold">Nouvelle recette · {scaled.toLocaleString("fr-FR")} {scaled > 1 ? "portions" : "portion"}</h3>
+            <ul className="my-2">{draft.ingredients.map(i => <li key={i.name} className="flex justify-between gap-2 py-1">
+              <span>{i.name}</span><strong>{quantityText(i.quantity * scaled, i.unit)}</strong>
+            </li>)}</ul>
+            <p>{draft.instructions}</p>
+            <p className="mt-2 font-semibold">{solo ? "Recette privée" : "Recette partagée avec votre foyer"} après confirmation.</p>
+          </section>}
           {home === undefined ? (
             <p role="status">Chargement des convives…</p>
           ) : !home && !personalOnly ? (
@@ -283,10 +348,24 @@ export function RecipeSearchSheet({ open, today, days: dayOptions, initialDay, o
               {!valid && <p role="alert">Indiquez une quantité supérieure à 0 et jusqu’à 100 portions, par exemple 1,5.</p>}
             </>
           )}
+          {day && (rows === undefined ? <p role="status">Vérification du planning…</p> : rows === null ?
+            <p role="alert">Planning indisponible. <button className="underline" onClick={() => setRefresh(n => n + 1)}>Réessayer</button></p>
+            : rows.length > 0 && <fieldset disabled={busy} className="rounded-2xl border p-3 text-sm">
+              <legend className="font-bold">Un repas est déjà prévu</legend>
+              {rows.map(row => <label key={row.token} className="flex min-h-11 items-center gap-2">
+                <input type="radio" name="replaceMeal" checked={target === row.token} onChange={() => setTarget(row.token)} />
+                Remplacer « {row.name} » {row.family ? "(tout le foyer)" : "(moi)"}
+              </label>)}
+              <label className="flex min-h-11 items-center gap-2">
+                <input type="radio" name="replaceMeal" checked={target === "keep"} onChange={() => setTarget("keep")} />
+                Conserver et ajouter un autre plat
+              </label>
+              {matching?.family && <p>Les convives du plat remplacé seront remplacés par votre sélection ci-dessus.</p>}
+            </fieldset>)}
           {error && <p role="alert" className="text-sm text-accent-700">{error}</p>}
           <div className="flex gap-2.5">
-            <button type="button" disabled={busy || !ready} onClick={plan} className="h-12 flex-1 rounded-full bg-primary-500 text-[15px] font-semibold text-white disabled:opacity-60">
-              Ajouter au planning
+            <button type="button" disabled={busy || !ready || !replace} onClick={plan} className="h-12 flex-1 rounded-full bg-primary-500 text-[15px] font-semibold text-white disabled:opacity-60">
+              {matching ? "Remplacer le repas" : "Ajouter au planning"}
             </button>
             <button type="button" disabled={busy} onClick={() => setSelectedId(null)} className="h-12 rounded-full px-4 text-[15px] font-semibold text-ink dark:text-white">Retour</button>
           </div>

@@ -22,6 +22,8 @@ export async function GET(request: NextRequest) {
     if (searchParams.get("picker") === "1") {
       const { rows } = await query(
         `SELECT r.id, r.name, r.calories, r.servings,
+          (r.is_public OR r.shared_household_id=home_of($1)) IS TRUE AS can_share,
+          ARRAY(SELECT i.name FROM recipe_ingredients ri JOIN ingredients i ON i.id=ri.ingredient_id WHERE ri.recipe_id=r.id) AS foods,
           (SELECT string_agg(i.name, ' ') FROM recipe_ingredients ri
              JOIN ingredients i ON i.id=ri.ingredient_id WHERE ri.recipe_id=r.id) AS ingredient_names,
           COALESCE((SELECT AVG(rr.rating) FROM recipe_ratings rr WHERE rr.recipe_id=r.id), 0) AS avg_rating,

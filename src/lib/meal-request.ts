@@ -127,6 +127,8 @@ export interface RecipeChoice {
   id: number;
   name: string;
   ingredient_names: string | null;
+  foods?: string[];
+  can_share?: boolean;
   calories: number;
   servings: number;
   avg_rating: number;
