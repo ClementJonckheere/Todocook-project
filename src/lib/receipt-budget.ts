@@ -2,7 +2,7 @@ import { isMatch } from "date-fns";
 
 export type Entry = { label: string; count: number; cents: number; food: boolean; ingredient?: number; amount?: number; unit?: string };
 export type Bill = { shop: string; day: string; time: string; total: number; articles: number; lines: Entry[] };
-export type SavedBill = Bill & { id: number; revision: number };
+export type SavedBill = Bill & { id: number; revision: number; stored_lines: number[] };
 export type Budget = { home: number; limit: number | null; bills: SavedBill[] };
 export const euros = (cents: number) => (cents / 100).toLocaleString("fr-FR", { style: "currency", currency: "EUR" });
 export const foodTotal = (bill: Bill) => bill.lines.reduce((sum,l) => sum + (l.food ? l.cents : 0), 0);
