@@ -1,0 +1,19 @@
+import { estimate,rhythm } from "@/lib/recurring";
+
+const today="2026-12-30";
+const samples=["16","23","30"].map(day=>({day:"2026-12-"+day,amount:3000}));
+it("attend trois jours distincts sur deux semaines et ignore les cycles ouverts",()=>{
+  expect(rhythm(today,[],[samples[0],samples[0],samples[1]]).weekly).toBeNull();
+  expect(rhythm(today,samples,[...samples,{day:today,amount:7000}])).toEqual({source:"receipts",weekly:3000});
+  expect(rhythm(today,samples,[])).toEqual({source:"cooking",weekly:2250});
+  expect(rhythm("2027-01-29",[],samples).weekly).toBeNull();
+});
+it("déduit le stock et la liste, respecte les seuils et arrondit les pièces",()=>{
+  const milk={id:1,name:"Lait",unit:"ml",source:"receipts" as const,weekly:3000,stock:1000,listed:500,
+    minimum:null,enabled:true,revision:0,uncertain:false};
+  expect(estimate(milk)).toMatchObject({days:2,quantity:1500});
+  expect(estimate({...milk,minimum:1200}).quantity).toBe(0);
+  expect(estimate({...milk,enabled:false}).quantity).toBe(0);
+  expect(estimate({...milk,uncertain:true}).quantity).toBe(0);
+  expect(estimate({...milk,unit:"pièce",minimum:1501.2}).quantity).toBe(2);
+});
