@@ -41,7 +41,7 @@ interface RecipeIngredient {
 
 export default function CreationRecettePage() {
   return (
-    <Suspense fallback={<div className="flex min-h-screen items-center justify-center text-gray-400">Chargement…</div>}>
+    <Suspense fallback={<div className="flex min-h-screen items-center justify-center text-gray-400 dark:text-gray-400">Chargement…</div>}>
       <RecipeEditor />
     </Suspense>
   );
@@ -184,92 +184,92 @@ function RecipeEditor() {
   };
 
   return (
-    <div className="min-h-screen bg-gray-50 pb-8">
+    <div className="min-h-screen bg-warm-50 pb-8 dark:bg-gray-950">
       {/* Header */}
-      <div className="bg-white px-4 pt-12 pb-4 shadow-sm">
+      <div className="bg-white dark:bg-gray-900 px-4 pt-12 pb-4 shadow-sm">
         <div className="flex items-center gap-3">
-          <button onClick={() => router.back()} className="text-gray-600">
+          <button onClick={() => router.back()} aria-label="Retour" className="touch-target grid place-items-center text-gray-600 dark:text-gray-300">
             <ArrowLeft size={22} />
           </button>
-          <h1 className="text-xl font-bold text-gray-900">{editId ? "Modifier la recette" : "Créer une recette"}</h1>
+          <h1 className="font-display text-2xl font-bold tracking-tight text-gray-900 dark:text-white">{editId ? "Modifier la recette" : "Créer une recette"}</h1>
         </div>
       </div>
 
       {loadError ? (
-        <p role="alert" className="mx-4 mt-6 rounded-xl bg-red-50 p-4 text-sm text-red-700">{loadError}</p>
+        <p role="alert" className="mx-4 mt-6 rounded-xl bg-red-50 dark:bg-red-950/60 p-4 text-sm text-red-700 dark:text-red-300">{loadError}</p>
       ) : !loaded ? (
-        <p className="mx-4 mt-6 text-sm text-gray-500">Chargement de la recette…</p>
+        <p className="mx-4 mt-6 text-sm text-gray-500 dark:text-gray-300">Chargement de la recette…</p>
       ) : (
       <div className="px-4 mt-4 space-y-4">
         {/* Basic info */}
-        <div className="bg-white rounded-xl p-4 shadow-sm space-y-3">
+        <div className="bg-white dark:bg-gray-900 rounded-xl p-4 shadow-sm space-y-3">
           <div>
-            <label className="text-xs text-gray-500 font-medium">Nom de la recette *</label>
+            <label className="text-xs text-gray-500 dark:text-gray-300 font-medium">Nom de la recette *</label>
             <input
               type="text"
               value={name}
               onChange={(e) => setName(e.target.value)}
               placeholder="Ex: Poulet grillé aux légumes"
-              className="w-full border rounded-lg px-3 py-2.5 text-sm mt-1"
+              className="w-full border dark:border-gray-600 dark:bg-gray-800 rounded-lg px-3 py-2.5 text-sm mt-1"
             />
           </div>
           <div>
-            <label className="text-xs text-gray-500 font-medium">Description</label>
+            <label className="text-xs text-gray-500 dark:text-gray-300 font-medium">Description</label>
             <textarea
               value={description}
               onChange={(e) => setDescription(e.target.value)}
               placeholder="Une courte description..."
               rows={2}
-              className="w-full border rounded-lg px-3 py-2.5 text-sm mt-1 resize-none"
+              className="w-full border dark:border-gray-600 dark:bg-gray-800 rounded-lg px-3 py-2.5 text-sm mt-1 resize-none"
             />
           </div>
           <div className="grid grid-cols-3 gap-3">
             <div>
-              <label className="text-xs text-gray-500 font-medium">Préparation</label>
+              <label className="text-xs text-gray-500 dark:text-gray-300 font-medium">Préparation</label>
               <div className="relative">
                 <input
                   type="number"
                   value={prepTime}
                   onChange={(e) => setPrepTime(e.target.value)}
                   placeholder="0"
-                  className="w-full border rounded-lg px-3 py-2.5 text-sm mt-1"
+                  className="w-full border dark:border-gray-600 dark:bg-gray-800 rounded-lg px-3 py-2.5 text-sm mt-1"
                 />
-                <span className="absolute right-2 top-1/2 mt-0.5 text-xs text-gray-400">min</span>
+                <span className="absolute right-2 top-1/2 mt-0.5 text-xs text-gray-400 dark:text-gray-400">min</span>
               </div>
             </div>
             <div>
-              <label className="text-xs text-gray-500 font-medium">Cuisson</label>
+              <label className="text-xs text-gray-500 dark:text-gray-300 font-medium">Cuisson</label>
               <div className="relative">
                 <input
                   type="number"
                   value={cookTime}
                   onChange={(e) => setCookTime(e.target.value)}
                   placeholder="0"
-                  className="w-full border rounded-lg px-3 py-2.5 text-sm mt-1"
+                  className="w-full border dark:border-gray-600 dark:bg-gray-800 rounded-lg px-3 py-2.5 text-sm mt-1"
                 />
-                <span className="absolute right-2 top-1/2 mt-0.5 text-xs text-gray-400">min</span>
+                <span className="absolute right-2 top-1/2 mt-0.5 text-xs text-gray-400 dark:text-gray-400">min</span>
               </div>
             </div>
             <div>
-              <label className="text-xs text-gray-500 font-medium">Portions</label>
+              <label className="text-xs text-gray-500 dark:text-gray-300 font-medium">Portions</label>
               <input
                 type="number"
                 value={servings}
                 onChange={(e) => setServings(e.target.value)}
                 min="1"
-                className="w-full border rounded-lg px-3 py-2.5 text-sm mt-1"
+                className="w-full border dark:border-gray-600 dark:bg-gray-800 rounded-lg px-3 py-2.5 text-sm mt-1"
               />
             </div>
           </div>
         </div>
 
         {/* Ingredients */}
-        <div className="bg-white rounded-xl p-4 shadow-sm">
-          <h2 className="font-bold text-gray-900 mb-3">Ingrédients</h2>
+        <div className="bg-white dark:bg-gray-900 rounded-xl p-4 shadow-sm">
+          <h2 className="font-bold text-gray-900 dark:text-white mb-3">Ingrédients</h2>
 
           {/* Search */}
           <div className="relative mb-3">
-            <Search size={16} className="absolute left-3 top-1/2 -translate-y-1/2 text-gray-400" />
+            <Search size={16} className="absolute left-3 top-1/2 -translate-y-1/2 text-gray-400 dark:text-gray-400" />
             <input
               type="text"
               value={searchQuery}
@@ -279,21 +279,21 @@ function RecipeEditor() {
               }}
               onFocus={() => setShowSearch(true)}
               placeholder="Rechercher un aliment..."
-              className="w-full pl-9 pr-4 py-2.5 bg-gray-50 rounded-lg text-sm border border-gray-200"
+              className="w-full pl-9 pr-4 py-2.5 bg-gray-50 dark:bg-gray-800 rounded-lg text-sm border border-gray-200 dark:border-gray-700"
             />
           </div>
 
           {showSearch && searchResults.length > 0 && (
-            <div className="bg-gray-50 rounded-lg border border-gray-200 max-h-48 overflow-y-auto mb-3">
+            <div className="bg-gray-50 dark:bg-gray-800 rounded-lg border border-gray-200 dark:border-gray-700 max-h-48 overflow-y-auto mb-3">
               {searchResults.map((ing) => (
                 <button
                   key={ing.id}
                   onClick={() => addIngredient(ing)}
-                  className="w-full p-2.5 flex items-center justify-between hover:bg-white border-b border-gray-100 last:border-0"
+                  className="w-full p-2.5 flex items-center justify-between hover:bg-white border-b border-gray-100 dark:border-gray-700 last:border-0"
                 >
                   <div className="text-left">
-                    <p className="text-sm font-medium text-gray-900">{ing.name}</p>
-                    <p className="text-xs text-gray-500">
+                    <p className="text-sm font-medium text-gray-900 dark:text-white">{ing.name}</p>
+                    <p className="text-xs text-gray-500 dark:text-gray-300">
                       {ing.calories} kcal/100g &middot; {ing.category}
                     </p>
                   </div>
@@ -309,11 +309,11 @@ function RecipeEditor() {
               {recipeIngredients.map((ri) => (
                 <div
                   key={ri.ingredient.id}
-                  className="flex items-center gap-2 bg-gray-50 rounded-lg p-2"
+                  className="flex items-center gap-2 bg-gray-50 dark:bg-gray-800 rounded-lg p-2"
                 >
                   <div className="flex-1 min-w-0">
-                    <p className="text-sm font-medium text-gray-900 truncate">{ri.ingredient.name}</p>
-                    <p className="text-[10px] text-gray-400">
+                    <p className="text-sm font-medium text-gray-900 dark:text-white truncate">{ri.ingredient.name}</p>
+                    <p className="text-[10px] text-gray-400 dark:text-gray-400">
                       {ri.unit !== "g" && `≈ ${Number((ri.quantity * (gramsPerUnit(ri.ingredient, ri.unit) ?? 0)).toFixed(1))} g · `}
                       {Math.round((ri.ingredient.calories * ri.quantity * (gramsPerUnit(ri.ingredient, ri.unit) ?? 0)) / 100)} kcal
                     </p>
@@ -321,7 +321,7 @@ function RecipeEditor() {
                   <div className="flex items-center gap-1">
                     <button
                       onClick={() => updateQuantity(ri.ingredient.id, ri.quantity - (ri.unit === "pièce" ? 1 : 10))}
-                      className="w-7 h-7 rounded bg-gray-200 flex items-center justify-center"
+                      className="w-7 h-7 rounded bg-gray-200 dark:bg-gray-700 flex items-center justify-center"
                     >
                       <Minus size={14} />
                     </button>
@@ -342,10 +342,10 @@ function RecipeEditor() {
                       }}>
                         <option value={ri.ingredient.unit}>{ri.ingredient.unit}</option><option value="g">g</option>
                       </select>
-                    ) : <span className="text-xs text-gray-500">{ri.unit}</span>}
+                    ) : <span className="text-xs text-gray-500 dark:text-gray-300">{ri.unit}</span>}
                     <button
                       onClick={() => updateQuantity(ri.ingredient.id, ri.quantity + (ri.unit === "pièce" ? 1 : 10))}
-                      className="w-7 h-7 rounded bg-gray-200 flex items-center justify-center"
+                      className="w-7 h-7 rounded bg-gray-200 dark:bg-gray-700 flex items-center justify-center"
                     >
                       <Plus size={14} />
                     </button>
@@ -360,7 +360,7 @@ function RecipeEditor() {
               ))}
             </div>
           ) : (
-            <p className="text-center text-sm text-gray-400 py-4">
+            <p className="text-center text-sm text-gray-400 dark:text-gray-400 py-4">
               Recherchez et ajoutez des ingrédients
             </p>
           )}
@@ -369,20 +369,20 @@ function RecipeEditor() {
           {/* Nutritional summary per serving */}
           {recipeIngredients.length > 0 && (
             <div className="mt-3 pt-3 border-t grid grid-cols-4 gap-2 text-center">
-              <div className="bg-orange-50 rounded-lg p-2">
-                <p className="text-sm font-bold text-orange-600">{Math.round(totals.calories / portionCount)}</p>
+              <div className="bg-orange-50 dark:bg-orange-950/60 rounded-lg p-2">
+                <p className="text-sm font-bold text-orange-600 dark:text-orange-300">{Math.round(totals.calories / portionCount)}</p>
                 <p className="text-[10px] text-orange-400">kcal</p>
               </div>
-              <div className="bg-red-50 rounded-lg p-2">
-                <p className="text-sm font-bold text-red-600">{Math.round(totals.protein / portionCount)}g</p>
+              <div className="bg-red-50 dark:bg-red-950/60 rounded-lg p-2">
+                <p className="text-sm font-bold text-red-600 dark:text-red-300">{Math.round(totals.protein / portionCount)}g</p>
                 <p className="text-[10px] text-red-400">Prot.</p>
               </div>
-              <div className="bg-amber-50 rounded-lg p-2">
-                <p className="text-sm font-bold text-amber-600">{Math.round(totals.carbs / portionCount)}g</p>
+              <div className="bg-amber-50 dark:bg-amber-950/60 rounded-lg p-2">
+                <p className="text-sm font-bold text-amber-600 dark:text-amber-300">{Math.round(totals.carbs / portionCount)}g</p>
                 <p className="text-[10px] text-amber-400">Gluc.</p>
               </div>
-              <div className="bg-blue-50 rounded-lg p-2">
-                <p className="text-sm font-bold text-blue-600">{Math.round(totals.fat / portionCount)}g</p>
+              <div className="bg-blue-50 dark:bg-blue-950/60 rounded-lg p-2">
+                <p className="text-sm font-bold text-blue-600 dark:text-blue-300">{Math.round(totals.fat / portionCount)}g</p>
                 <p className="text-[10px] text-blue-400">Lip.</p>
               </div>
             </div>
@@ -390,26 +390,26 @@ function RecipeEditor() {
         </div>
 
         {/* Instructions */}
-        <div className="bg-white rounded-xl p-4 shadow-sm">
-          <h2 className="font-bold text-gray-900 mb-3">Instructions</h2>
+        <div className="bg-white dark:bg-gray-900 rounded-xl p-4 shadow-sm">
+          <h2 className="font-bold text-gray-900 dark:text-white mb-3">Instructions</h2>
           <textarea
             value={instructions}
             onChange={(e) => setInstructions(e.target.value)}
             placeholder={"1. Préchauffer le four...\n2. Couper les légumes...\n3. ..."}
             rows={6}
-            className="w-full border rounded-lg px-3 py-2.5 text-sm resize-none"
+            className="w-full border dark:border-gray-600 dark:bg-gray-800 rounded-lg px-3 py-2.5 text-sm resize-none"
           />
         </div>
 
         {/* Save button */}
-        {saveError && <p role="alert" className="text-red-700">{saveError}</p>}
+        {saveError && <p role="alert" className="text-red-700 dark:text-red-300">{saveError}</p>}
         <button
           onClick={saveRecipe}
           disabled={!name || recipeIngredients.length === 0 || saving}
           className={`w-full py-4 rounded-xl font-medium flex items-center justify-center gap-2 shadow-lg transition-colors ${
             name && recipeIngredients.length > 0 && !saving
               ? "bg-primary-500 text-white shadow-primary-500/20 hover:bg-primary-600"
-              : "bg-gray-200 text-gray-400 cursor-not-allowed"
+              : "bg-gray-200 dark:bg-gray-700 text-gray-400 dark:text-gray-400 cursor-not-allowed"
           }`}
         >
           <Save size={20} />

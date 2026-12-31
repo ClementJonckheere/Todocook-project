@@ -2,7 +2,7 @@
 
 import Link from "next/link";
 import { usePathname } from "next/navigation";
-import { Home, CalendarDays, ScanBarcode, ShoppingBasket, NotebookPen, type LucideIcon } from "lucide-react";
+import { Home, CalendarDays, ShoppingCart, ShoppingBasket, NotebookPen, type LucideIcon } from "lucide-react";
 
 interface NavItem {
   href: string;
@@ -12,12 +12,12 @@ interface NavItem {
   also?: string[];
 }
 
-// Cinq onglets : les courses dépendent du planning, le profil s'ouvre depuis l'accueil
+// Cinq onglets : les achats sont accessibles depuis les courses et le stock, le profil s'ouvre depuis l'accueil
 const navItems: NavItem[] = [
-  { href: "/dashboard", label: "Accueil", icon: Home, also: ["/foyer", "/profile", "/mes-recettes", "/suggestions-recettes", "/recommandations-ia", "/progression"] },
-  { href: "/calendrier", label: "Planning", icon: CalendarDays, also: ["/liste-courses", "/pense-bete"] },
-  { href: "/scanner", label: "Scanner", icon: ScanBarcode, also: ["/tickets"] },
-  { href: "/garde-manger", label: "Stock", icon: ShoppingBasket, also: ["/gaspillage"] },
+  { href: "/dashboard", label: "Accueil", icon: Home, also: ["/foyer", "/profile", "/mes-recettes", "/suggestions-recettes", "/progression"] },
+  { href: "/calendrier", label: "Planning", icon: CalendarDays, also: ["/pense-bete"] },
+  { href: "/liste-courses", label: "Courses", icon: ShoppingCart, also: ["/tickets"] },
+  { href: "/garde-manger", label: "Stock", icon: ShoppingBasket, also: ["/gaspillage", "/scanner"] },
   { href: "/journal-alimentaire", label: "Journal", icon: NotebookPen },
 ];
 
@@ -40,19 +40,18 @@ export default function Navbar() {
         {navItems.map((item) => {
           const active = matches(pathname, item.href) || (item.also ?? []).some((p) => matches(pathname, p));
           const Icon = item.icon;
-          const central = item.href === "/scanner";
+          const central = item.href === "/liste-courses";
           return (
             <Link
               key={item.href}
               href={item.href}
-              prefetch
               aria-current={active ? "page" : undefined}
               className={`flex h-full w-16 flex-col items-center justify-center gap-0.5 text-[11px] transition-colors active:scale-95 ${
                 central ? "font-semibold text-warm-100" : active ? "font-semibold text-white" : "font-medium text-warm-600 hover:text-warm-100"
               }`}
             >
               {central ? (
-                <span className="flex h-10 w-10 items-center justify-center rounded-full bg-primary-500 text-white">
+                <span className={`flex h-10 w-10 items-center justify-center rounded-full text-white ${active ? "bg-primary-500 ring-2 ring-white" : "bg-primary-600"}`}>
                   <Icon size={20} strokeWidth={2} aria-hidden="true" />
                 </span>
               ) : (

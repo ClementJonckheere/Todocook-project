@@ -136,6 +136,7 @@ export const ingredientCreateSchema = z.object({
 });
 
 export const ingredientQuerySchema = z.object({
+  view: z.literal("picker").optional(),
   id: id.optional(),
   search: optionalText(100),
 });

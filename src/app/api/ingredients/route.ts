@@ -12,10 +12,12 @@ export async function GET(request: NextRequest) {
     if (!(await getAuthUser())) return NextResponse.json(UNAUTHENTICATED_RESPONSE, { status: 401 });
     const parsed = parseQuery(request, ingredientQuerySchema);
     if (parsed.response) return parsed.response;
-    const { id, search } = parsed.data;
+    const { id, search, view } = parsed.data;
 
     let result;
-    if (id !== undefined) {
+    if (view === "picker") {
+      result = await query("SELECT id,name,unit FROM ingredients ORDER BY name,id");
+    } else if (id !== undefined) {
       result = await query("SELECT * FROM ingredients WHERE id = $1", [id]);
     } else if (search) {
       result = await query(

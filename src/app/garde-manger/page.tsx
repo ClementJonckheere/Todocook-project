@@ -14,6 +14,7 @@ import { extraQuantityLabel, type ShoppingExtra } from "@/lib/shopping-extras";
 import { isItemChecked, type ShoppingCheck } from "@/lib/shopping-checks";
 import { PantryItemSheet, type PantryLine, type PantryUpdate } from "@/components/pantry/PantryItemSheet";
 import { AddPantrySheet } from "@/components/pantry/AddPantrySheet";
+import { PurchaseLinks } from "@/components/shopping/PurchaseLinks";
 import { Toast } from "@/components/ui/Toast";
 
 interface ShoppingItem {
@@ -130,6 +131,7 @@ export default function GardeMangerPage() {
         </div>
       </header>
 
+      <PurchaseLinks from="stock"/>
       <div role="tablist" aria-label="Affichage" className="mt-5 flex gap-1 rounded-full bg-warm-200 p-1 dark:bg-gray-900">
         <button type="button" role="tab" aria-selected={tab === "stock"} onClick={() => setTab("stock")}
           className={`h-10 shrink-0 rounded-full px-5 text-sm transition ${tab === "stock" ? "bg-white font-semibold shadow-card dark:bg-gray-700" : "font-medium text-muted dark:text-gray-400"}`}>

@@ -4,7 +4,7 @@ import { useKitchenRevision } from "@/lib/use-kitchen-sync";
 
 import { useEffect, useState } from "react";
 import Link from "next/link";
-import { Brain, Check, ChefHat, ChevronRight, Leaf, Search, ShoppingCart, Sparkles, TrendingUp, UtensilsCrossed } from "lucide-react";
+import { ScanBarcode, Check, ChefHat, ChevronRight, Leaf, Search, ReceiptText, Sparkles, TrendingUp, UtensilsCrossed } from "lucide-react";
 import { format, parseISO } from "date-fns";
 import { fr } from "date-fns/locale";
 import { apiUrl } from "@/lib/api";
@@ -85,7 +85,7 @@ export default function DashboardPage() {
   const [revision, setRevision] = useState(0);
   const reload = () => setRevision((n) => n + 1);
   const [retrying, setRetrying] = useState(false);
-  const [searchOpen, setSearchOpen] = useState(false);
+  const [searchOpen, setSearchOpen] = useState<boolean | {id:number;portions:number}>(false);
   const [eatNowOpen, setEatNowOpen] = useState(false);
   const [recipe, setRecipe] = useState<{ id: number; portions: number } | null>(null);
   const [notice, setNotice] = useState("");
@@ -206,6 +206,7 @@ export default function DashboardPage() {
               today={today}
               loading={loading}
               onChanged={reload}
+              onPlan={setSearchOpen}
               onOpenRecipe={(id, portions) => setRecipe({ id, portions })}
             />
           )}
@@ -259,10 +260,10 @@ export default function DashboardPage() {
 
         <nav aria-label="Raccourcis" className="grid grid-cols-2 gap-2.5">
           {[
-            { href: "/liste-courses", label: "Liste de courses", icon: ShoppingCart },
+            { href: "/tickets", label: "Ticket de caisse", icon: ReceiptText },
             { href: "/suggestions-recettes", label: "Idées de dîner", icon: Sparkles },
             { href: "/mes-recettes", label: "Mes recettes", icon: ChefHat },
-            { href: "/recommandations-ia", label: "Recommandations", icon: Brain },
+            { href: "/scanner", label: "Code-barres", icon: ScanBarcode },
             { href: "/progression", label: "Ma progression", icon: TrendingUp },
             { href: "/gaspillage", label: "Gaspillage", icon: Leaf },
           ].map(({ href, label, icon: Icon }, index, all) => (
@@ -275,7 +276,9 @@ export default function DashboardPage() {
       </div>
 
       <RecipeSearchSheet
-        open={searchOpen}
+        key={typeof searchOpen==="object" ? searchOpen.id : "search"}
+        open={!!searchOpen}
+        initialRecipe={typeof searchOpen==="object" ? searchOpen : undefined}
         today={today}
         onClose={() => setSearchOpen(false)}
         onPlanned={(message) => { setNotice(message); reload(); }}

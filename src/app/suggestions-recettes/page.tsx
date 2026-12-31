@@ -8,7 +8,8 @@ import { ArrowLeft, RefreshCw, AlertTriangle, ChefHat, Clock, Users, Flame, Slid
 import { format } from "date-fns";
 import { GOAL_LABELS, type NutritionGoal } from "@/lib/nutrition";
 import { DinnerExclusions } from "@/components/DinnerExclusions";
-import { usePlanRecipe } from "@/lib/use-plan-recipe";
+import { RecipeSearchSheet } from "@/components/home/RecipeSearchSheet";
+import { useToday } from "@/lib/use-today";
 import { apiUrl } from "@/lib/api";
 import { readAdaptDay, writeAdaptDay } from "@/lib/adapt-day";
 import { adaptParams, dinnerTargetText, type DinnerTargetInfo } from "@/lib/dinner-target";
@@ -36,7 +37,7 @@ interface SuggestedRecipe {
 
 export default function SuggestionsPage() {
   return (
-    <Suspense fallback={<div className="flex items-center justify-center min-h-screen"><div className="animate-pulse text-gray-400">Chargement...</div></div>}>
+    <Suspense fallback={<div className="flex items-center justify-center min-h-screen"><div className="animate-pulse text-gray-400 dark:text-gray-400">Chargement...</div></div>}>
       <SuggestionsContent />
     </Suspense>
   );
@@ -77,7 +78,8 @@ function SuggestionsContent() {
   const [filter, setFilter] = useState(maxMissing);
 
   const [error, setError] = useState("");
-  const [saving, setSaving] = useState(false);
+  const today = useToday();
+  const [choice,setChoice]=useState<SuggestedRecipe>();
   const [retry, setRetry] = useState(0);
 
   useEffect(() => {
@@ -111,39 +113,26 @@ function SuggestionsContent() {
     return () => controller.abort();
   }, [filter, minutes, offset, retry, aliment, rescue, adapt, live]);
 
-  const planRecipe = usePlanRecipe();
-  const planDinner = async (recipe: SuggestedRecipe) => {
-    setSaving(true);
-    setError("");
-    try {
-      await planRecipe({ recipe_id: recipe.id, planned_portions: recipe.suggested_portions, date: format(new Date(), "yyyy-MM-dd"), meal_type: "diner" });
-      router.push("/dashboard");
-    } catch {
-      setError("Impossible de planifier le dîner. Réessayez.");
-      setSaving(false);
-    }
-  };
-
   return (
-    <div className="min-h-screen bg-gray-50 pb-8">
+    <div className="min-h-screen bg-warm-50 pb-8 dark:bg-gray-950">
       {/* Header */}
-      <div className="bg-white px-4 pt-12 pb-4 shadow-sm">
+      <div className="bg-white dark:bg-gray-900 px-4 pt-12 pb-4 shadow-sm">
         <div className="flex items-center gap-3 mb-3">
-          <button onClick={() => router.back()} className="text-gray-600">
+          <button onClick={() => router.back()} aria-label="Retour" className="touch-target grid place-items-center text-gray-600 dark:text-gray-300">
             <ArrowLeft size={22} />
           </button>
           <div>
-            <h1 className="text-xl font-bold text-gray-900">Suggestions</h1>
-            <p className="text-sm text-gray-500">{total} recette{total !== 1 ? "s" : ""} disponible{total !== 1 ? "s" : ""}</p>
+            <h1 className="font-display text-2xl font-bold tracking-tight text-gray-900 dark:text-white">Suggestions</h1>
+            <p className="text-sm text-gray-500 dark:text-gray-300">{total} recette{total !== 1 ? "s" : ""} disponible{total !== 1 ? "s" : ""}</p>
           </div>
         </div>
 
         {aliment && (
           <div className="mb-3 flex items-center gap-2">
-            <span className="rounded-full bg-primary-100 px-3 py-1.5 text-sm font-semibold text-primary-700">
+            <span className="rounded-full bg-primary-100 dark:bg-primary-900/50 px-3 py-1.5 text-sm font-semibold text-primary-700 dark:text-primary-200">
               Avec {ingredient ? ingredient.name.toLowerCase() : "cet aliment"}
             </span>
-            <button type="button" onClick={() => { setOffset(0); router.replace("/suggestions-recettes"); }} className="h-9 rounded-full px-3 text-sm font-semibold text-gray-600">
+            <button type="button" onClick={() => { setOffset(0); router.replace("/suggestions-recettes"); }} className="h-9 rounded-full px-3 text-sm font-semibold text-gray-600 dark:text-gray-300">
               Toutes les recettes
             </button>
           </div>
@@ -152,15 +141,15 @@ function SuggestionsContent() {
           <div className="mb-3 flex flex-col gap-2">
             {target.can_adapt && (
               <button type="button" aria-pressed={adapt} onClick={toggleAdapt}
-                className={`inline-flex h-10 items-center gap-2 self-start rounded-full px-4 text-sm font-semibold transition ${adapt ? "bg-primary-100 text-primary-700 ring-[1.5px] ring-inset ring-primary-500" : "bg-white text-gray-700 ring-[1.5px] ring-inset ring-gray-300"}`}>
+                className={`inline-flex h-10 items-center gap-2 self-start rounded-full px-4 text-sm font-semibold transition ${adapt ? "bg-primary-100 dark:bg-primary-900/50 text-primary-700 dark:text-primary-200 ring-[1.5px] ring-inset ring-primary-500" : "bg-white dark:bg-gray-900 text-gray-700 dark:text-gray-200 ring-[1.5px] ring-inset ring-gray-300"}`}>
                 {adapt ? <Check size={16} strokeWidth={3} aria-hidden="true" /> : <SlidersHorizontal size={16} aria-hidden="true" />}
                 Adapter à ma journée
               </button>
             )}
-            <p className="text-sm text-gray-600" aria-live="polite">{GOAL_LABELS[target.goal]} · {dinnerTargetText(target)}</p>
+            <p className="text-sm text-gray-600 dark:text-gray-300" aria-live="polite">{GOAL_LABELS[target.goal]} · {dinnerTargetText(target)}</p>
           </div>
         )}
-        <label className="mt-4 block text-xs font-medium text-gray-600">Temps total disponible
+        <label className="mt-4 block text-xs font-medium text-gray-600 dark:text-gray-300">Temps total disponible
           <select value={minutes} onChange={event => { setMinutes(event.target.value); setOffset(0); }}
             className="ml-2 rounded-lg border px-3 py-2 text-sm">
             <option value="">Sans limite</option>
@@ -170,7 +159,7 @@ function SuggestionsContent() {
         <DinnerExclusions onChange={() => { setOffset(0); setRetry(value => value + 1); }} />
         {/* Filter */}
         <div>
-          <p className="text-xs text-gray-500 mb-2">Aliments manquants autorisés :</p>
+          <p className="text-xs text-gray-500 dark:text-gray-300 mb-2">Aliments manquants autorisés :</p>
           <div className="flex gap-2">
             {[-1, 0, 1, 2, 3, 4, 5].map((n) => (
               <button
@@ -182,7 +171,7 @@ function SuggestionsContent() {
                 className={`flex-1 py-2 rounded-lg text-sm font-medium transition-colors ${
                   filter === n
                     ? "bg-primary-500 text-white"
-                    : "bg-gray-100 text-gray-600"
+                    : "bg-gray-100 dark:bg-gray-800 text-gray-600 dark:text-gray-300"
                 }`}
               >
                 {n < 0 ? "Tous" : n}
@@ -196,28 +185,28 @@ function SuggestionsContent() {
       <div className="px-4 mt-4 space-y-3">
         {error && <p role="alert">{error} <button className="underline" onClick={() => { setOffset(0); setRetry(retry + 1); }}>Réessayer</button></p>}
         {loading ? (
-          <div className="bg-white rounded-xl p-8 text-center">
+          <div className="bg-white dark:bg-gray-900 rounded-xl p-8 text-center">
             <div className="animate-spin w-8 h-8 border-4 border-primary-500 border-t-transparent rounded-full mx-auto" />
-            <p className="text-sm text-gray-500 mt-3">Recherche de recettes...</p>
+            <p className="text-sm text-gray-500 dark:text-gray-300 mt-3">Recherche de recettes...</p>
           </div>
         ) : error && recipes.length === 0 ? null : recipes.length === 0 ? (
-          <div className="bg-white rounded-xl p-8 text-center">
+          <div className="bg-white dark:bg-gray-900 rounded-xl p-8 text-center">
             <ChefHat size={40} className="mx-auto text-gray-300" />
-            <p className="font-medium text-gray-600 mt-3">Aucune recette trouvée</p>
-            <p className="text-sm text-gray-400 mt-1">
+            <p className="font-medium text-gray-600 dark:text-gray-300 mt-3">Aucune recette trouvée</p>
+            <p className="text-sm text-gray-400 dark:text-gray-400 mt-1">
               Essayez un délai plus long, autorisez davantage d’ingrédients manquants ou ajustez vos préférences.
             </p>
           </div>
         ) : (
           <>
             {recipes.map((recipe) => (
-              <div key={recipe.id} className="bg-white rounded-xl shadow-sm overflow-hidden">
+              <div key={recipe.id} className="bg-white dark:bg-gray-900 rounded-xl shadow-sm overflow-hidden">
                 <div className="p-4">
                   <div className="flex items-start justify-between">
                     <div className="flex-1">
-                      <h3 className="font-bold text-gray-900">{recipe.name}</h3>
+                      <h3 className="font-bold text-gray-900 dark:text-white">{recipe.name}</h3>
                       {recipe.description && (
-                        <p className="text-xs text-gray-500 mt-1">{recipe.description}</p>
+                        <p className="text-xs text-gray-500 dark:text-gray-300 mt-1">{recipe.description}</p>
                       )}
                     </div>
                     {recipe.missing_count > 0 && (
@@ -226,7 +215,7 @@ function SuggestionsContent() {
                       </span>
                     )}
                     {recipe.missing_count === 0 && (
-                      <span className="bg-primary-100 text-primary-700 text-xs px-2 py-1 rounded-full font-medium ml-2 flex-shrink-0">
+                      <span className="bg-primary-100 dark:bg-primary-900/50 text-primary-700 dark:text-primary-200 text-xs px-2 py-1 rounded-full font-medium ml-2 flex-shrink-0">
                         Complet
                       </span>
                     )}
@@ -234,17 +223,17 @@ function SuggestionsContent() {
 
                   {/* Stats */}
                   <div className="flex gap-3 mt-3">
-                    <div className="flex items-center gap-1 text-xs text-gray-500">
+                    <div className="flex items-center gap-1 text-xs text-gray-500 dark:text-gray-300">
                       <Flame size={14} className="text-orange-500" />
                       {Math.round(recipe.calories * recipe.suggested_portions / Math.max(recipe.servings, 1))} kcal · {Math.round(recipe.protein * recipe.suggested_portions / Math.max(recipe.servings, 1))} g de protéines
                     </div>
                     {recipe.prep_time !== null && recipe.cook_time !== null && (
-                      <div className="flex items-center gap-1 text-xs text-gray-500">
+                      <div className="flex items-center gap-1 text-xs text-gray-500 dark:text-gray-300">
                         <Clock size={14} />
                         {recipe.prep_time + recipe.cook_time} min
                       </div>
                     )}
-                    <div className="flex items-center gap-1 text-xs text-gray-500">
+                    <div className="flex items-center gap-1 text-xs text-gray-500 dark:text-gray-300">
                       <Users size={14} />
                       {recipe.suggested_portions.toLocaleString("fr-FR")} portion{recipe.suggested_portions > 1 ? "s" : ""}
                     </div>
@@ -257,11 +246,11 @@ function SuggestionsContent() {
                         <li key={food.id}>{food.name} · {food.quantity.toLocaleString("fr-FR", { maximumFractionDigits: 2 })} {food.unit}</li>
                       ))}
                     </ul>
-                    <p className="whitespace-pre-line text-gray-600">{recipe.instructions || "Préparation à compléter."}</p>
+                    <p className="whitespace-pre-line text-gray-600 dark:text-gray-300">{recipe.instructions || "Préparation à compléter."}</p>
                   </details>
-                  <button disabled={saving} onClick={() => planDinner(recipe)} className="mt-3 rounded-lg bg-primary-600 px-4 py-2 text-sm font-medium text-white">Prévoir pour ce soir</button>
+                  <button onClick={() => setChoice(recipe)} className="mt-3 rounded-lg bg-primary-600 px-4 py-2 text-sm font-medium text-white">Prévoir pour ce soir</button>
                   {(recipe.expiring_ingredient_names?.length ?? 0) > 0 && (
-                    <p className="mt-3 rounded-lg bg-primary-50 p-2 text-xs text-primary-700">
+                    <p className="mt-3 rounded-lg bg-primary-50 dark:bg-primary-900/40 p-2 text-xs text-primary-700 dark:text-primary-200">
                       Utilise des aliments à consommer bientôt : {recipe.expiring_ingredient_names!.join(", ")}
                     </p>
                   )}
@@ -272,12 +261,12 @@ function SuggestionsContent() {
                   )}
                   {/* Missing ingredients */}
                   {recipe.missing_count > 0 && recipe.missing_ingredient_names.length > 0 && (
-                    <div className="mt-3 bg-orange-50 rounded-lg p-2">
+                    <div className="mt-3 bg-orange-50 dark:bg-orange-950/60 rounded-lg p-2">
                       <div className="flex items-center gap-1 mb-1">
                         <AlertTriangle size={12} className="text-orange-500" />
                         <span className="text-xs font-medium text-orange-700">À compléter ou à vérifier pour la quantité proposée</span>
                       </div>
-                      <p className="text-xs text-orange-600">
+                      <p className="text-xs text-orange-600 dark:text-orange-300">
                         {recipe.missing_ingredient_names.join(", ")}
                       </p>
                     </div>
@@ -298,7 +287,7 @@ function SuggestionsContent() {
               ) : (
                 <button
                   onClick={() => { setOffset(0); setRetry(retry + 1); }}
-                  className="flex-1 bg-white text-gray-700 py-3 rounded-xl font-medium border border-gray-200 flex items-center justify-center gap-2"
+                  className="flex-1 bg-white dark:bg-gray-900 text-gray-700 dark:text-gray-200 py-3 rounded-xl font-medium border border-gray-200 dark:border-gray-700 flex items-center justify-center gap-2"
                 >
                   <RefreshCw size={16} />
                   Recharger
@@ -308,6 +297,9 @@ function SuggestionsContent() {
           </>
         )}
       </div>
+      {choice && <RecipeSearchSheet key={choice.id} open today={today}
+        initialRecipe={{id:choice.id,portions:choice.suggested_portions || 1}}
+        onClose={()=>setChoice(undefined)} onPlanned={()=>setRetry(n=>n+1)} />}
     </div>
   );
 }

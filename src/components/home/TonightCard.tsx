@@ -5,7 +5,6 @@ import { useKitchenRevision } from "@/lib/use-kitchen-sync";
 import { useEffect, useState } from "react";
 import Link from "next/link";
 import { Check, Minus, Plus } from "lucide-react";
-import { usePlanRecipe } from "@/lib/use-plan-recipe";
 import { apiUrl } from "@/lib/api";
 import { pantryNotice } from "@/components/MealConsumption";
 import { readAdaptDay, writeAdaptDay } from "@/lib/adapt-day";
@@ -44,14 +43,15 @@ const secondaryButton = "flex h-12 items-center justify-center rounded-full bord
 
 /**
  * Carte « Ce soir » : son action principale suit la soirée.
- * Aucun dîner → suggestion tirée du stock, prévue en un appui ; dîner prévu → « Voir la recette »
+ * Aucun dîner → suggestion tirée du stock, avec choix des convives ; dîner prévu → « Voir la recette »
  * et « J'ai mangé » ; dîner mangé → « Mangé · 1 portion » et « Ajuster ».
  */
-export function TonightCard({ dinner, today, loading, onChanged, onOpenRecipe }: {
+export function TonightCard({ dinner, today, loading, onChanged, onPlan, onOpenRecipe }: {
   dinner: DinnerPlan | null;
   today: string;
   loading: boolean;
   onChanged: () => void;
+  onPlan: (recipe:{id:number;portions:number})=>void;
   onOpenRecipe: (recipeId: number, portions: number) => void;
 }) {
   // Portions consommées affichées tout de suite (mise à jour optimiste), avant la réponse du serveur
@@ -112,20 +112,6 @@ export function TonightCard({ dinner, today, loading, onChanged, onOpenRecipe }:
     }
   };
 
-  const planRecipe = usePlanRecipe();
-  const planSuggestion = async (recipe: Suggestion) => {
-    setBusy(true);
-    setNotice("");
-    try {
-      await planRecipe({ recipe_id: recipe.id, date: today, meal_type: "diner", planned_portions: recipe.suggested_portions || 1 });
-      onChanged();
-    } catch {
-      setNotice("Le dîner n’a pas pu être prévu. Réessayez.");
-    } finally {
-      setBusy(false);
-    }
-  };
-
   if (loading || (!dinner && (suggestion?.day !== today || suggestion.adapt !== adaptOn))) {
     return <div aria-busy="true" aria-label="Chargement du dîner" className="h-[188px] animate-shimmer rounded-card bg-white dark:bg-gray-900" />;
   }
@@ -177,7 +163,7 @@ export function TonightCard({ dinner, today, loading, onChanged, onOpenRecipe }:
         <div className="flex gap-2.5 px-3 pb-3">
           {recipe ? (
             <>
-              <button type="button" disabled={busy} onClick={() => planSuggestion(recipe)} className={primaryButton}>{planLabel}</button>
+              <button type="button" disabled={busy} onClick={() => onPlan({id:recipe.id,portions:recipe.suggested_portions || 1})} className={primaryButton}>{planLabel}</button>
               <Link href="/suggestions-recettes" className={secondaryButton}>Autres idées</Link>
             </>
           ) : (
