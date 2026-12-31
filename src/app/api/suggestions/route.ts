@@ -1,3 +1,4 @@
+import { outOfSeason } from "@/lib/season";
 import { NextRequest, NextResponse } from "next/server";
 import { addDays, format, parseISO } from "date-fns";
 import { isMissing, stockSql, type StockCheck } from "@/lib/recipe-stock";
@@ -90,7 +91,8 @@ export async function GET(request: NextRequest) {
        GROUP BY r.id ORDER BY r.id`,
       [userId, minutes, dinner, ingredientId, today]
     );
-    const filtered = rows.map(({ ingredients: lines, ...recipe }) => {
+    const filtered = rows.filter(row => ingredientId !== null ||
+      !outOfSeason((row.ingredients as StockCheck[]).map(food => food.name), today).length).map(({ ingredients: lines, ...recipe }) => {
       // Seuls les lots utilisables comptent (voir la requête) ; un lot à date dépassée de type inconnu
       // est signalé à part (« date à vérifier »)
       const ingredients = lines as StockCheck[];
