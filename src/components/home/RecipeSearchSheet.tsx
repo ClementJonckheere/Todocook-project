@@ -9,6 +9,9 @@ import { fr } from "date-fns/locale";
 import { apiUrl } from "@/lib/api";
 import { BottomSheet } from "@/components/ui/BottomSheet";
 import Link from "next/link";
+import { PlatePicker } from "@/components/planning/PlatePicker";
+import type { PlannedMeal } from "@/components/planning/MealActionsSheet";
+import { initialPlate, makePlate, readPlate } from "@/lib/plate";
 import { composeDish } from "@/lib/meal-draft";
 import { outOfSeason, weekIdeas } from "@/lib/season";
 import { usePlanChoice } from "@/lib/use-plan-recipe";
@@ -34,13 +37,14 @@ const chip = (on: boolean) =>
     : "border-[1.5px] border-warm-300 bg-white text-ink dark:border-gray-700 dark:bg-gray-900 dark:text-white"}`;
 
 /** Recherche d'une recette puis ajout au planning (jour et repas) dans le même panneau. */
-export function RecipeSearchSheet({ open, today, days: dayOptions, initialDay, onClose, onPlanned }: {
+export function RecipeSearchSheet({ open, today, days: dayOptions, initialDay, replacement, onClose, onPlanned }: {
   open: boolean;
   today: string;
   /** Jours proposés (par défaut : aujourd'hui et les 6 suivants) */
   days?: string[];
   /** Jour présélectionné (par défaut : le premier proposé) */
   initialDay?: string;
+  replacement?: PlannedMeal | FamilyMeal;
   onClose: () => void;
   onPlanned: (message: string, date: string) => void;
 }) {
@@ -68,7 +72,9 @@ export function RecipeSearchSheet({ open, today, days: dayOptions, initialDay, o
   // « Sauce pour pâtes » : un « pour » suivi d'aucun prénom du foyer peut faire partie du plat
   const request = useMemo(() => resolveRequest(parsed, home, index), [parsed, home, index]);
   const recipes = useMemo(() => matchRecipes(index ?? [], request.dish), [index, request.dish]);
-  const draft = useMemo(() => composeDish(request.dish), [request.dish]);
+  const [building, setBuilding] = useState(false);
+  const [plate, setPlate] = useState(initialPlate);
+  const draft = useMemo(() => building ? makePlate(plate) : composeDish(request.dish), [building, plate, request.dish]);
   const proposal = draft && !index?.some(r => r.name === draft.name ||
     r.name.toLocaleLowerCase("fr") === request.dish.toLocaleLowerCase("fr")) ? draft : null;
   const selected = selectedId === 0 && draft ? { id: 0, name: draft.name, foods: draft.ingredients.map(i => i.name) }
@@ -88,12 +94,15 @@ export function RecipeSearchSheet({ open, today, days: dayOptions, initialDay, o
       .catch(() => { if (!controller.signal.aborted) setHome(null); });
     return () => controller.abort();
   }, [open, attempt, roster]);
-  const family = diners !== null && (isFamily(home) || !!request.people || !!request.names || !!request.guests);
+  const retain = replacement && !request.people && !request.names && !request.guests;
+  const family = diners !== null && (retain ? "members" in replacement : (isFamily(home) || !!request.people || !!request.names || !!request.guests));
   const headcount = diners ? diners.members.length + diners.profiles.length + diners.guests : 0;
   const countMismatch = family && !!request.people && headcount !== request.people + (request.guests ?? 0);
-  const solo = !family || (diners!.members.length === 1 && diners!.members[0].id === user?.id && !diners!.profiles.length && diners!.guests === 0);
+  const solo = !family || (!(retain && "members" in replacement) && diners!.members.length === 1 && diners!.members[0].id === user?.id && !diners!.profiles.length && diners!.guests === 0);
   const tooManyGuests = !!request.people && !!home && request.people + (request.guests ?? 0) > home.members.length + home.profiles.length + 50;
-  const ready = !!day && !countMismatch && (family ? totalPortions(diners!) > 0 && totalPortions(diners!) <= 100 : (!!home || personalOnly) && valid);
+  const conflicting = replacement && ((request.date && request.date !== replacement.date) ||
+    (request.slot && request.slot !== replacement.meal_type));
+  const ready = !conflicting && !request.issue && !!day && !countMismatch && (family ? totalPortions(diners!) > 0 && totalPortions(diners!) <= 100 : (!!home || personalOnly) && valid);
   const [summary, setSummary] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
@@ -110,11 +119,13 @@ export function RecipeSearchSheet({ open, today, days: dayOptions, initialDay, o
 
   const slotKey = day + ":" + meal + ":" + refresh;
   const rows = slot?.key === slotKey ? slot.rows : undefined;
-  const matching = rows?.find(row => row.token === target);
-  const replace = !rows ? "" : !rows.length ? "empty" : matching ? matching.token : target === "keep" ? "keep" : "";
+  const matching = replacement?.replace_token
+    ? { token: replacement.replace_token, name: replacement.recipe_name, family: "members" in replacement }
+    : rows?.find(row => row.token === target);
+  const replace = replacement ? replacement.replace_token ?? "" : !rows ? "" : !rows.length ? "empty" : matching ? matching.token : target === "keep" ? "keep" : "";
   const scaled = family && diners ? totalPortions(diners) : valid ? amount : 1;
   useEffect(() => {
-    if (!open || selectedId === null || !day || summary) return;
+    if (replacement || !open || selectedId === null || !day || summary) return;
     const controller = new AbortController();
     const params = new URLSearchParams({ date: day, meal_type: meal });
     fetch(apiUrl("/api/meal-choice?" + params), { signal: withTimeout(controller.signal, 12000) })
@@ -126,10 +137,12 @@ export function RecipeSearchSheet({ open, today, days: dayOptions, initialDay, o
       })
       .catch(() => { if (!controller.signal.aborted) setSlot({ key: slotKey, rows: null }); });
     return () => controller.abort();
-  }, [open, selectedId, day, meal, slotKey, summary]);
+  }, [open, selectedId, day, meal, slotKey, summary, replacement]);
 
   const close = () => {
     if (busy) return;
+    setBuilding(false);
+    setPlate(initialPlate);
     setSelectedId(null);
     setIndex(undefined);
     setQuery("");
@@ -183,29 +196,48 @@ export function RecipeSearchSheet({ open, today, days: dayOptions, initialDay, o
     }
   };
 
-  const initialDays = dayOptions ?? Array.from({ length: 7 }, (_, i) => format(addDays(parseISO(today), i), "yyyy-MM-dd"));
-  const startDay = request.date ?? (initialDay && initialDays.includes(initialDay) ? initialDay : initialDays[0]);
+  const initialDays = useMemo(() => dayOptions ?? Array.from({ length: 7 }, (_, i) => format(addDays(parseISO(today), i), "yyyy-MM-dd")), [dayOptions, today]);
+  const startDay = replacement?.date ?? request.date ?? (initialDay && initialDays.includes(initialDay) ? initialDay : initialDays[0]);
   const days = day && !initialDays.includes(day)
     ? Array.from({ length: 7 }, (_, i) => format(addDays(parseISO(day), i), "yyyy-MM-dd"))
     : initialDays;
-  const ideas = weekIdeas(index ?? [], initialDays.filter(date => date >= today));
+  const ideas = useMemo(() => open && !query && !building && selectedId === null && !summary
+    ? weekIdeas((index ?? []).filter(r => r.id !== replacement?.recipe_id),
+      replacement ? [replacement.date] : initialDays.filter(date => date >= today))
+    : [], [open, query, building, selectedId, summary, index, replacement, initialDays, today]);
   const choose = (recipe: { id: number }, date = startDay) => {
     setSlot(undefined);
     setTarget("");
     setSelectedId(recipe.id);
-    setMeal(request.slot ?? "diner");
-    setDay(date);
-    setPortions("1");
-    setDiners(null);
+    setMeal(replacement?.meal_type ?? request.slot ?? "diner");
+    setDay(replacement?.date ?? date);
+    setPortions(retain && "planned_portions" in replacement ? String(replacement.planned_portions) : "1");
+    const shares = (people: Diners["members"]) => people.map(({ id, portions }) => ({ id, portions }));
+    setDiners(retain && "members" in replacement ? {
+      members: shares(replacement.members), profiles: shares(replacement.profiles), guests: replacement.guests,
+    } : null);
     setError("");
   };
 
   return (
-    <BottomSheet open={open} title={summary ? "Repas ajouté" : selected ? "Ajouter au planning" : "Que voulez-vous manger ?"} onClose={close}>
+    <BottomSheet open={open} title={summary ? "Repas ajouté" : replacement ? "Remplacer le plat" : selected ? "Ajouter au planning" : "Que voulez-vous manger ?"} onClose={close}>
       {summary ? (
         <ShoppingSummary day={day} today={today} message={summary} close={close} />
       ) : !selected ? (
         <div className="flex flex-col gap-3 pb-2">
+          {replacement && <p className="rounded-2xl bg-primary-100 p-3 text-sm dark:bg-primary-900/40">
+            {capitalize(format(parseISO(replacement.date), "EEEE d MMMM", { locale: fr }))} · {MEALS.find(m => m.value === replacement.meal_type)?.label}
+            <strong className="block">{replacement.recipe_name}</strong>
+            {retain && "Convives et portions conservés"}
+          </p>}
+          {conflicting && <p role="alert">Pour changer la date ou le créneau, revenez au planning et choisissez « Ajouter un repas ».</p>}
+          <button type="button" disabled={!!conflicting || !!request.issue} aria-expanded={building} onClick={() => {
+            if (!building) setPlate(readPlate(request.dish.normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase()) ?? initialPlate);
+            setBuilding(!building);
+          }} className="min-h-11 rounded-full border border-primary-500 text-sm font-semibold text-primary-700 dark:text-primary-300">
+            {building ? "Retour à la recherche" : "Composer mon plat"}
+          </button>
+          {building ? <PlatePicker date={startDay} value={plate} update={setPlate} choose={() => choose({ id: 0 })} /> : <>
           <label className="flex h-12 items-center gap-2.5 rounded-full bg-warm-50 px-4 dark:bg-gray-800">
             <Search size={18} className="text-muted" aria-hidden="true" />
             <span className="sr-only">Repas, recette ou ingrédient</span>
@@ -219,13 +251,13 @@ export function RecipeSearchSheet({ open, today, days: dayOptions, initialDay, o
               className="flex-1 bg-transparent text-base text-ink outline-none placeholder:text-muted dark:text-white"
             />
           </label>
-          {!query && <div className="px-1 text-sm text-muted dark:text-gray-400">
+          {!replacement && !query && <div className="px-1 text-sm text-muted dark:text-gray-400">
             <p>Écrivez une phrase ou cherchez simplement une recette.</p>
             <button type="button" className="mt-2 text-left font-semibold text-primary-700 underline dark:text-primary-300"
               onClick={() => setQuery("Saumon demain midi pour quatre personnes")}>Saumon demain midi pour quatre personnes</button>
           </div>}
           {!query && !!ideas.length && <section className="rounded-2xl bg-primary-50 p-3 dark:bg-primary-900/30">
-            <h3 className="font-semibold">Idées de saison pour la semaine</h3>
+            <h3 className="font-semibold">{replacement ? "Suggestion de saison" : "Idées de saison pour la semaine"}</h3>
             <p className="text-xs">France métropolitaine · touchez un plat pour choisir les convives.</p>
             {ideas.map(({ date, recipe }) => <button key={date} type="button" onClick={() => choose(recipe, date)}
               className="flex min-h-11 w-full items-center gap-2 border-b border-primary-200 py-2 text-left text-sm last:border-0">
@@ -235,7 +267,7 @@ export function RecipeSearchSheet({ open, today, days: dayOptions, initialDay, o
           {request.issue ? <p role="alert" className="p-2 text-sm text-accent-700">{request.issue}</p> :
             interpreted && <p role="status" className="rounded-xl bg-primary-100 p-3 text-sm dark:bg-primary-900/40">
               {[capitalize(request.dish), format(parseISO(startDay), "EEEE d MMMM", { locale: fr }),
-                MEALS.find(m => m.value === (request.slot ?? "diner"))?.label,
+                MEALS.find(m => m.value === (replacement?.meal_type ?? request.slot ?? "diner"))?.label,
                 request.people && `${request.people} pers.`, request.names?.join(" et "),
                 request.guests && `+ ${request.guests} invité(s)`].filter(Boolean).join(" · ")}
             </p>}
@@ -280,13 +312,16 @@ export function RecipeSearchSheet({ open, today, days: dayOptions, initialDay, o
           {!request.issue && !!request.dish && recipes.length > 0 && (
             <Link href="/creation-recette" className="py-3 text-sm font-semibold underline">Créer une autre recette</Link>
           )}
+          </>}
         </div>
       ) : (
         <div className="flex flex-col gap-4 pb-2">
           <div className="rounded-2xl bg-primary-100 p-3 dark:bg-primary-900/40">
+            {replacement && <p className="text-sm">À la place de « {replacement.recipe_name} »</p>}
             <p className="font-semibold">{selected.name}</p>
             <p className="text-sm">{day && format(parseISO(day), "EEEE d MMMM yyyy", { locale: fr })} · {MEALS.find(m => m.value === meal)?.label}</p>
           </div>
+          {!replacement && <>
           <div className="flex flex-col gap-2">
             <label className="flex items-center justify-between gap-2 text-sm font-semibold">Jour
               <input aria-label="Date du repas" type="date" disabled={busy} className="min-w-0 rounded-lg border bg-transparent p-2" value={day} onChange={e => setDay(e.target.value)} />
@@ -309,6 +344,7 @@ export function RecipeSearchSheet({ open, today, days: dayOptions, initialDay, o
               ))}
             </div>
           </div>
+          </>}
           {outside.length > 0 && <p role="status" className="rounded-xl bg-amber-100 p-3 text-sm text-amber-950">
             Hors saison à cette date en France métropolitaine · {outside.join(", ")}. Vous pouvez conserver ce choix ou changer de plat.
           </p>}
@@ -348,7 +384,7 @@ export function RecipeSearchSheet({ open, today, days: dayOptions, initialDay, o
               {!valid && <p role="alert">Indiquez une quantité supérieure à 0 et jusqu’à 100 portions, par exemple 1,5.</p>}
             </>
           )}
-          {day && (rows === undefined ? <p role="status">Vérification du planning…</p> : rows === null ?
+          {!replacement && day && (rows === undefined ? <p role="status">Vérification du planning…</p> : rows === null ?
             <p role="alert">Planning indisponible. <button className="underline" onClick={() => setRefresh(n => n + 1)}>Réessayer</button></p>
             : rows.length > 0 && <fieldset disabled={busy} className="rounded-2xl border p-3 text-sm">
               <legend className="font-bold">Un repas est déjà prévu</legend>
@@ -362,6 +398,7 @@ export function RecipeSearchSheet({ open, today, days: dayOptions, initialDay, o
               </label>
               {matching?.family && <p>Les convives du plat remplacé seront remplacés par votre sélection ci-dessus.</p>}
             </fieldset>)}
+          {conflicting && <p role="alert">La date ou le créneau demandé ne correspond pas au repas à remplacer. Revenez à la recherche pour le corriger.</p>}
           {error && <p role="alert" className="text-sm text-accent-700">{error}</p>}
           <div className="flex gap-2.5">
             <button type="button" disabled={busy || !ready || !replace} onClick={plan} className="h-12 flex-1 rounded-full bg-primary-500 text-[15px] font-semibold text-white disabled:opacity-60">

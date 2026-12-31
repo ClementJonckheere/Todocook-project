@@ -6,6 +6,7 @@ import type { PrepStorage } from "@/lib/meal-prep";
 import { BottomSheet } from "@/components/ui/BottomSheet";
 
 export interface PlannedMeal {
+  replace_token?: string;
   id: number;
   recipe_id: number;
   recipe_name: string;
@@ -22,10 +23,11 @@ export interface PlannedMeal {
  * Options d'un repas planifié : voir la recette, corriger les portions réellement mangées
  * (0 = pas mangé), retirer du planning tant qu'il n'a pas été mangé.
  */
-export function MealActionsSheet({ meal, canEat, onClose, onOpenRecipe, onSavePortions, onRemove, onCookMore }: {
+export function MealActionsSheet({ meal, canEat, onClose, onReplace, onOpenRecipe, onSavePortions, onRemove, onCookMore }: {
   meal: PlannedMeal | null;
   canEat: boolean;
   onClose: () => void;
+  onReplace: (meal: PlannedMeal) => void;
   onOpenRecipe: (meal: PlannedMeal) => void;
   onSavePortions: (meal: PlannedMeal, portions: number) => void;
   onRemove: (meal: PlannedMeal) => void;
@@ -47,6 +49,11 @@ export function MealActionsSheet({ meal, canEat, onClose, onOpenRecipe, onSavePo
     <BottomSheet open={meal !== null} title={meal?.recipe_name ?? "Repas"} onClose={onClose}>
       {meal && (
         <div className="flex flex-col gap-3 pb-2 text-ink dark:text-white">
+          {meal.replace_token && !meal.prep_id && !meal.consumed_portions && (
+            <button type="button" onClick={() => onReplace(meal)} className="min-h-12 rounded-full border border-primary-500 font-semibold text-primary-700 dark:text-primary-300">
+              Remplacer ce plat
+            </button>
+          )}
           <button
             type="button"
             onClick={() => onOpenRecipe(meal)}

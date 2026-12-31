@@ -1,3 +1,4 @@
+import { makePlate, readPlate } from "./plate";
 // Composition locale et déterministe. Seul le nom du plat retenu est envoyé,
 // jamais la phrase originale ou les prénoms saisis.
 export type DraftLine = { name: string; quantity: number; unit: string };
@@ -11,6 +12,8 @@ const vegetables = [
 export function composeDish(dish: string): Draft | null {
   const text = dish.toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g, "");
   if (/\b(sans|sauf|allergie|ni|pas|vegetarien|vegan)\b/.test(text)) return null;
+  const plate = readPlate(text);
+  if (plate && (dish.includes(" · ") || !/\bcurry\b/.test(text) || !/\briz\b/.test(text))) return makePlate(plate);
   const veg = vegetables.filter(([token]) => new RegExp("\\b" + token.replace("pomme ", "pommes? ") + "s?\\b").test(text)).map(([,name]) => name);
   const title = veg.map(name => name.toLowerCase()).join(" et ");
   const oil = line("Huile d'olive", 5, "ml");

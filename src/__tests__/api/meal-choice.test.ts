@@ -33,6 +33,12 @@ describeDb("Remplacement ciblé", () => {
     const list = (await call(courses.GET, "/x", { token, query: { startDate: slot.date, endDate: slot.date, today: slot.date } })).body;
     expect(list).toContainEqual(expect.objectContaining({ to_buy: 560 }));
     expect(list).toContainEqual(expect.objectContaining({ to_buy: 300 }));
+    const first = (await read())[0];
+    const again = await send({ ...meal, replace: first.token, request_id: randomUUID() });
+    expect(again.status).toBe(201);
+    expect(again.body.replace_token).toBe((await read())[0].token);
+    const copies = await query("SELECT id FROM recipes WHERE created_by=$1 AND name=$2", [a.id, meal.draft]);
+    expect(copies.rows).toHaveLength(1);
     const current = (await read())[0];
     const race = await Promise.all([1, 2].map(() => send({ ...old, replace: current.token, request_id: randomUUID() })));
     expect(race.map(r => r.status).sort()).toEqual([201, 409]);
