@@ -27,7 +27,7 @@ export default function ScannerPage() {
   const router = useRouter();
   const today = useToday();
   // Origine : /scanner?from=journal&date=AAAA-MM-JJ (lue après l'affichage, absente du rendu serveur)
-  const [origin, setOrigin] = useState<{ target: ScanTarget; day: string | null }>({ target: "stock", day: null });
+  const [origin, setOrigin] = useState<{ target: ScanTarget; day: string | null; back?:string }>({ target: "stock", day: null });
   const [camera, setCamera] = useState<CameraState>("off");
   const [manual, setManual] = useState("");
   const [lookup, setLookup] = useState<{ state: "idle" | "searching" | "error"; message: string }>({ state: "idle", message: "" });
@@ -41,7 +41,9 @@ export default function ScannerPage() {
     const timer = setTimeout(() => {
       const params = new URLSearchParams(window.location.search);
       const day = params.get("date");
-      setOrigin({ target: params.get("from") === "journal" ? "journal" : "stock", day: journalDate(day) ? day : null });
+      const from=params.get("from");
+      const back=from==="stock" ? "/garde-manger" : from==="courses" ? "/liste-courses" : "/dashboard";
+      setOrigin({ back, target: params.get("from") === "journal" ? "journal" : "stock", day: journalDate(day) ? day : null });
     }, 0);
     return () => clearTimeout(timer);
   }, []);
@@ -116,7 +118,7 @@ export default function ScannerPage() {
     closeSheet();
   };
 
-  const closeHref = origin.target === "journal" ? `/journal-alimentaire?date=${journalDay}` : "/dashboard";
+  const closeHref = origin.target === "journal" ? `/journal-alimentaire?date=${journalDay}` : origin.back ?? "/dashboard";
 
   return (
     <div className="min-h-screen bg-[#0E1411] px-5 pb-8 pt-12 text-white">

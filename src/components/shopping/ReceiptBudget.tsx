@@ -1,6 +1,7 @@
 "use client";
 import { useEffect, useMemo, useState } from "react";
 import { format, parseISO, startOfWeek } from "date-fns";
+import { useKitchenRevision } from "@/lib/use-kitchen-sync";
 import { useToday } from "@/lib/use-today";
 import { dateHistory } from "@/lib/date-history";
 import { ReceiptStock } from "./ReceiptStock";
@@ -16,6 +17,7 @@ const date = (d: string) => d.split("-").reverse().join("/");
 
 function Review({bill, catalog, write, busy, edit, links}: {edit?: {id:number;revision:number}; bill: Bill;
   catalog: Map<number,Ingredient>; write:Write; busy:boolean; links?:ReturnType<typeof receiptLinks>}) {
+  const [expanded,setExpanded] = useState<Record<number,boolean>>({});
   const [edits,setEdits] = useState<Record<number,Entry>>({});
   const guesses = bill.lines.map((l,i)=>links && !edits[i] ? suggestion(bill.shop,l,links,catalog) : undefined);
   const lines = bill.lines.map((l,i)=>{
@@ -32,13 +34,16 @@ function Review({bill, catalog, write, busy, edit, links}: {edit?: {id:number;re
     {lines.map((l,i) => <div key={i} className="flex items-start gap-2 border-t pt-2">
       <input type="checkbox" className="mt-1 size-5 shrink-0" checked={l.food} aria-label={"Alimentaire · "+l.label}
         onChange={e => change(i,unlinked(l,e.target.checked))}/>
-      <details className="min-w-0 flex-1 text-sm">
+      <details className="min-w-0 flex-1 text-sm" onToggle={e=>{
+        const open=e.currentTarget.open;
+        setExpanded(old=>({...old,[i]:open}));
+      }}>
         <summary className="cursor-pointer py-1"><span className="float-right ml-1 font-semibold">{euros(l.cents)}</span>
           {l.label}{l.count>1 && <span className="block">{l.count} × {euros(l.cents/l.count)}</span>}
           {l.ingredient && <span className="block text-primary-700 dark:text-primary-300">{guesses[i]?.automatic && "Proposition du foyer · "}{catalog.get(l.ingredient)?.name} · {l.amount || "?"} {l.unit}</span>}
           {guesses[i] && !l.ingredient && <span className="block">Suggestion du foyer · {guesses[i]?.item.name} · quantité à vérifier</span>}
         </summary>
-        {l.food && <div className="space-y-2 py-2">
+        {expanded[i] && l.food && <div className="space-y-2 py-2">
           {guesses[i] && !l.ingredient && <button type="button" className="min-h-11 underline" onClick={()=>{
             const g = guesses[i]!;
             change(i,{...l,ingredient:g.item.id,unit:g.item.unit,amount:g.amount});
@@ -83,22 +88,27 @@ export function ReceiptBudget({text}: {text:string}) {
   const [error,setError] = useState("");
   const [search,setSearch] = useState("");
   const [refresh,setRefresh] = useState(0);
+  const [viewed,setViewed] = useState<Record<number,boolean>>({});
+  const [draft,setDraft] = useState<{value:string;base:number|null}>();
+  const live = useKitchenRevision("shopping home",busy || !!editing);
   const parsed = useMemo(()=>parseBills(text),[text]);
   const url = apiUrl("/api/budget");
   useEffect(()=>{
+    if (busy) return;
     const controller = new AbortController();
-    fetch(url,{signal:controller.signal}).then(r=>r.ok?r.json():Promise.reject()).then(setData)
+    fetch(url,{signal:controller.signal,cache:"no-store"}).then(r=>r.ok?r.json():Promise.reject())
+      .then(value=>{if(!controller.signal.aborted) setData(value);})
       .catch(()=>{if(!controller.signal.aborted) setError("Budget indisponible.");});
     return ()=>controller.abort();
-  },[url,refresh]);
-  const hasText = !!text || !!editing || !!data?.bills.length;
+  },[url,refresh,live,busy]);
+  const hasText = !!text || !!editing || Object.values(viewed).some(Boolean);
   useEffect(()=>{
-    if (!hasText) return;
+    if (!hasText || ingredients.length) return;
     const controller = new AbortController();
-    fetch(apiUrl("/api/ingredients"),{signal:controller.signal}).then(r=>r.ok?r.json():Promise.reject()).then(setCatalog)
+    fetch(apiUrl("/api/ingredients?view=picker"),{signal:controller.signal}).then(r=>r.ok?r.json():Promise.reject()).then(setCatalog)
       .catch(()=>{if(!controller.signal.aborted) setError("Catalogue indisponible. Rechargez la page.");});
     return ()=>controller.abort();
-  },[hasText]);
+  },[hasText,refresh,ingredients.length]);
   const write: Write = async payload => {
     if (!data || busy) return;
     setBusy(true);setError("");
@@ -110,10 +120,8 @@ export function ReceiptBudget({text}: {text:string}) {
         const id = payload.id;
         setSynced(old=>({...old,[id]:week}));
       }
-      const next = await fetch(url);
-      if(!next.ok) throw Error();
-      setData(await next.json());
-      setEditing(undefined);
+      if (r.ok && "action" in payload && payload.action==="limit") setDraft(undefined);
+      if (r.ok || r.status===409) setEditing(undefined);
     } catch { setError("Résultat non confirmé. Actualisez le budget."); }
     finally {setBusy(false);}
   };
@@ -127,7 +135,7 @@ export function ReceiptBudget({text}: {text:string}) {
   const known = new Map(data.bills.map(b=>[billKey(b),b]));
   const stock = (b:Budget["bills"][number])=><ReceiptStock today={today} dates={dates} key={b.id+"-"+b.revision} bill={b} previous={data.previous}
     synced={synced[b.id]} catalog={catalog} busy={busy} write={write}/>;
-  const history = data.bills.flatMap(b=>b.lines.map(l=>({...l,shop:b.shop,day:b.day})))
+  const history = !search.trim() ? [] : data.bills.flatMap(b=>b.lines.map(l=>({...l,shop:b.shop,day:b.day})))
     .filter(l=>search.trim() && plain(l.label+" "+l.shop).includes(plain(search.trim())));
   return <section className="space-y-4">
     {problem}
@@ -144,12 +152,16 @@ export function ReceiptBudget({text}: {text:string}) {
         e.preventDefault();
         const raw=String(new FormData(e.currentTarget).get("limit")).trim().replace(",",".");
         if(raw && !/^\d+([.]\d{1,2})?$/.test(raw)) return setError("Budget invalide.");
-        void write({action:"limit",limit:raw?Math.round(Number(raw)*100):null});
+        void write({action:"limit",previous:draft ? draft.base : data.limit,limit:raw?Math.round(Number(raw)*100):null});
       }}>
         <label>Objectif hebdomadaire (€)
-          <input className={field} name="limit" inputMode="decimal" placeholder="Sans limite" defaultValue={data.limit ? data.limit/100 : ""}/>
+          <input className={field} name="limit" inputMode="decimal" placeholder="Sans limite" value={draft?.value ?? (data.limit ? data.limit/100 : "")}
+            onChange={e=>setDraft({value:e.target.value,base:draft ? draft.base : data.limit})}/>
         </label>
-        <button disabled={busy} className={button}>Enregistrer le budget</button>
+        {draft && draft.base!==data.limit && <p role="alert">Budget du foyer modifié · {data.limit ? euros(data.limit) : "sans limite"}.
+          <button type="button" className="ml-1 underline" onClick={()=>setDraft(undefined)}>Reprendre ce montant</button>
+        </p>}
+        <button disabled={busy || (!!draft && draft.base!==data.limit)} className={button}>Enregistrer le budget</button>
       </form>
       {data.bills.length>0 && <>
         <p>Tickets affichés · {euros(data.bills.reduce((sum,b)=>sum+b.total,0))} dont {euros(data.bills.reduce((sum,b)=>sum+foodTotal(b),0))} alimentaires</p>
@@ -159,8 +171,13 @@ export function ReceiptBudget({text}: {text:string}) {
         </details>
         <input className={field} type="search" placeholder="Produit ou magasin" aria-label="Historique des prix" value={search} onChange={e=>setSearch(e.target.value)}/>
         {search.trim() ? history.length ? history.map((l,i)=><p key={i} className="text-sm">{date(l.day)} · {l.shop} · {l.label} · {euros(l.cents/l.count)} par article</p>) : <p>Aucun résultat.</p> :
-          data.bills.map(b=><details key={b.id} className="border-t py-2 text-sm">
+          data.bills.map(b=><details key={b.id} className="border-t py-2 text-sm" onToggle={e=>{
+            const open=e.currentTarget.open;
+            setViewed(old=>({...old,[b.id]:open}));
+            if (!open && editing===b.id) setEditing(undefined);
+          }}>
             <summary>{date(b.day)} · {b.shop} · {euros(b.total)}</summary>
+            {viewed[b.id] && <>
             {editing !== b.id && stock(b)}
             {editing === b.id && !!b.stored_lines.length && <p>Corrigez les quantités déjà rangées directement dans le garde-manger.</p>}
             {editing === b.id ? <Review key={b.revision} bill={b} edit={{id:b.id,revision:b.revision}} catalog={catalog} write={write} busy={busy}/> :
@@ -168,7 +185,8 @@ export function ReceiptBudget({text}: {text:string}) {
             <button type="button" disabled={busy} className="block py-3 font-semibold" onClick={()=>setEditing(editing===b.id?undefined:b.id)}>
               {editing===b.id?"Annuler":"Modifier les associations et catégories"}
             </button>
-            <button type="button" disabled={busy} className="py-3 text-red-600" onClick={()=>{if(confirm("Supprimer ce ticket et ses prix pour tout le foyer ? Les stocks resteront inchangés. Un nouvel import permettra un nouveau rangement.")) void write({action:"remove",id:b.id});}}>Supprimer le ticket</button>
+            <button type="button" disabled={busy} className="py-3 text-red-600" onClick={()=>{if(confirm("Supprimer ce ticket et ses prix pour tout le foyer ? Les stocks resteront inchangés. Un nouvel import permettra un nouveau rangement.")) void write({action:"remove",id:b.id,revision:b.revision});}}>Supprimer le ticket</button>
+            </>}
           </details>)}
         {data.bills.length===200 && <p>Les 200 derniers tickets sont affichés.</p>}
       </>}

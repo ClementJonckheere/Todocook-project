@@ -48,7 +48,7 @@ export function Recurring({week,revision,refresh}:{week:string;revision:number;r
   useEffect(()=>{
     if (!choose || catalog) return;
     const controller=new AbortController();
-    fetch(apiUrl("/api/ingredients"),{signal:controller.signal})
+    fetch(apiUrl("/api/ingredients?view=picker"),{signal:controller.signal})
       .then(r=>r.ok?r.json():Promise.reject()).then(setCatalog)
       .catch(()=>{if(!controller.signal.aborted) setError("Catalogue indisponible.");});
     return ()=>controller.abort();

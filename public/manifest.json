@@ -66,6 +66,8 @@
     }
   ],
   "shortcuts": [
+    { "name": "Liste de courses", "short_name": "Courses", "url": "/liste-courses" },
+    { "name": "Importer un ticket", "short_name": "Ticket", "url": "/tickets" },
     {
       "name": "Scanner",
       "short_name": "Scanner",

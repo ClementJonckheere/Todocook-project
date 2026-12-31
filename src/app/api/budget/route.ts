@@ -39,8 +39,8 @@ const schema = z.discriminatedUnion("action", [
   z.object({action:z.literal("store"),week:shoppingExtrasQuerySchema.shape.week.optional(),home:id,id,revision:id,items:z.array(stockLine).min(1).max(500)}).strict(),
   z.object({action:z.literal("edit"),home:id,id,revision:id,bill}).strict(),
   z.object({action:z.literal("add"),home:id,bill}).strict(),
-  z.object({action:z.literal("remove"),home:id,id}).strict(),
-  z.object({action:z.literal("limit"),home:id,limit:price.nullable()}).strict(),
+  z.object({action:z.literal("remove"),home:id,id,revision:id.optional()}).strict(),
+  z.object({action:z.literal("limit"),home:id,limit:price.nullable(),previous:price.nullable().optional()}).strict(),
 ]);
 
 export async function GET(request: Request) {
@@ -121,10 +121,13 @@ export async function POST(request: Request) {
       })) throw new FamilyRefusal(400,"Les lignes d’origine du ticket doivent être conservées.");
     }
     if (data.action === "limit") {
-      await client.query("UPDATE households SET weekly_budget_cents=$1 WHERE id=$2",[data.limit,data.home]);
+      const changed = await client.query(
+        "UPDATE households SET weekly_budget_cents=$1 WHERE id=$2 AND ($3::boolean OR weekly_budget_cents IS NOT DISTINCT FROM $4::integer)",
+        [data.limit,data.home,data.previous===undefined,data.previous ?? null]);
+      if (!changed.rowCount) throw new FamilyRefusal(409,"Le budget a changé dans le foyer. Vérifiez le nouveau montant.");
     } else if (data.action === "remove") {
-      const removed = await client.query("DELETE FROM grocery_receipts WHERE id=$1 AND household_id=$2",[data.id,data.home]);
-      if (!removed.rowCount) throw new FamilyRefusal(404,"Ticket introuvable.");
+      const removed = await client.query("DELETE FROM grocery_receipts WHERE id=$1 AND household_id=$2 AND ($3::integer IS NULL OR revision=$3)",[data.id,data.home,data.revision ?? null]);
+      if (!removed.rowCount) throw new FamilyRefusal(data.revision ? 409 : 404,"Ticket modifié ou supprimé. Actualisez le budget.");
     } else {
       const b = data.bill;
       const links = b.lines.filter(l => l.ingredient);

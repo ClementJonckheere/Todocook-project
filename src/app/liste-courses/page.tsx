@@ -3,10 +3,10 @@
 import { useKitchenRevision } from "@/lib/use-kitchen-sync";
 
 import { Suspense, useState, useEffect } from "react";
-import Link from "next/link";
-import { useRouter, useSearchParams } from "next/navigation";
+import { PurchaseLinks } from "@/components/shopping/PurchaseLinks";
+import { useSearchParams } from "next/navigation";
 import {
-  ArrowLeft, ShoppingCart, Check, ChevronLeft, ChevronRight, CloudOff, PackageCheck, Pencil, Plus, X,
+  ShoppingCart, Check, ChevronLeft, ChevronRight, CloudOff, PackageCheck, Pencil, Plus, X,
 } from "lucide-react";
 import { isMatch, format, addDays, startOfWeek, addWeeks, subWeeks, parseISO } from "date-fns";
 import { fr } from "date-fns/locale";
@@ -55,7 +55,6 @@ function Courses() {
 }
 
 function WeeklyList({ initialDay }: { initialDay: string | null }) {
-  const router = useRouter();
   const today = useToday();
   const [currentWeek, setCurrentWeek] = useState(() => startOfWeek(initialDay ? parseISO(initialDay) : new Date(), { weekStartsOn: 1 }));
   // Liste rattachée à la semaine qu'elle concerne : « chargement » tant que la semaine affichée n'est pas reçue.
@@ -301,15 +300,12 @@ function WeeklyList({ initialDay }: { initialDay: string | null }) {
   const checkedCount = items.filter((item) => isItemChecked(item, checks)).length + extras.filter((extra) => extra.checked).length;
 
   return (
-    <div className="min-h-screen bg-gray-50 dark:bg-gray-900 pb-24">
+    <div className="min-h-screen bg-warm-50 dark:bg-gray-950 pb-8">
       {/* Header */}
-      <div className="bg-white dark:bg-gray-800 px-4 pt-12 pb-4 shadow-sm">
+      <div className="px-5 pt-12 pb-1">
         <div className="flex items-center gap-3 mb-3">
-          <button onClick={() => router.back()} className="text-gray-600 dark:text-gray-300">
-            <ArrowLeft size={22} />
-          </button>
           <div className="flex-1">
-            <h1 className="text-xl font-bold text-gray-900 dark:text-white">Liste de courses</h1>
+            <h1 className="font-display text-[28px] font-bold leading-tight tracking-tight text-ink dark:text-white">Courses</h1>
             <p className="text-sm text-gray-500 dark:text-gray-400">
               {loading ? "…" : failed ? "Liste indisponible" : `${checkedCount}/${totalItems} article${totalItems > 1 ? "s" : ""}${readOnly ? " · hors connexion" : ""}`}
             </p>
@@ -322,7 +318,7 @@ function WeeklyList({ initialDay }: { initialDay: string | null }) {
           )}
         </div>
 
-        <Link href="/tickets" className="mb-3 inline-block py-1 text-sm font-semibold text-primary-600 underline dark:text-primary-200">Importer un ticket de caisse</Link>
+        <PurchaseLinks from="courses"/>
         {/* Week navigation */}
         <div className="flex items-center justify-between">
           <button

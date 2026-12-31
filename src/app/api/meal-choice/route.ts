@@ -16,12 +16,19 @@ export const dynamic = "force-dynamic";
 // des convives entre l'aperçu et le clic, même si la recette n'a pas changé.
 async function slot(db: Pick<PoolClient, "query">, user: number, date: string, type: string) {
   const { rows } = await db.query<{ id: number; family: boolean; name: string; token: string }>(
-    `SELECT m.id, false AS family, r.name, 'personal:' || m.id || ':' || m.xmin::text AS token
+    `SELECT m.id, false AS family, r.name, 'personal:' || m.id || ':' || m.xmin::text AS token,
+       json_build_object('members',json_build_array(json_build_object('id',m.user_id,'portions',m.planned_portions)),
+          'profiles','[]'::json,'guests',0) AS diners
      FROM meal_plans m JOIN recipes r ON r.id=m.recipe_id
      WHERE m.user_id=$1 AND m.date=$2 AND m.meal_type=$3 AND m.household_id=home_of($1)
        AND m.family_meal_id IS NULL AND m.consumed_portions=0 AND m.prep_id IS NULL
      UNION ALL
-     SELECT f.id, true, r.name, 'family:' || f.id || ':' || f.xmin::text
+     SELECT f.id, true, r.name, 'family:' || f.id || ':' || f.xmin::text,
+       json_build_object('guests',f.guests,
+         'members',COALESCE((SELECT json_agg(json_build_object('id',mp.user_id,'portions',mp.planned_portions) ORDER BY mp.user_id)
+           FROM meal_plans mp WHERE mp.family_meal_id=f.id),'[]'::json),
+         'profiles',COALESCE((SELECT json_agg(json_build_object('id',fp.profile_id,'portions',fp.portions) ORDER BY fp.profile_id)
+           FROM family_meal_profiles fp WHERE fp.family_meal_id=f.id),'[]'::json))
      FROM family_meals f JOIN recipes r ON r.id=f.recipe_id
      WHERE f.household_id=home_of($1) AND f.date=$2 AND f.meal_type=$3 AND f.prep_id IS NULL
        AND NOT EXISTS (SELECT 1 FROM meal_plans m WHERE m.family_meal_id=f.id AND m.consumed_portions>0)

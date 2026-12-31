@@ -16,6 +16,7 @@ describeDb("Remplacement ciblé", () => {
     expect((await send({ ...old, request_id: randomUUID() })).status).toBe(201);
     expect((await send({ ...old, meal_type: "dejeuner", request_id: randomUUID() })).status).toBe(201);
     const previous = await read();
+    expect(previous[0].diners).toEqual({members:[{id:a.id,portions:1}],profiles:[],guests:0});
     const replace = previous[0].token;
     expect((await send({ ...old, replace, request_id: randomUUID(), recipe_id: 2147483647 })).status).toBe(404);
     expect(await read()).toEqual(previous);
@@ -34,6 +35,7 @@ describeDb("Remplacement ciblé", () => {
     expect(list).toContainEqual(expect.objectContaining({ to_buy: 560 }));
     expect(list).toContainEqual(expect.objectContaining({ to_buy: 300 }));
     const first = (await read())[0];
+    expect(first.diners).toEqual({members:meal.members,profiles:[],guests:3});
     const again = await send({ ...meal, replace: first.token, request_id: randomUUID() });
     expect(again.status).toBe(201);
     expect(again.body.replace_token).toBe((await read())[0].token);
