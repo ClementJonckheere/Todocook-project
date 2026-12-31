@@ -1,3 +1,4 @@
+import { householdPrices } from "@/lib/budget-prices";
 import { packSize } from "@/lib/purchase";
 import { plannedNeeds } from "@/lib/planned-needs";
 import { NextRequest, NextResponse } from "next/server";
@@ -92,8 +93,10 @@ export async function GET(request: NextRequest) {
       }
     }
     const round = (value: number) => Math.round(value * 100) / 100;
+    const { prices } = await householdPrices(userId);
     const shoppingList = Array.from(items.values(), (item) => ({
       ...item,
+      unit_price: prices[item.id + ":" + item.unit],
       total_needed: round(item.total_needed),
       in_pantry: round(item.in_pantry),
       to_buy: round(Math.max(0, item.total_needed - item.in_pantry)),

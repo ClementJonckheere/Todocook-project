@@ -1,0 +1,83 @@
+import { NextResponse } from "next/server";
+import { z } from "zod";
+import { getAuthUser, UNAUTHENTICATED_RESPONSE } from "@/lib/auth";
+import { parseJsonBody } from "@/lib/api-validation";
+import { query } from "@/lib/db";
+import { familyTransaction } from "@/lib/family-route";
+import { FamilyRefusal } from "@/lib/family-meals-server";
+import { lockKitchen } from "@/lib/kitchen";
+import { isoDate } from "@/lib/schemas";
+import { balanced } from "@/lib/receipt-budget";
+
+export const dynamic = "force-dynamic";
+const id = z.number().int().positive().max(2147483647);
+const price = z.number().int().positive().max(10000000);
+const label = z.string().trim().min(1).max(100).refine(v => !/[\r\n]|\d{8}|carte bancaire|waao|numéro de carte|iban|sans contact/i.test(v));
+const line = z.object({
+  label, food: z.boolean(), count: z.number().int().min(1).max(999), cents: price,
+  ingredient: id.optional(), amount: z.number().positive().max(1000000).optional(), unit: z.string().min(1).max(20).optional(),
+}).strict().refine(l => l.ingredient ? l.food && !!l.amount && !!l.unit : !l.amount && !l.unit);
+const bill = z.object({
+  shop: label.transform(s => s.toUpperCase().replace(/\s+/g," ")), day: isoDate,
+  time: z.string().regex(/^(?:[01]\d|2[0-3]):[0-5]\d:[0-5]\d$/), total: price,
+  articles: z.number().int().positive().max(10000), lines: z.array(line).min(1).max(500),
+}).strict().refine(balanced, "Le total ou le nombre d’articles ne correspond pas.");
+const schema = z.discriminatedUnion("action", [
+  z.object({action:z.literal("edit"),home:id,id,revision:id,bill}).strict(),
+  z.object({action:z.literal("add"),home:id,bill}).strict(),
+  z.object({action:z.literal("remove"),home:id,id}).strict(),
+  z.object({action:z.literal("limit"),home:id,limit:price.nullable()}).strict(),
+]);
+
+export async function GET(request: Request) {
+  const user = await getAuthUser(request);
+  if (!user) return NextResponse.json(UNAUTHENTICATED_RESPONSE,{status:401});
+  const result = await query(
+    `SELECT h.id AS home, h.weekly_budget_cents AS "limit",
+      COALESCE((SELECT json_agg(b ORDER BY b.day DESC,b.time DESC) FROM
+        (SELECT id,revision,shop,day,purchased_at AS time,total,articles,lines FROM grocery_receipts
+          WHERE household_id=h.id ORDER BY day DESC,purchased_at DESC LIMIT 200) b),'[]') AS bills
+      FROM households h WHERE h.id=home_of($1)`,[user.id]);
+  return NextResponse.json(result.rows[0],{headers:{"Cache-Control":"private, no-store"}});
+}
+
+export async function POST(request: Request) {
+  const user = await getAuthUser(request);
+  if (!user) return NextResponse.json(UNAUTHENTICATED_RESPONSE,{status:401});
+  const parsed = await parseJsonBody(request,schema);
+  if (parsed.response) return parsed.response;
+  const data = parsed.data;
+  return familyTransaction("budget",async client => {
+    await lockKitchen(client,user.id);
+    if ((await client.query("SELECT home_of($1) AS id",[user.id])).rows[0].id !== data.home)
+      throw new FamilyRefusal(409,"Votre foyer a changé. Actualisez la page.");
+    if (data.action === "limit") {
+      await client.query("UPDATE households SET weekly_budget_cents=$1 WHERE id=$2",[data.limit,data.home]);
+    } else if (data.action === "remove") {
+      const removed = await client.query("DELETE FROM grocery_receipts WHERE id=$1 AND household_id=$2",[data.id,data.home]);
+      if (!removed.rowCount) throw new FamilyRefusal(404,"Ticket introuvable.");
+    } else {
+      const b = data.bill;
+      const links = b.lines.filter(l => l.ingredient);
+      if (links.length) {
+        const ingredients = await client.query("SELECT id,unit FROM ingredients WHERE id=ANY($1::int[])",[links.map(l=>l.ingredient)]);
+        if (links.some(l => !ingredients.rows.some(i => i.id===l.ingredient && i.unit===l.unit)))
+          throw new FamilyRefusal(400,"Vérifiez les unités et les ingrédients associés.");
+      }
+      if (data.action === "edit") {
+        const updated = await client.query(
+          `UPDATE grocery_receipts SET lines=$1,revision=revision+1
+           WHERE household_id=$2 AND id=$3 AND revision=$4 AND day=$5 AND purchased_at=$6 AND shop=$7 AND total=$8 AND articles=$9`,
+          [JSON.stringify(b.lines),data.home,data.id,data.revision,b.day,b.time,b.shop,b.total,b.articles]);
+        if (!updated.rowCount) throw new FamilyRefusal(409,"Ce ticket a changé. Vérifiez la dernière version.");
+        return NextResponse.json({ok:true});
+      }
+      const saved = await client.query(
+        `INSERT INTO grocery_receipts(household_id,shop,day,purchased_at,total,articles,lines)
+         VALUES ($1,$2,$3,$4,$5,$6,$7) ON CONFLICT DO NOTHING`,
+        [data.home,b.shop,b.day,b.time,b.total,b.articles,JSON.stringify(b.lines)]);
+      if (!saved.rowCount) throw new FamilyRefusal(409,"Ticket déjà enregistré dans ce foyer.");
+    }
+    return NextResponse.json({ok:true});
+  });
+}

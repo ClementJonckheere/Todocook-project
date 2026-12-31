@@ -134,8 +134,23 @@ PDF.js lit les lignes par position. Tesseract.js lit en français les images et 
 pages sans texte exploitable. Si seul un en-tête est reconnu, réimporter le PDF
 avec l’option de lecture de chaque page comme image. Vérifier les montants et les
 quantités. Le retrait des chevauchements entre pages est facultatif. Copier le
-texte corrigé avant de quitter la page. Aucun enregistrement de ticket, ajout au
-stock ou calcul de dépenses à cette étape.
+texte corrigé avant de quitter la page pour en garder une copie locale.
+
+### V2.5 · Budget alimentaire
+
+La migration 034 ajoute le budget et les tickets du foyer. Le lecteur de lignes structurées cible
+les tickets Auchan en français avec magasin, horodatage, caisse, articles et total.
+Les autres mises en page restent lisibles en texte brut. Plusieurs captures complètes peuvent être importées ensemble.
+Vérifier les quantités, les montants et les catégories avant validation. La date, l’heure, le magasin et le total
+identifient les doublons dans le foyer. Les fichiers, le texte brut et la partie paiement restent sur l’appareil.
+Seul un ticket confirmé envoie les champs de vente et les lignes vérifiées, sans modifier le stock.
+
+Dans « Budget du foyer », régler l’objectif hebdomadaire, consulter les 200 derniers tickets,
+rechercher un produit ou une enseigne, modifier les catégories et associations ou supprimer un ticket.
+Pour un prix exploitable, associer la ligne à un ingrédient et confirmer la quantité totale dans son unité.
+Le dernier prix connu par unité alimente les estimations de la liste de courses et du planning hebdomadaire.
+Le coût par portion couvre les ingrédients de la recette. Le panier déduit le stock et tient compte des formats.
+L’objectif oriente le classement des menus. Il ne garantit pas un prix en magasin et les prix manquants sont signalés.
 
 Les commandes `npm run dev` et `npm run build` préparent les fichiers locaux dans
 `public/receipt-assets`. Utiliser ces commandes pour inclure les moteurs dans le
