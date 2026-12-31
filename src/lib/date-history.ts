@@ -1,5 +1,5 @@
 import { addDays, differenceInCalendarDays, format, parseISO } from "date-fns";
-import type { SavedBill } from "./receipt-budget";
+import type { Bill, SavedBill } from "./receipt-budget";
 import { productKey } from "./receipt-links";
 
 type Sample = { day:string; days:number; kind:"dlc"|"ddm" };
@@ -21,7 +21,7 @@ export function dateHistory(bills:SavedBill[]) {
 }
 
 // Un relevé par jour d'achat. Ne jamais fabriquer une DLC ou une DDM.
-export function dateHint(history:ReturnType<typeof dateHistory>,bill:SavedBill,index:number,today:string) {
+export function dateHint(history:ReturnType<typeof dateHistory>,bill:Bill,index:number,today:string) {
   const line = bill.lines[index];
   const samples = history.get(productKey(bill.shop,line.label)+":"+line.ingredient);
   if (!samples || bill.day > today) return;

@@ -10,7 +10,7 @@ type Purchase = { ingredient:PurchaseIngredient; quantity:number };
 // peut satisfaire les ajouts manuels, dans leur ordre d’ajout.
 export async function syncShopping(client:PoolClient, user:number, home:number, week:string, today:string,
   purchases:Map<number,Purchase>, addStock:()=>Promise<void>) {
-  if (!purchases.size) return addStock();
+
   const end = format(addDays(parseISO(week),6),"yyyy-MM-dd");
   const ids = [...purchases.keys()];
   const {rows:checks} = await client.query<{ingredient_id:number;unit:string}>(
@@ -26,13 +26,13 @@ export async function syncShopping(client:PoolClient, user:number, home:number, 
     `SELECT id,ingredient_id,quantity,unit FROM shopping_extras
      WHERE household_id=$1 AND week_start=$2 AND ingredient_id=ANY($3) AND stored_at IS NULL
      ORDER BY id FOR UPDATE`,[home,week,ids]);
-  if (!rows.length) return addStock();
+
 
   // La différence tient compte des dates de conservation et des repas avant la semaine.
   const needs = () => shoppingNeeds(user,today < week ? today : week,end,today,client);
-  const before = await needs();
+  const before = purchases.size ? await needs() : [];
   await addStock();
-  const after = await needs();
+  const after = purchases.size ? await needs() : [];
   for (const need of before) {
     const purchase = purchases.get(need.id);
     if (!purchase) continue;
@@ -61,4 +61,20 @@ export async function syncShopping(client:PoolClient, user:number, home:number, 
     }
     await client.query("UPDATE shopping_extras SET stored_at=NOW(),checked=true WHERE id=$1",[extra.id]);
   }
+
+  // Le bilan concerne la semaine choisie uniquement, après déduction des
+  // réservations antérieures. Les libellés libres restent à vérifier.
+  const weekly = purchases.size && today >= week ? after : await shoppingNeeds(user,week,end,today,client);
+  const extras = await client.query<{name:string;quantity:number|null;unit:string|null;checked:boolean}>(
+    "SELECT name,quantity,unit,checked FROM shopping_extras WHERE household_id=$1 AND week_start=$2 AND stored_at IS NULL ORDER BY id",
+    [home,week]);
+  return {
+    remaining: [
+      ...weekly.map(({name,to_buy,unit})=>({name,quantity:to_buy,unit})),
+      ...extras.rows,
+    ],
+    surplus: [...purchases.values()].filter(p=>p.quantity>1e-8).map(({ingredient,quantity})=>({
+      name:ingredient.name,unit:ingredient.unit,quantity,
+    })),
+  };
 }

@@ -45,3 +45,38 @@ export function suggestion(shop: string, line: Entry, links: ReturnType<typeof r
 export function unlinked(line: Entry, food: boolean): Entry {
   return {label:line.label,count:line.count,cents:line.cents,food};
 }
+
+// Dernière classification unanime dans ce magasin, même sans lien au catalogue.
+export function receiptCategories(bills:Bill[]) {
+  const result = new Map<string,boolean|null>();
+  for (const bill of bills) {
+    const current = new Map<string,boolean|null>();
+    for (const line of bill.lines) {
+      const key = productKey(bill.shop,line.label);
+      if (result.has(key)) continue;
+      current.set(key,current.has(key) && current.get(key)!==line.food ? null : line.food);
+    }
+    for (const [key,value] of current) result.set(key,value);
+  }
+  return result;
+}
+
+// Nouvelle référence : ne proposer que les noms entiers et uniques du catalogue.
+export function nameIndex(catalog:Map<number,CatalogItem>) {
+  const index = new Map<string,CatalogItem|null>();
+  for (const item of catalog.values()) {
+    const key = normalize(item.name);
+    index.set(key,index.has(key) ? null : item);
+  }
+  return index;
+}
+
+export function firstSuggestion(line:Entry,index:ReturnType<typeof nameIndex>) {
+  if (!line.food || line.ingredient) return;
+  const name = normalize(line.label).replace(/\s+\d+(?:[.,]\d+)?\s*(kg|g|l|cl|ml)$/,"");
+  const item = index.get(name);
+  if (!item) return;
+  const size = measure(line.label,item.unit);
+  const amount = size && size*line.count;
+  return {item,amount:amount && amount<=100000 ? amount : undefined,automatic:false};
+}

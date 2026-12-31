@@ -70,3 +70,11 @@ export function measure(label: string, unit: string) {
   if (unit === "g" && ["kg","g"].includes(u)) return size * (u === "kg" ? 1000 : 1);
   if (unit === "ml" && ["ml","cl","l"].includes(u)) return size * (u === "l" ? 1000 : u === "cl" ? 10 : 1);
 }
+
+export type CheckoutSummary = {
+  id: number;
+  week: string;
+  stored: number;
+  remaining: {name:string; quantity:number|null; unit:string|null; checked?:boolean}[];
+  surplus: {name:string; quantity:number; unit:string}[];
+};

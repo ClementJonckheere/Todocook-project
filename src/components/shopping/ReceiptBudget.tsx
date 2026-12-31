@@ -5,9 +5,9 @@ import { useKitchenRevision } from "@/lib/use-kitchen-sync";
 import { useToday } from "@/lib/use-today";
 import { dateHistory } from "@/lib/date-history";
 import { ReceiptStock } from "./ReceiptStock";
-import { receiptLinks, suggestion, unlinked, type CatalogItem as Ingredient } from "@/lib/receipt-links";
+import { firstSuggestion, nameIndex, productKey, receiptCategories, receiptLinks, suggestion, unlinked, type CatalogItem as Ingredient } from "@/lib/receipt-links";
 import { apiUrl } from "@/lib/api";
-import { balanced, billKey, euros, foodTotal, measure, parseBills, plain, type Bill, type Budget, type Entry } from "@/lib/receipt-budget";
+import { balanced, billKey, euros, foodTotal, measure, parseBills, plain, type Bill, type Budget, type CheckoutSummary, type Entry } from "@/lib/receipt-budget";
 
 const field = "w-full rounded-xl border bg-transparent p-2 text-base";
 const button = "w-full min-h-11 rounded-xl bg-primary-600 px-3 font-semibold text-white disabled:opacity-50";
@@ -15,12 +15,19 @@ const button = "w-full min-h-11 rounded-xl bg-primary-600 px-3 font-semibold tex
 type Write = (payload: object) => Promise<void>;
 const date = (d: string) => d.split("-").reverse().join("/");
 
-function Review({bill, catalog, write, busy, edit, links}: {edit?: {id:number;revision:number}; bill: Bill;
+function Review({bill, catalog, write, busy, edit, links, checkout}: {
+  checkout?: {previous:Budget["previous"];dates:ReturnType<typeof dateHistory>;today:string;categories:ReturnType<typeof receiptCategories>};
+  edit?: {id:number;revision:number}; bill: Bill;
   catalog: Map<number,Ingredient>; write:Write; busy:boolean; links?:ReturnType<typeof receiptLinks>}) {
   const [expanded,setExpanded] = useState<Record<number,boolean>>({});
   const [edits,setEdits] = useState<Record<number,Entry>>({});
-  const guesses = bill.lines.map((l,i)=>links && !edits[i] ? suggestion(bill.shop,l,links,catalog) : undefined);
-  const lines = bill.lines.map((l,i)=>{
+  const names = useMemo(()=>nameIndex(catalog),[catalog]);
+  const classified = bill.lines.map(l=>({...l,food:checkout?.categories.get(productKey(bill.shop,l.label)) ?? l.food}));
+  const guesses = classified.map((l,i)=>{
+    if (!links || edits[i]) return;
+    return links.has(productKey(bill.shop,l.label)) ? suggestion(bill.shop,l,links,catalog) : firstSuggestion(l,names);
+  });
+  const lines = classified.map((l,i)=>{
     const g = guesses[i];
     return edits[i] ?? (g?.automatic ? {...l,ingredient:g.item.id,unit:g.item.unit,amount:g.amount} : l);
   });
@@ -30,18 +37,19 @@ function Review({bill, catalog, write, busy, edit, links}: {edit?: {id:number;re
   return <fieldset disabled={busy} className="min-w-0 space-y-3 rounded-2xl bg-white p-4 shadow-sm dark:bg-gray-800">
     <h3 className="font-bold">{bill.shop} · {date(bill.day)}</h3>
     <p>{bill.articles} articles · {euros(bill.total)} · {bill.time}</p>
-    <p className="text-sm">Cochez les achats alimentaires. Ouvrez un produit pour associer son prix à un ingrédient.</p>
+    <p className="text-sm">Vérifiez les cases alimentaires et les quantités. Le foyer retrouve ses corrections pour ce magasin. Ouvrez un produit pour le modifier.</p>
     {lines.map((l,i) => <div key={i} className="flex items-start gap-2 border-t pt-2">
       <input type="checkbox" className="mt-1 size-5 shrink-0" checked={l.food} aria-label={"Alimentaire · "+l.label}
         onChange={e => change(i,unlinked(l,e.target.checked))}/>
-      <details className="min-w-0 flex-1 text-sm" onToggle={e=>{
+      <div className="min-w-0 flex-1 text-sm">
+      <details onToggle={e=>{
         const open=e.currentTarget.open;
         setExpanded(old=>({...old,[i]:open}));
       }}>
         <summary className="cursor-pointer py-1"><span className="float-right ml-1 font-semibold">{euros(l.cents)}</span>
           {l.label}{l.count>1 && <span className="block">{l.count} × {euros(l.cents/l.count)}</span>}
           {l.ingredient && <span className="block text-primary-700 dark:text-primary-300">{guesses[i]?.automatic && "Proposition du foyer · "}{catalog.get(l.ingredient)?.name} · {l.amount || "?"} {l.unit}</span>}
-          {guesses[i] && !l.ingredient && <span className="block">Suggestion du foyer · {guesses[i]?.item.name} · quantité à vérifier</span>}
+          {guesses[i] && !l.ingredient && <span className="block">Suggestion · {guesses[i]?.item.name} · quantité à vérifier</span>}
         </summary>
         {expanded[i] && l.food && <div className="space-y-2 py-2">
           {guesses[i] && !l.ingredient && <button type="button" className="min-h-11 underline" onClick={()=>{
@@ -65,12 +73,21 @@ function Review({bill, catalog, write, busy, edit, links}: {edit?: {id:number;re
           </label>}
         </div>}
       </details>
+      {!expanded[i] && !l.ingredient && !!guesses[i]?.amount && <button type="button"
+        className="min-h-11 font-semibold text-primary-700 underline dark:text-primary-300" onClick={()=>{
+          const g = guesses[i]!;
+          change(i,{...l,ingredient:g.item.id,unit:g.item.unit,amount:g.amount});
+        }}>Confirmer {guesses[i]?.amount} {guesses[i]?.item.unit}</button>}
+      </div>
     </div>)}
     <p>Alimentaire <strong>{euros(foodTotal({...bill,lines}))}</strong></p>
     {!ok && <p role="alert">Complétez la quantité des ingrédients associés.</p>}
-    <button type="button" className={button} disabled={!ok} onClick={()=>write({action:edit?"edit":"add",...edit,
+    {checkout && <ReceiptStock
+      bill={{...bill,lines}} today={checkout.today} dates={checkout.dates} previous={checkout.previous}
+      catalog={catalog} busy={busy || !ok} write={write}/>}
+    <button type="button" className={edit || !lines.some(l=>l.ingredient) ? button : "w-full min-h-11 underline"} disabled={!ok} onClick={()=>write({action:edit?"edit":"add",...edit,
       bill:{shop:bill.shop,day:bill.day,time:bill.time,articles:bill.articles,total:bill.total,lines}})}>
-      {edit ? "Enregistrer les modifications" : "Enregistrer ce ticket pour le foyer"}
+      {edit ? "Enregistrer les modifications" : "Enregistrer le ticket seul"}
     </button>
   </fieldset>;
 }
@@ -82,7 +99,8 @@ export function ReceiptBudget({text}: {text:string}) {
   const today = useToday();
   const dates = useMemo(()=>dateHistory(data?.bills ?? []),[data]);
   const links = useMemo(()=>receiptLinks(data?.bills ?? []),[data]);
-  const [synced,setSynced] = useState<Record<number,string>>({});
+  const categories = useMemo(()=>receiptCategories(data?.bills ?? []),[data]);
+  const [synced,setSynced] = useState<Record<number,CheckoutSummary>>({});
   const [editing,setEditing] = useState<number>();
   const [busy,setBusy] = useState(false);
   const [error,setError] = useState("");
@@ -115,10 +133,9 @@ export function ReceiptBudget({text}: {text:string}) {
     try {
       const r=await fetch(url,{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({...payload,home:data.home})});
       if(!r.ok) setError((await r.json()).error || "Vérifiez les lignes.");
-      else if ("action" in payload && payload.action==="store" && "id" in payload && typeof payload.id==="number") {
-        const {week} = await r.json();
-        const id = payload.id;
-        setSynced(old=>({...old,[id]:week}));
+      else if ("action" in payload && (payload.action==="store" || payload.action==="checkout")) {
+        const result:CheckoutSummary = await r.json();
+        setSynced(old=>({...old,[result.id]:result}));
       }
       if (r.ok && "action" in payload && payload.action==="limit") setDraft(undefined);
       if (r.ok || r.status===409) setEditing(undefined);
@@ -145,7 +162,7 @@ export function ReceiptBudget({text}: {text:string}) {
       <div key={i}>Déjà enregistré · {date(bill.day)} · {euros(bill.total)}
         {stock(known.get(billKey(bill))!)}
       </div> :
-      <Review links={links} key={JSON.stringify(bill)+i} bill={bill} catalog={catalog} busy={busy} write={write}/>)}
+      <Review checkout={{dates,previous:data.previous,today,categories}} links={links} key={data.home+JSON.stringify(bill)+i} bill={bill} catalog={catalog} busy={busy} write={write}/>)}
     <details className="space-y-3 rounded-2xl bg-white p-4 shadow-sm dark:bg-gray-800">
       <summary className="cursor-pointer font-bold">Budget du foyer · {data.bills.length} ticket(s)</summary>
       <form className="space-y-2" onSubmit={e=>{
