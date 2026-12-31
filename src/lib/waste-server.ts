@@ -1,3 +1,4 @@
+import { householdPrices } from "./budget-prices";
 import type { PoolClient } from "pg";
 import { query } from "./db";
 import { gramsPerUnit } from "./recipe-portions";
@@ -52,18 +53,19 @@ interface WasteInsert {
   grams: number | null;
   calories: number | null;
   lots?: LotPart[];
+  cost: number | null;
 }
 
 async function insertEntry(client: PoolClient, userId: number, w: WasteInsert): Promise<WasteEntry | null> {
   const { rows } = await client.query<WasteEntry>(
     `INSERT INTO waste_logs (user_id, request_id, date, source, reason, ingredient_id, pantry_item_id, prep_id, recipe_id,
-       name, quantity, unit, grams, calories, lots)
-     VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15)
+       name, quantity, unit, grams, calories, lots, cost_home, cost_cents)
+     VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, home_of($1), $16)
      ON CONFLICT (user_id, request_id) DO NOTHING
      RETURNING ${ENTRY_COLUMNS}`,
     [userId, w.requestId, w.date, w.source, w.reason, w.ingredientId ?? null, w.pantryItemId ?? null, w.prepId ?? null,
       w.recipeId ?? null, w.name, round(w.quantity), w.unit, w.grams === null ? null : round(w.grams, 1),
-      w.calories === null ? null : round(w.calories, 1), JSON.stringify(w.lots ?? [])]
+      w.calories === null ? null : round(w.calories, 1), JSON.stringify(w.lots ?? []), w.cost]
   );
   return rows[0] ? toEntry(rows[0]) : null;
 }
@@ -116,10 +118,13 @@ export async function throwFromPantry(client: PoolClient, userId: number, input:
   const grams = perUnit ? amount * perUnit : null;
   const calories = grams !== null && item.calories !== null ? (Number(item.calories) * grams) / 100 : null;
 
+  const {prices} = await householdPrices(userId,client,input.today);
+  const price = prices[item.ingredient_id+":"+item.ingredient_unit];
+  const units = convertQuantity({ ...item,unit:item.ingredient_unit },amount,item.unit,item.ingredient_unit);
   const entry = await insertEntry(client, userId, {
     requestId: input.requestId, date: input.today, source: "garde-manger", reason: input.reason ?? (expired ? "perime" : "autre"),
     ingredientId: item.ingredient_id, pantryItemId: item.id, name: item.name, quantity: amount, unit: item.unit,
-    grams, calories, lots: parts,
+    grams, calories, lots: parts, cost:price && units !== null ? price * units : null,
   });
   if (!entry) throw new Error("waste_logs: insertion concurrente");
   return { entry, replayed: false };
@@ -131,23 +136,30 @@ export async function recordPrepWaste(client: PoolClient, userId: number, input:
   caloriesPerPortion: number | null; ingredients: PortionLine[];
 }): Promise<void> {
   const { rows: recipe } = await client.query<{ name: string }>("SELECT name FROM recipes WHERE id = $1", [input.recipeId]);
+  let cost:number|null = null;
   let gramsPerPortion: number | null = null;
   if (input.ingredients.length > 0) {
     const { rows: measures } = await client.query<{ id: number; name: string; unit: string; barcode: string | null }>(
       "SELECT id, name, unit, barcode FROM ingredients WHERE id = ANY($1)", [input.ingredients.map((line) => line.ingredient_id)]
     );
+    const {prices} = await householdPrices(userId,client,input.today);
+    cost = 0;
     gramsPerPortion = 0;
     for (const line of input.ingredients) {
       const measure = measures.find((m) => m.id === line.ingredient_id);
       const perUnit = measure ? gramsPerUnit(measure, line.unit || "g") : null;
-      if (!perUnit) { gramsPerPortion = null; break; }
-      gramsPerPortion += line.quantity * perUnit;
+      if (!perUnit) gramsPerPortion = null;
+      else if (gramsPerPortion !== null) gramsPerPortion += line.quantity * perUnit;
+      const price = measure && prices[measure.id+":"+measure.unit];
+      const amount = measure && convertQuantity(measure,line.quantity,line.unit || "g",measure.unit);
+      if (!price || amount == null) cost = null;
+      else if (cost !== null) cost += amount * price * input.portions;
     }
   }
   await insertEntry(client, userId, {
     requestId: input.requestId, date: input.today, source: "plat", reason: input.expired ? "perime" : "reste",
     prepId: input.prepId, recipeId: input.recipeId, name: recipe[0]?.name ?? "Plat préparé",
-    quantity: input.portions, unit: "portion",
+    quantity: input.portions, unit: "portion", cost,
     grams: gramsPerPortion === null ? null : gramsPerPortion * input.portions,
     calories: input.caloriesPerPortion === null ? null : input.caloriesPerPortion * input.portions,
   });

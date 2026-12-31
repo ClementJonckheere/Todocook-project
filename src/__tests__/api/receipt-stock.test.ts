@@ -31,6 +31,8 @@ describeDb("Rangement du ticket familial",()=>{
     expect((await send({action:"edit",id,revision:2,bill:{...bill,lines:[...bill.lines].reverse()}})).status).toBe(400);
     expect((await send({...store,revision:2,items:[{...item,index:1,storage:"frais"}]})).status).toBe(200);
     expect((await stock()).map(r=>[r.storage,Number(r.quantity)])).toEqual([["congelateur",350],["frais",350]]);
-    expect((await get(b.token)).bills[0].stored_lines).toEqual([0,1]);
+    const saved=(await get(b.token)).bills[0];
+    expect(saved.stored_lines).toEqual([0,1]);
+    expect(saved.observations).toEqual([{index:1,ingredient:ingredient.id,date:item.expires_at,kind:"ddm"}]);
   });
 });

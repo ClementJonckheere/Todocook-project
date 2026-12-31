@@ -51,7 +51,7 @@ export async function GET(request: Request) {
       COALESCE((SELECT json_agg(json_build_object('week',s.week_start,'ingredient',s.ingredient_id,
         'version',s.version,'quantity',s.quantity,'unit',s.unit)) FROM list_storage s WHERE s.household_id=h.id),'[]') AS previous,
       COALESCE((SELECT json_agg(b ORDER BY b.day DESC,b.time DESC) FROM
-        (SELECT id,revision,stored_lines,shop,day,purchased_at AS time,total,articles,lines FROM grocery_receipts
+        (SELECT id,revision,stored_lines,observations,shop,day,purchased_at AS time,total,articles,lines FROM grocery_receipts
           WHERE household_id=h.id ORDER BY day DESC,purchased_at DESC LIMIT 200) b),'[]') AS bills
       FROM households h WHERE h.id=home_of($1)`,[user.id]);
   return NextResponse.json(result.rows[0],{headers:{"Cache-Control":"private, no-store"}});
@@ -108,8 +108,11 @@ export async function POST(request: Request) {
             if ("conflict" in result) throw new FamilyRefusal(409,"Unité incompatible avec le stock de "+ingredient.name+".");
           }
         });
-        await client.query("UPDATE grocery_receipts SET stored_lines=$1,revision=revision+1 WHERE id=$2 AND household_id=$3",
-          [[...indexes],data.id,data.home]);
+        const observations = pending.flatMap(({item,ingredient})=>
+          item.storage==="frais" && item.expires_at && item.date_type
+            ? [{index:item.index,ingredient:ingredient.id,date:item.expires_at,kind:item.date_type}] : []);
+        await client.query("UPDATE grocery_receipts SET stored_lines=$1,revision=revision+1,observations=observations || $4::jsonb WHERE id=$2 AND household_id=$3",
+          [[...indexes],data.id,data.home,JSON.stringify(observations)]);
         return NextResponse.json({ok:true,stored:pending.length,week});
       }
       if (receipt.lines.length !== data.bill.lines.length || receipt.lines.some((old,i) => {

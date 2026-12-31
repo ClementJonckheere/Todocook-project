@@ -27,7 +27,7 @@ export async function GET(request: Request) {
   const from = wastePeriodStart(today, weeks);
 
   try {
-    const [entries, eaten, atRisk] = await Promise.all([
+    const [entries, eaten, atRisk, cost] = await Promise.all([
       // Lu un peu plus tôt que la période si besoin : l'évolution compare deux fois 14 jours
       wasteEntries(user.id, wasteFetchStart(today, weeks), today),
       query<{ calories: number }>(
@@ -35,10 +35,15 @@ export async function GET(request: Request) {
         [user.id, from, today]
       ),
       wasteRisks(user.id, today),
+      query<{cents:number; priced:number; missing:number}>(
+        `SELECT ROUND(COALESCE(SUM(cost_cents),0))::float8 AS cents,
+          COUNT(cost_cents)::int AS priced, COUNT(*) FILTER(WHERE cost_cents IS NULL)::int AS missing
+         FROM waste_logs WHERE cost_home=home_of($1) AND date BETWEEN $2 AND $3`,[user.id,from,today]),
     ]);
     const analysis = analyzeWaste(entries, today, weeks, Number(eaten.rows[0]?.calories ?? 0));
     const body: WasteResponse = {
       ...analysis,
+      household_cost:cost.rows[0],
       today,
       weeks_count: weeks,
       tips: wasteTips(analysis, atRisk),

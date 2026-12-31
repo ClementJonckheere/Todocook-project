@@ -490,3 +490,22 @@ seul ne change ni les quantités ni les coches.
 - Cette détection commence à la migration 036. Elle ne couvre pas les entrées
   directes dans le garde-manger ni les autres semaines. Après confirmation,
   ouvrir « Voir les courses restantes » pour retrouver la semaine choisie.
+
+### V2.8 — Dates et gaspillage
+
+Appliquer la migration 037. Sur les tickets, une proposition de date exige deux
+jours d’achat antérieurs distincts pour le même produit, magasin et ingrédient.
+Les cinq derniers relevés au frais avec type explicite doivent être cohérents.
+Le calcul utilise la médiane basse des durées observées, à partir de la date
+d’achat. Toujours vérifier l’étiquette. Sans validation, la proposition reste
+hors du stock. Les dates de congélation sont exclues de ce calcul.
+
+Le tableau de bord signale les lots à trois jours ou moins et les dates dépassées.
+Les liens anti-gaspi privilégient les recettes de saison réalisables avec le stock.
+Le planning hebdomadaire tient compte du délai et privilégie les DLC à délai égal.
+Une suggestion de congélation est proposée pour le pain acheté le jour même.
+
+Le bilan du foyer additionne les pertes chiffrées depuis la migration. Les prix
+des tickets disponibles à la date du geste sont figés au moment du retrait.
+Les plats sans prix complet sont comptés séparément. L’annulation retire le montant.
+Les journaux personnels restent individuels.

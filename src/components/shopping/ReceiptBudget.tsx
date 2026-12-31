@@ -1,6 +1,8 @@
 "use client";
 import { useEffect, useMemo, useState } from "react";
 import { format, parseISO, startOfWeek } from "date-fns";
+import { useToday } from "@/lib/use-today";
+import { dateHistory } from "@/lib/date-history";
 import { ReceiptStock } from "./ReceiptStock";
 import { receiptLinks, suggestion, unlinked, type CatalogItem as Ingredient } from "@/lib/receipt-links";
 import { apiUrl } from "@/lib/api";
@@ -72,6 +74,8 @@ export function ReceiptBudget({text}: {text:string}) {
   const [data,setData] = useState<Budget>();
   const [ingredients,setCatalog] = useState<Ingredient[]>([]);
   const catalog = useMemo(()=>new Map(ingredients.map(i=>[i.id,i])),[ingredients]);
+  const today = useToday();
+  const dates = useMemo(()=>dateHistory(data?.bills ?? []),[data]);
   const links = useMemo(()=>receiptLinks(data?.bills ?? []),[data]);
   const [synced,setSynced] = useState<Record<number,string>>({});
   const [editing,setEditing] = useState<number>();
@@ -121,7 +125,7 @@ export function ReceiptBudget({text}: {text:string}) {
     weeks.set(monday,(weeks.get(monday) ?? 0)+foodTotal(bill));
   }
   const known = new Map(data.bills.map(b=>[billKey(b),b]));
-  const stock = (b:Budget["bills"][number])=><ReceiptStock key={b.id+"-"+b.revision} bill={b} previous={data.previous}
+  const stock = (b:Budget["bills"][number])=><ReceiptStock today={today} dates={dates} key={b.id+"-"+b.revision} bill={b} previous={data.previous}
     synced={synced[b.id]} catalog={catalog} busy={busy} write={write}/>;
   const history = data.bills.flatMap(b=>b.lines.map(l=>({...l,shop:b.shop,day:b.day})))
     .filter(l=>search.trim() && plain(l.label+" "+l.shop).includes(plain(search.trim())));

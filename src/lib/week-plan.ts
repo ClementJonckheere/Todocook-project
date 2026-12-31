@@ -1,6 +1,6 @@
 import { remainingPack, purchase } from "./purchase";
 import type { MealPrep } from "./meal-prep";
-import { stockUsability, type DateType } from "./expiry";
+import { EXPIRY_SOON_DAYS, stockUsability, type DateType } from "./expiry";
 import { outOfSeason } from "./season";
 
 export type Slot = { date: string; meal_type: "diner" | "dejeuner" };
@@ -31,16 +31,19 @@ export function inventory(lots: Lot[]) {
 
 export function take(stock: ReturnType<typeof inventory>, need: Need, date: string, portions: number, apply: boolean) {
   const amount = need.quantity * portions;
-  let left = amount, urgent = false;
+  let left = amount, priority = 0;
   for (const lot of stock.get(need.key) ?? []) {
     if (left <= 0) break;
     if (lot.quantity <= 0 || stockUsability(lot.expiry, date, lot.kind) !== "usable") continue;
     const used = Math.min(left, lot.quantity);
     if (apply) lot.quantity -= used;
-    if (lot.expiry && lot.expiry >= date && Date.parse(lot.expiry) - Date.parse(date) <= 2 * 86400000) urgent = true;
+    if (used > 0 && lot.expiry && lot.expiry >= date) {
+      const days = (Date.parse(lot.expiry) - Date.parse(date)) / 86400000;
+      if (days <= EXPIRY_SOON_DAYS) priority = Math.max(priority, 16 + (EXPIRY_SOON_DAYS-days)*6 + (lot.kind==="dlc" ? 5 : 0));
+    }
     left -= used;
   }
-  return { ratio: amount > 0 ? 1 - left / amount : 0, urgent };
+  return { ratio: amount > 0 ? 1 - left / amount : 0, urgent:priority>0, priority };
 }
 
 const staple = /^(sel|poivre|ail|oignon|huile|beurre|eau)\b/i;
@@ -68,7 +71,9 @@ export function generateWeek(data: WeekData, slots: Slot[], portions: number,
   const result: Picked[] = [];
   const score = (recipe: Dish, date: string, apply: boolean) => {
     const lines = recipe.needs.map(n => take(stock, n, date, portions, apply));
-    const urgent = lines.some(l => l.urgent);
+    const priorities = lines.filter(l=>l.urgent).map(l=>l.priority);
+    const urgent = priorities.length>0;
+    const rescue = urgent ? Math.max(...priorities)+Math.min(10,5*(priorities.length-1)) : 0;
     const covered = lines.filter(l => l.ratio >= 0.999999).length;
     const availability = lines.reduce((s,l) => s + l.ratio, 0) / lines.length;
     const repeated = recipe.foods.reduce((sum, food) => sum + (frequency.get(food) ?? 0), 0);
@@ -92,7 +97,7 @@ export function generateWeek(data: WeekData, slots: Slot[], portions: number,
     const penalty = !budget?.cap ? 0 : spent + cost > budget.cap + 1e-6 ? 500 : incomplete ? 150 :
       Math.min(50, cost / budget.cap * 100);
     if (apply) spent += cost;
-    const points = -penalty + Math.min(20, 12 * shared) + 50 * availability + (urgent ? 25 : 0) + (recipe.favorite ? 5 : 0) - 6 * repeated;
+    const points = -penalty + Math.min(20, 12 * shared) + 50 * availability + rescue + (recipe.favorite ? 5 : 0) - 6 * repeated;
     return { points, urgent, covered, shared, cost, incomplete };
   };
   const save = ({date, meal_type}: Slot, recipe: Dish) => {

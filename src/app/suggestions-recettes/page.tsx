@@ -47,6 +47,7 @@ function SuggestionsContent() {
   const searchParams = useSearchParams();
   const maxMissing = parseInt(searchParams.get("maxMissing") || "-1");
   // « Une recette avec… » depuis la fiche d'un aliment du garde-manger
+  const rescue = searchParams.get("antiGaspi")==="1";
   const aliment = searchParams.get("aliment");
   const [ingredient, setIngredient] = useState<{ id: number; name: string } | null>(null);
 
@@ -88,6 +89,7 @@ function SuggestionsContent() {
       try {
         const params = new URLSearchParams({ personalize: "dinner", maxMissing: filter < 0 ? "all" : String(filter), offset: String(offset), today: format(new Date(), "yyyy-MM-dd") });
         if (minutes) params.set("maxMinutes", minutes);
+        if (rescue) params.set("antiGaspi","1");
         if (aliment) params.set("ingredient", aliment);
         Object.entries(adaptParams(adapt, new Date())).forEach(([key, value]) => params.set(key, value));
         const response = await fetch(apiUrl(`/api/suggestions?${params}`), { signal: controller.signal });
@@ -107,7 +109,7 @@ function SuggestionsContent() {
     }
     loadRecipes();
     return () => controller.abort();
-  }, [filter, minutes, offset, retry, aliment, adapt, live]);
+  }, [filter, minutes, offset, retry, aliment, rescue, adapt, live]);
 
   const planRecipe = usePlanRecipe();
   const planDinner = async (recipe: SuggestedRecipe) => {

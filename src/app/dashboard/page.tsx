@@ -33,6 +33,8 @@ interface MealPlan extends DinnerPlan {
 }
 
 interface PantryItem {
+  ingredient_id: number;
+  storage: string;
   id: number;
   name: string;
   quantity: number;
@@ -137,7 +139,10 @@ export default function DashboardPage() {
     .filter((meal) => meal.id !== dinner?.id)
     .sort((a, b) => MEAL_ORDER.indexOf(a.meal_type) - MEAL_ORDER.indexOf(b.meal_type));
   const soon = (current?.pantry ?? [])
-    .map((item) => ({ item, info: expiryInfo(item.expires_at, today) }))
+    .flatMap(item=>{
+      const dates = item.lots?.length ? [...new Set(item.lots.map(l=>l.expires_at))] : [item.expires_at];
+      return dates.map(expires_at=>({item:{...item,expires_at},info:expiryInfo(expires_at,today)}));
+    })
     .filter(({ item, info }) => Number(item.quantity) > 0 && (info.status === "soon" || info.status === "expired"))
     .sort((a, b) => compareExpiry(a.item.expires_at, b.item.expires_at));
 
@@ -237,12 +242,15 @@ export default function DashboardPage() {
             </div>
             <ul className="-mx-5 flex gap-2.5 overflow-x-auto px-5 pb-1 scrollbar-hide">
               {soon.map(({ item, info }) => (
-                <li key={item.id} className="flex min-w-[136px] shrink-0 flex-col gap-1.5 rounded-[18px] bg-white px-3.5 py-3 dark:bg-gray-900">
+                <li key={item.id+"-"+item.expires_at} className="flex min-w-[136px] shrink-0 flex-col gap-1.5 rounded-[18px] bg-white px-3.5 py-3 dark:bg-gray-900">
                   <span className="text-[15px] font-semibold">{item.name}</span>
                   <span className="font-numeric text-xs text-muted dark:text-gray-400">{dueQuantity(item).toLocaleString("fr-FR")} {unitLabel(item.unit, dueQuantity(item))}</span>
                   <span className="self-start rounded-full bg-accent-100 px-2.5 py-0.5 text-xs font-semibold text-accent-700">
                     {info.status === "expired" ? "Date dépassée" : capitalize(info.label.replace("Expire ", ""))}
                   </span>
+                  {info.status==="soon" && item.storage==="frais" ?
+                    <Link className="py-2 text-sm font-semibold underline" href={"/suggestions-recettes?antiGaspi=1&aliment="+item.ingredient_id}>Idées de repas</Link> :
+                    <Link className="py-2 text-sm font-semibold underline" href="/garde-manger">{item.storage==="congelateur" ? "Congélateur" : "Vérifier le lot"}</Link>}
                 </li>
               ))}
             </ul>

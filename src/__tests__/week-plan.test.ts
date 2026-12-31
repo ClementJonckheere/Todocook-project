@@ -27,3 +27,10 @@ it("garde les réservations et les verrous, relance les autres même sans stock"
   expect(next[1]).toEqual(old[1]);
   expect(next[0].recipe).not.toEqual(old[0].recipe);
 });
+
+it("privilégie la DLC du jour devant une échéance plus lointaine à couverture égale",()=>{
+  const menu=generateWeek({...data,lots:[...data.lots,
+    {key:"Poulet",expiry:slots[0].date,kind:"dlc",quantity:100}]},slots,2);
+  expect(menu[0].recipe.name).toBe("Poulet");
+  expect(menu[1].recipe.name).toBe("Riz");
+});

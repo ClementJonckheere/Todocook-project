@@ -102,6 +102,7 @@ export interface WasteRisk {
 }
 
 export interface WasteResponse extends WasteAnalysis {
+  household_cost?: { cents:number; priced:number; missing:number };
   today: string;
   weeks_count: number;
   tips: string[];

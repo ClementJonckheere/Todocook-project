@@ -23,6 +23,24 @@ describeDb("Gaspillage alimentaire", () => {
     return { user, lait, item };
   }
 
+  const price = (user:TestUser,id:number,day="2026-12-01",cents=250) => query(
+    `INSERT INTO grocery_receipts(household_id,shop,day,purchased_at,total,articles,lines)
+      VALUES(home_of($1),'Test',$2,'10:10:10',$3,1,$4)`,
+    [user.id,day,cents,JSON.stringify([{label:"Test",ingredient:id,amount:500,unit:"g",count:1,cents,food:true}])]);
+
+  it("fige le coût du foyer au jour du geste, ignore les achats futurs et annule le montant",async()=>{
+    const {user,lait,item}=await setup("waste-cost");
+    await price(user,lait.id);
+    await price(user,lait.id,"2026-12-18",500);
+    const result=await throwAway(user,{pantry_item_id:item.id,quantity:200});
+    await query("DELETE FROM grocery_receipts WHERE household_id=home_of($1)",[user.id]);
+    expect((await analysis(user)).household_cost).toEqual({cents:100,priced:1,missing:0});
+    expect((await analysis(await createUser("cost-other"))).household_cost.priced).toBe(0);
+    await call(waste.DELETE,"/x",{method:"DELETE",token:user.token,query:{id:result.body.entry.id}});
+    await throwAway(user,{pantry_item_id:item.id,quantity:100});
+    expect((await analysis(user)).household_cost).toEqual({cents:0,priced:0,missing:1});
+  });
+
   it("jette d'abord le lot périmé, une seule fois même renvoyé, et l'annulation remet le lot", async () => {
     const { user, lait, item } = await setup("waste");
     const requestId = randomUUID();
@@ -58,6 +76,7 @@ describeDb("Gaspillage alimentaire", () => {
     expect(await lots(other.id)).toEqual([[250, null]]);
 
     const riz = await createIngredient({ name: "Riz waste-target" });
+    await price(user,riz.id);
     const recipe = await createRecipe(user, { servings: 2, ingredients: [{ id: riz.id, quantity: 200 }] });
     const plan = (await call(mealPlans.POST, "/x", { method: "POST", token: user.token, body: { recipe_id: recipe.id, date: "2026-12-14", meal_type: "diner", planned_portions: 2 } })).body;
     await call(mealPlans.PATCH, "/x", { method: "PATCH", token: user.token, body: { id: plan.id, portions: 2 } });
@@ -123,6 +142,7 @@ describeDb("Gaspillage alimentaire", () => {
   it("compte les portions de plat jetées, et les rend à l'annulation", async () => {
     const user = await createUser("waste-prep");
     const riz = await createIngredient({ name: "Riz waste" });
+    await price(user,riz.id);
     const recipe = await createRecipe(user, { servings: 2, ingredients: [{ id: riz.id, quantity: 200 }] });
     const plan = (await call(mealPlans.POST, "/x", { method: "POST", token: user.token, body: { recipe_id: recipe.id, date: "2026-12-14", meal_type: "diner", planned_portions: 2 } })).body;
     await call(mealPlans.PATCH, "/x", { method: "PATCH", token: user.token, body: { id: plan.id, portions: 2 } });
@@ -133,8 +153,8 @@ describeDb("Gaspillage alimentaire", () => {
     const discard = { id: prep.id, action: "discard", today: "2026-12-18", request_id: requestId };
     expect((await call(mealPreps.PATCH, "/x", { method: "PATCH", token: user.token, body: discard })).status).toBe(200);
     expect((await call(mealPreps.PATCH, "/x", { method: "PATCH", token: user.token, body: discard })).status).toBe(200);
-    const logs = (await query("SELECT id, source, reason, quantity, unit, grams FROM waste_logs WHERE user_id = $1", [user.id])).rows;
-    expect(logs).toEqual([expect.objectContaining({ source: "plat", reason: "perime", quantity: 3, unit: "portion", grams: 300 })]);
+    const logs = (await query("SELECT id, source, reason, quantity, unit, grams, cost_cents FROM waste_logs WHERE user_id = $1", [user.id])).rows;
+    expect(logs).toEqual([expect.objectContaining({ source: "plat", reason: "perime", quantity: 3, unit: "portion", grams: 300, cost_cents:150 })]);
 
     await call(waste.DELETE, "/x", { method: "DELETE", token: user.token, query: { id: String(logs[0].id) } });
     expect((await call(mealPreps.GET, "/x", { token: user.token })).body[0]).toMatchObject({ id: prep.id, remaining: 3 });
