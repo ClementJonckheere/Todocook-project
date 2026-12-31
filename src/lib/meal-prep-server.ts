@@ -23,13 +23,14 @@ const PREP_SELECT = `
          (p.nutrition_per_portion->>'calories')::float8 AS calories, (p.nutrition_per_portion->>'protein')::float8 AS protein,
          COALESCE(json_agg(json_build_object('mine',mp.user_id=$1,'id', mp.id, 'date', to_char(mp.date, 'YYYY-MM-DD'), 'meal_type', mp.meal_type,
                     'planned_portions', mp.planned_portions, 'consumed_portions', mp.consumed_portions) ORDER BY mp.date, mp.id)
-                  FILTER (WHERE mp.id IS NOT NULL), '[]') AS plans
+                  FILTER (WHERE mp.id IS NOT NULL), '[]')::jsonb ||
+         COALESCE((SELECT jsonb_agg(to_jsonb(u)) FROM family_prep_usage u WHERE u.prep_id=p.id),'[]') AS plans
   FROM meal_preps p
   JOIN recipes r ON r.id = p.recipe_id
   LEFT JOIN meal_plans mp ON mp.prep_id = p.id AND (mp.consumed_portions>0 OR mp.household_id=p.household_id)
   WHERE p.household_id=home_of($1) AND (p.user_id=$1 OR r.is_public OR r.shared_household_id=p.household_id
     -- Plat d'un repas du foyer servi : commun à tous les membres, même si sa recette n'est plus partagée
-    OR EXISTS (SELECT 1 FROM family_meals f WHERE f.prep_id=p.id))`;
+    OR EXISTS (SELECT 1 FROM family_meals f WHERE f.prep_id=p.id OR f.source_prep_id=p.id))`;
 
 function toPrep(row: PrepRow, today: string): MealPrep {
   const counts = prepPortions(Number(row.portions), Number(row.discarded_portions), row.plans, today);
@@ -80,14 +81,14 @@ export interface LockedPrep {
  * Verrouille un plat préparé et ses repas rattachés (deux ajouts simultanés ne servent pas la même
  * dernière portion), puis calcule ses portions restantes, prévues (repas à partir de `today`) et libres.
  */
-export async function lockPrep(client: PoolClient, userId: number, prepId: number, today: string): Promise<LockedPrep | null> {
+export async function lockPrep(client: PoolClient, userId: number, prepId: number, today: string, exceptMeal?: number): Promise<LockedPrep | null> {
   const { rows } = await client.query<Omit<LockedPrep, "remaining" | "reserved" | "available"> & { portions: number; discarded_portions: number }>(
     `SELECT id, recipe_id, to_char(cooked_on, 'YYYY-MM-DD') AS cooked_on, to_char(use_by, 'YYYY-MM-DD') AS use_by, storage,
             nutrition_per_portion, ingredients_per_portion, pantry_deducted, portions, discarded_portions + departed_portions AS discarded_portions
      FROM meal_preps p WHERE id = $1 AND household_id=home_of($2)
        AND (user_id=$2 OR EXISTS (SELECT 1 FROM recipes r WHERE r.id=p.recipe_id
             AND (r.is_public OR r.shared_household_id=p.household_id))
-            OR EXISTS (SELECT 1 FROM family_meals f WHERE f.prep_id=p.id)) FOR UPDATE`,
+            OR EXISTS (SELECT 1 FROM family_meals f WHERE f.prep_id=p.id OR f.source_prep_id=p.id)) FOR UPDATE`,
     [prepId, userId]
   );
   const prep = rows[0];
@@ -95,6 +96,9 @@ export async function lockPrep(client: PoolClient, userId: number, prepId: numbe
   const plans = await client.query<{ planned_portions: number; consumed_portions: number; date: string }>(
     "SELECT planned_portions, consumed_portions, to_char(date, 'YYYY-MM-DD') AS date FROM meal_plans WHERE prep_id = $1 AND (consumed_portions>0 OR household_id=home_of($2)) FOR UPDATE", [prepId, userId]
   );
+  const family = await client.query<{planned_portions:number; consumed_portions:number; date:string}>(
+    "SELECT planned_portions, consumed_portions, date FROM family_prep_usage WHERE prep_id=$1 AND id IS DISTINCT FROM $2",
+    [prepId,exceptMeal ?? null]);
   const { portions, discarded_portions, ...rest } = prep;
-  return { ...rest, ...prepPortions(Number(portions), Number(discarded_portions), plans.rows, today) };
+  return { ...rest, ...prepPortions(Number(portions), Number(discarded_portions), [...plans.rows,...family.rows], today) };
 }

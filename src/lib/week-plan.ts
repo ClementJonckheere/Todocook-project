@@ -7,16 +7,17 @@ export type Slot = { date: string; meal_type: "diner" | "dejeuner" };
 export type Need = { key: string; quantity: number; pack?: number };
 export type Lot = Need & { expiry: string | null; kind: DateType };
 export type Dish = { id: number; name: string; favorite: boolean; foods: string[]; needs: Need[] };
-export type Leftover = Pick<MealPrep, "id" | "recipe_id" | "recipe_name" | "available" | "cooked_on" | "use_by">;
+export type Leftover = Pick<MealPrep, "id" | "recipe_id" | "recipe_name" | "available" | "cooked_on" | "use_by"> & {shareable?:boolean};
 export type WeekData = {
-  budget?: { cap: number | null; prices: Record<string,number>; bookedCost: number; incomplete: boolean };
+  recent?: string[];
+  budget?: { paid?:number; cap: number | null; prices: Record<string,number>; bookedCost: number; incomplete: boolean };
   preps?: Leftover[];
   carry?: [string, number][];
   recipes: Dish[];
   lots: Lot[];
   booked: (Slot & { name: string })[];
 };
-export type Picked = Slot & { recipe: Dish; covered: number; urgent: boolean; cost?: number; incomplete?: boolean; shared?: number; prep?: Leftover };
+export type Picked = Slot & { recipe: Dish; covered: number; urgent: boolean; cost?: number; incomplete?: boolean; shared?: number; purchases?:string[]; prep?: Leftover };
 export const slotKey = (s: Slot) => s.date + "/" + s.meal_type;
 
 // Les lots arrivent déjà triés par échéance. Chaque simulation possède son propre solde.
@@ -50,11 +51,27 @@ const staple = /^(sel|poivre|ail|oignon|huile|beurre|eau)\b/i;
 const nameKey = (name: string) => name.toLowerCase().trim();
 export function generateWeek(data: WeekData, slots: Slot[], portions: number,
   fixed: Picked[] = [], previous: Picked[] = []) {
+  if (!(portions > 0) || portions > 100) return [];
+  const menu = simulate(data,slots,portions,fixed,previous,false);
+  const budget = data.budget;
+  const cost = (items:Picked[]) => items.reduce((sum,p)=>sum+(p.cost ?? 0),0);
+  // Deux simulations au maximum. Ne pas annoncer une économie en remplaçant
+  // des prix connus par des inconnus, ni en supprimant des créneaux.
+  if (!budget?.cap || previous.length ||
+      cost(menu)+budget.bookedCost+(budget.paid ?? 0)<=budget.cap) return menu;
+  const economy = simulate(data,slots,portions,fixed,previous,true);
+  if (economy.length!==menu.length || economy.some(p=>p.incomplete) ||
+      economy.some((p,i)=>slotKey(p)!==slotKey(menu[i])) || cost(economy)>=cost(menu)) return menu;
+  return economy;
+}
+
+function simulate(data:WeekData, slots:Slot[], portions:number, fixed:Picked[], previous:Picked[], economy:boolean) {
   const stock = inventory(data.lots);
   // Solde prévisionnel des achats, distinct des quantités réellement en stock.
   const carry = new Map(data.carry);
   const budget = data.budget;
-  let spent = budget?.bookedCost ?? 0;
+  let spent = (budget?.paid ?? 0) + (budget?.bookedCost ?? 0);
+  const recent = new Set(data.recent?.map(nameKey));
   const preps = (data.preps ?? []).map(p => ({ ...p })).sort((a,b) => a.use_by.localeCompare(b.use_by));
   const usable = (prep: Leftover, date: string) => portions > 0 && prep.available + 1e-8 >= portions &&
     prep.cooked_on <= date && date <= prep.use_by;
@@ -77,11 +94,13 @@ export function generateWeek(data: WeekData, slots: Slot[], portions: number,
     const covered = lines.filter(l => l.ratio >= 0.999999).length;
     const availability = lines.reduce((s,l) => s + l.ratio, 0) / lines.length;
     const repeated = recipe.foods.reduce((sum, food) => sum + (frequency.get(food) ?? 0), 0);
+    const purchases:string[] = [];
     let shared = 0, cost = 0, incomplete = false;
     for (const [i, need] of recipe.needs.entries()) {
       const missing = (1 - lines[i].ratio) * portions * need.quantity;
       if (missing <= 1e-8) continue;
       const balance = carry.get(need.key) ?? 0;
+      if (missing > balance + 1e-8) purchases.push(need.key);
       if (missing > balance + 1e-8 && budget) {
         const amount = missing - balance;
         const price = budget.prices[need.key];
@@ -94,15 +113,18 @@ export function generateWeek(data: WeekData, slots: Slot[], portions: number,
     }
     // L'objectif reste indicatif. Une recette entièrement chiffrée dans le budget
     // prime sur les estimations partielles, puis sur les dépassements connus.
-    const penalty = !budget?.cap ? 0 : spent + cost > budget.cap + 1e-6 ? 500 : incomplete ? 150 :
-      Math.min(50, cost / budget.cap * 100);
+    const headroom = Math.max(0,(budget?.cap ?? 0)-spent);
+    const over = Math.max(0,cost-headroom);
+    const penalty = !budget?.cap ? 0 : over>1e-6 ? 500+Math.min(400,over/10)+(incomplete?50:0) :
+      incomplete ? 150 : Math.min(60, cost / Math.max(1,headroom) * 60);
     if (apply) spent += cost;
-    const points = -penalty + Math.min(20, 12 * shared) + 50 * availability + rescue + (recipe.favorite ? 5 : 0) - 6 * repeated;
-    return { points, urgent, covered, shared, cost, incomplete };
+    const points = -penalty + Math.min(20,12*shared) + 50*availability + rescue + (recipe.favorite ? 5 : 0)
+      - 6*repeated - 7*purchases.length - (recent.has(nameKey(recipe.name)) ? 18 : 0);
+    return { points, urgent, covered, shared, cost, incomplete, purchases };
   };
   const save = ({date, meal_type}: Slot, recipe: Dish) => {
-    const { urgent, covered, shared, cost, incomplete } = score(recipe, date, true);
-    result.push({date, meal_type, recipe, urgent, covered, shared, cost, incomplete});
+    const { urgent, covered, shared, cost, incomplete, purchases } = score(recipe, date, true);
+    result.push({date, meal_type, recipe, urgent, covered, shared, cost, incomplete, purchases});
     used.add(nameKey(recipe.name));
     for (const food of recipe.foods) if (!staple.test(food)) frequency.set(food, (frequency.get(food) ?? 0) + 1);
   };
@@ -123,13 +145,18 @@ export function generateWeek(data: WeekData, slots: Slot[], portions: number,
   for (const slot of ordered) {
     if (taken.has(slotKey(slot))) continue;
     const old = previous.find(p => slotKey(p) === slotKey(slot));
-    const rest = preps.find(p => usable(p, slot.date) && p.id !== old?.prep?.id);
+    const available = preps.filter(p=>usable(p,slot.date) && p.id!==old?.prep?.id);
+    const rest = available.find(p=>p.use_by===slot.date || !used.has(nameKey(p.recipe_name))) ?? available[0];
     if (rest) { reserve(slot, rest); continue; }
-    let best: Dish | undefined, top = -Infinity;
+    let best: Dish | undefined, top = -Infinity, cheapest = Infinity;
     for (const recipe of data.recipes) {
       if (!recipe.needs.length || used.has(nameKey(recipe.name)) || outOfSeason(recipe.foods, slot.date).length) continue;
-      const points = score(recipe, slot.date, false).points - (old?.recipe.id === recipe.id ? 10000 : 0);
-      if (points > top) { top = points; best = recipe; }
+      const candidate = score(recipe,slot.date,false);
+      const points = candidate.points - (old?.recipe.id === recipe.id ? 10000 : 0);
+      const price = economy ? (candidate.incomplete ? Infinity : candidate.cost) : 0;
+      if (price<cheapest || (price===cheapest && points>top)) {
+        cheapest=price; top=points; best=recipe;
+      }
     }
     if (best) save(slot, best);
     else {
@@ -137,5 +164,19 @@ export function generateWeek(data: WeekData, slots: Slot[], portions: number,
       if (fallback) reserve(slot, fallback);
     }
   }
-  return result.sort((a,b) => slotKey(a).localeCompare(slotKey(b)));
+  // Après le choix des plats, recalculer les coûts dans l’ordre réel des repas.
+  // Un verrou tardif ne doit pas faire compter un paquet avant son achat.
+  result.sort((a,b)=>slotKey(a).localeCompare(slotKey(b)));
+  if (fixed.length) {
+    stock.clear();
+    for (const [k,v] of inventory(data.lots)) stock.set(k,v);
+    carry.clear();
+    for (const [k,v] of data.carry ?? []) carry.set(k,v);
+    for (const pick of result) {
+      if (pick.prep) continue;
+      const {covered,urgent,shared,cost,incomplete,purchases} = score(pick.recipe,pick.date,true);
+      Object.assign(pick,{covered,urgent,shared,cost,incomplete,purchases});
+    }
+  }
+  return result;
 }

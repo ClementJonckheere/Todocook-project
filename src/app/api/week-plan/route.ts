@@ -1,3 +1,4 @@
+import { totalPortions } from "@/lib/family-meal";
 import { householdPrices } from "@/lib/budget-prices";
 import { packSize, remainingPack, purchase } from "@/lib/purchase";
 import { activePreps, lockPrep } from "@/lib/meal-prep-server";
@@ -40,7 +41,7 @@ export async function GET(request: Request) {
   if (params.response) return params.response;
   const { start } = params.data;
   const end = endOf(start), today = todayInAppTimezone();
-  const [booked, catalog, lots, needs, prepared, rates] = await Promise.all([
+  const [booked, catalog, lots, needs, prepared, rates, paid, recent] = await Promise.all([
     query<Slot & { name: string }>(bookedSql, [user.id, start, end]),
     query<Food & { package_quantity: number | null; package_unit: string | null; recipe: number; title: string; favorite: boolean; amount: number; measure: string }>(
       `SELECT r.id AS recipe, r.name AS title, fav.recipe_id IS NOT NULL AS favorite,
@@ -56,11 +57,16 @@ export async function GET(request: Request) {
     plannedNeeds(user.id, today, end, today),
     activePreps(user.id, today),
     householdPrices(user.id),
+    query<{paid:number}>(`SELECT COALESCE(SUM((l->>'cents')::bigint),0)::float8 AS paid
+      FROM grocery_receipts r CROSS JOIN LATERAL jsonb_array_elements(r.lines) l
+      WHERE r.household_id=home_of($1) AND r.day BETWEEN $2 AND $3 AND l->>'food'='true'`,[user.id,start,end]),
+    query<{name:string}>(bookedSql,[user.id,formatISO(addDays(parseISO(start),-7),{representation:"date"}),
+      formatISO(addDays(parseISO(start),-1),{representation:"date"})]),
   ]);
   const stock = inventory(lots.rows.map(l => ({ ...normalize(l, l.amount, l.measure), expiry: l.expiry, kind: l.kind })));
   // Seul le manque de la semaine affichée ouvre des paquets prévisionnels.
   const carry = new Map<string, number>();
-  const budget = { ...rates, bookedCost: 0, incomplete: false };
+  const budget = { ...rates, paid:paid.rows[0].paid, bookedCost: 0, incomplete: false };
   for (const n of needs.rows) {
     const line = normalize(n, n.needed, n.recipe_unit);
     const used = take(stock, line, n.date, 1, true);
@@ -86,14 +92,15 @@ export async function GET(request: Request) {
     if (same) same.quantity += line.quantity;
     else { dish.needs.push({ ...line, pack: packSize(row, line.key.split(":")[1]) }); dish.foods.push(row.name); }
   }
+  const shared = new Set(catalog.rows.map(r=>r.recipe));
   const preps = prepared.filter(p => p.storage === "frais" && p.available > 0 && p.use_by >= start && p.use_by >= today && p.cooked_on <= end)
-    .map(({id, recipe_id, recipe_name, available, cooked_on, use_by}) => ({id, recipe_id, recipe_name, available, cooked_on, use_by}));
-  const data: WeekData = { budget, preps, carry: [...carry], booked: booked.rows, recipes: [...recipes.values()].filter(r => r.needs.length >= 2 && mainDish(r.name)),
+    .map(({id, recipe_id, recipe_name, available, cooked_on, use_by}) => ({id, recipe_id, recipe_name, available, cooked_on, use_by, shareable:shared.has(recipe_id)}));
+  const data: WeekData = { recent:recent.rows.map(r=>r.name), budget, preps, carry: [...carry], booked: booked.rows, recipes: [...recipes.values()].filter(r => r.needs.length >= 2 && mainDish(r.name)),
     lots: [...stock.values()].flat().filter(l => l.quantity > 0) };
   return NextResponse.json(data, { headers: { "Cache-Control": "private, no-store" } });
 }
 
-const batch = week.extend({ meals: z.array(familyMealCreateSchema.and(z.object({ prep_id: z.number().int().positive().max(2147483647).optional() }))).min(1).max(14) });
+const batch = week.extend({ meals: z.array(familyMealCreateSchema.and(z.object({ family_prep:z.literal(true).optional(), prep_id: z.number().int().positive().max(2147483647).optional() }))).min(1).max(14) });
 export async function POST(request: Request) {
   const user = await getAuthUser(request);
   if (!user) return NextResponse.json(UNAUTHENTICATED_RESPONSE, { status: 401 });
@@ -103,19 +110,19 @@ export async function POST(request: Request) {
   const end = endOf(start);
   const keys = meals.map(m => m.date + "/" + m.meal_type);
   if (new Set(keys).size !== meals.length || new Set(meals.map(m => m.request_id)).size !== meals.length ||
-    meals.some(m => !m.home || m.date < start || m.date > end || !["dejeuner","diner"].includes(m.meal_type))) {
+    meals.some(m => (m.family_prep && !m.prep_id) || !m.home || m.date < start || m.date > end || !["dejeuner","diner"].includes(m.meal_type))) {
     return NextResponse.json({ error: "Créneaux invalides ou en double." }, { status: 400 });
   }
   return familyTransaction("POST /api/week-plan", async client => {
     await lockKitchen(client, user.id);
     const replay = await client.query(
-      `SELECT request_id, recipe_id, NULL::int AS source, to_char(date,'YYYY-MM-DD') AS day, meal_type, household_id FROM family_meals
+      `SELECT request_id, recipe_id, source_prep_id AS source, source_prep_id IS NOT NULL AS reused, to_char(date,'YYYY-MM-DD') AS day, meal_type, household_id FROM family_meals
        WHERE household_id=home_of($1) AND created_by=$1 AND request_id=ANY($2::uuid[])
-       UNION ALL SELECT request_id, recipe_id, prep_id, to_char(date,'YYYY-MM-DD'), meal_type, household_id FROM meal_plans
+       UNION ALL SELECT request_id, recipe_id, prep_id, false, to_char(date,'YYYY-MM-DD'), meal_type, household_id FROM meal_plans
        WHERE user_id=$1 AND household_id=home_of($1) AND family_meal_id IS NULL AND prep_id IS NOT NULL AND request_id=ANY($2::uuid[])`,
       [user.id, meals.map(m => m.request_id)]);
     if (replay.rows.length && meals.every(m => replay.rows.some(r => r.request_id === m.request_id && r.recipe_id === m.recipe_id &&
-      r.source === (m.prep_id ?? null) && r.day === m.date && r.meal_type === m.meal_type && r.household_id === m.home))) return NextResponse.json({ count: meals.length });
+      r.source === (m.prep_id ?? null) && r.reused===!!m.family_prep && r.day === m.date && r.meal_type === m.meal_type && r.household_id === m.home))) return NextResponse.json({ count: meals.length });
     const occupied = await client.query<Slot>(bookedSql, [user.id, start, end]);
     if (replay.rows.length || occupied.rows.some(s => keys.includes(slotKey(s))) || meals.some(m => m.date < todayInAppTimezone())) {
       throw new FamilyRefusal(409, "La semaine a changé. Actualisez les propositions.");
@@ -125,6 +132,15 @@ export async function POST(request: Request) {
     for (const meal of meals) {
       if (!meal.prep_id) {
         await createFamilyMeal(client, user.id, meal);
+        continue;
+      }
+      if (meal.family_prep) {
+        const prep = await lockPrep(client,user.id,meal.prep_id,today);
+        if (!prep || meal.recipe_id!==prep.recipe_id || prep.storage!=="frais" ||
+            totalPortions(meal)>prep.available+1e-8 || meal.date<prep.cooked_on || meal.date>prep.use_by)
+          throw new FamilyRefusal(409,"Ces restes ne sont plus disponibles. Actualisez la semaine.");
+        const {id} = await createFamilyMeal(client,user.id,meal);
+        await client.query("UPDATE family_meals SET source_prep_id=$1 WHERE id=$2",[prep.id,id]);
         continue;
       }
       // Les restes sont réservés au compte qui les consommera, comme dans la fiche du plat.

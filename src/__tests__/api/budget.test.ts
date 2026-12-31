@@ -36,5 +36,8 @@ describeDb("Budget du foyer",()=>{
     expect((await send({action:"remove",id,home:(await get(b.token)).home},b.token)).status).toBe(404);
     expect((await send({action:"remove",id})).status).toBe(200);
     expect((await view()).incomplete).toBe(true);
+    expect((await send({action:"add",bill:{...bill,day:start,articles:2,total:400,lines:[
+      line,{label:"Savon",count:1,cents:150,food:false}]}})).status).toBe(200);
+    expect(await view()).toMatchObject({paid:250,bookedCost:50});
   });
 });

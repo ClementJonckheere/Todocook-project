@@ -17,7 +17,7 @@ export async function GET(request: NextRequest) {
        JOIN recipe_ingredients ri ON r.id = ri.recipe_id
        JOIN ingredients i ON ri.ingredient_id = i.id
        LEFT JOIN pantry_items pi ON pi.ingredient_id = i.id AND pi.household_id = home_of(mp.user_id)
-       WHERE mp.user_id = $1 AND pi.id IS NULL AND mp.prep_id IS NULL
+       WHERE mp.user_id = $1 AND pi.id IS NULL AND mp.prep_id IS NULL AND NOT EXISTS (SELECT 1 FROM family_meals fm WHERE fm.id=mp.family_meal_id AND fm.source_prep_id IS NOT NULL)
        ORDER BY i.category, i.name`,
       [userId]
     );

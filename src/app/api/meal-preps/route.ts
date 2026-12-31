@@ -164,6 +164,8 @@ export async function PATCH(request: Request) {
       }
       if (!locked || locked.remaining <= EPSILON) throw new Refusal(404, "Plat introuvable");
       if (action === "freeze") {
+        if ((await client.query("SELECT 1 FROM family_meals WHERE source_prep_id=$1 AND prep_id IS NULL AND date >= $2",[id,today])).rowCount)
+          throw new Refusal(409,"Ce plat est prévu pour le foyer. Retirez le repas avant de le congeler.");
         if (locked.storage === "congelateur") throw new Refusal(409, "Ce plat est déjà au congélateur.");
         if (locked.use_by < today) throw new Refusal(409, "Date dépassée : ce plat ne se congèle plus.");
         await client.query("UPDATE meal_preps SET storage = 'congelateur', use_by = $2, updated_at = NOW() WHERE id = $1", [id, limitFor("congelateur", today)]);
@@ -217,7 +219,7 @@ export async function DELETE(request: Request) {
       // Les portions comptées n'y servent pas : seuls les ingrédients retirés à la cuisson sont lus
       const locked = await lockPrep(client, user.id, id, todayInAppTimezone());
       if (!locked) throw new Refusal(404, "Plat introuvable");
-      const family = await client.query("SELECT 1 FROM family_meals WHERE prep_id = $1", [id]);
+      const family = await client.query("SELECT 1 FROM family_meals WHERE prep_id = $1 OR source_prep_id=$1", [id]);
       if (family.rowCount) throw new Refusal(409, "Plat d’un repas du foyer : annulez le service depuis ce repas.");
       const cancellable = await client.query(
         `SELECT 1 FROM meal_preps p WHERE p.id=$1 AND p.user_id=$2 AND p.departed_portions=0
