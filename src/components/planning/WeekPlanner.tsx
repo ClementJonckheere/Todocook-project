@@ -5,6 +5,7 @@ import { format, parseISO } from "date-fns";
 import { fr } from "date-fns/locale";
 import { Lock, LockOpen, RefreshCw, Sparkles } from "lucide-react";
 import { BottomSheet } from "@/components/ui/BottomSheet";
+import { euros } from "@/lib/receipt-budget";
 import { apiUrl } from "@/lib/api";
 import { timeoutSignal } from "@/lib/abort";
 import { newRequestId } from "@/lib/request-id";
@@ -45,6 +46,9 @@ export function WeekPlanner({ days, today, home, me, saved }: {
   const future = days.filter(day => day >= today);
   const slots = schedule(future, mode);
   const portions = totalPortions(diners);
+  const budget = data?.budget;
+  const estimated = (budget?.bookedCost ?? 0) + picks.reduce((total,p)=>total+(p.cost ?? 0),0);
+  const partial = budget?.incomplete || picks.some(p=>p.incomplete);
   const url = apiUrl("/api/week-plan");
 
   const solo = (people: Diners) => people.members.length === 1 && people.members[0].id === me && !people.guests && !people.profiles.length;
@@ -104,6 +108,11 @@ export function WeekPlanner({ days, today, home, me, saved }: {
           {modes.map(m => <button type="button" key={m} aria-pressed={mode === m} onClick={() => update(m, diners, skip)}
             className={action + " aria-pressed:bg-primary-100 dark:aria-pressed:bg-primary-900"}>{m}</button>)}
         </div>
+        {budget && (budget.cap || Object.keys(budget.prices).length > 0) && <div className="rounded-xl border p-3 text-sm">
+          <strong>Achats de la semaine · {partial && "au moins "}{euros(estimated)}</strong>
+          {budget.cap && <p>Objectif du foyer · {euros(budget.cap)}{estimated > budget.cap && " · dépassement estimé"}</p>}
+          <p>{partial ? "Estimation partielle, des prix manquent." : "Estimation selon vos derniers tickets."} Hors ajouts manuels.</p>
+        </div>}
         <details>
           <summary className="cursor-pointer py-2 font-semibold">Convives · {portions.toLocaleString("fr-FR")} {portions > 1 ? "portions" : "portion"} par repas</summary>
           <DinersPicker home={home} me={me} value={diners} onChange={d => update(mode, d, skip)} disabled={busy} />
@@ -133,6 +142,11 @@ export function WeekPlanner({ days, today, home, me, saved }: {
             {booked.length ? booked.map((b,i) => <p key={i}>{b.name}</p>) : item ?
               <div className="flex items-center gap-1">
                 <div className="min-w-0 flex-1"><p className="break-words font-semibold">{item.recipe.name}</p>
+                  {budget && !item.prep && item.recipe.needs.some(n=>budget.prices[n.key]) && (() => {
+                    const total = item.recipe.needs.reduce((sum,n)=>sum+(budget.prices[n.key] ?? 0)*n.quantity,0);
+                    const unknown = item.recipe.needs.some(n=>!budget.prices[n.key]);
+                    return <p className="text-xs">{unknown ? "Prix partiel" : "Ingrédients"} · {euros(total*portions)} · {euros(total)}/portion</p>;
+                  })()}
                   {item.prep ? <p className="text-xs font-semibold text-primary-700 dark:text-primary-300">Reste au frais · à finir le {format(parseISO(item.prep.use_by), "dd/MM")} · aucun achat</p> :
                     <p className="text-xs">{item.covered}/{item.recipe.needs.length} ingrédients en stock{item.urgent && " · À utiliser vite"}
                       {!!item.shared && " · Paquet partagé avec un autre repas"}</p>}</div>

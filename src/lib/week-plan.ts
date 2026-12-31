@@ -1,4 +1,4 @@
-import { remainingPack } from "./purchase";
+import { remainingPack, purchase } from "./purchase";
 import type { MealPrep } from "./meal-prep";
 import { stockUsability, type DateType } from "./expiry";
 import { outOfSeason } from "./season";
@@ -9,13 +9,14 @@ export type Lot = Need & { expiry: string | null; kind: DateType };
 export type Dish = { id: number; name: string; favorite: boolean; foods: string[]; needs: Need[] };
 export type Leftover = Pick<MealPrep, "id" | "recipe_id" | "recipe_name" | "available" | "cooked_on" | "use_by">;
 export type WeekData = {
+  budget?: { cap: number | null; prices: Record<string,number>; bookedCost: number; incomplete: boolean };
   preps?: Leftover[];
   carry?: [string, number][];
   recipes: Dish[];
   lots: Lot[];
   booked: (Slot & { name: string })[];
 };
-export type Picked = Slot & { recipe: Dish; covered: number; urgent: boolean; shared?: number; prep?: Leftover };
+export type Picked = Slot & { recipe: Dish; covered: number; urgent: boolean; cost?: number; incomplete?: boolean; shared?: number; prep?: Leftover };
 export const slotKey = (s: Slot) => s.date + "/" + s.meal_type;
 
 // Les lots arrivent déjà triés par échéance. Chaque simulation possède son propre solde.
@@ -49,6 +50,8 @@ export function generateWeek(data: WeekData, slots: Slot[], portions: number,
   const stock = inventory(data.lots);
   // Solde prévisionnel des achats, distinct des quantités réellement en stock.
   const carry = new Map(data.carry);
+  const budget = data.budget;
+  let spent = budget?.bookedCost ?? 0;
   const preps = (data.preps ?? []).map(p => ({ ...p })).sort((a,b) => a.use_by.localeCompare(b.use_by));
   const usable = (prep: Leftover, date: string) => portions > 0 && prep.available + 1e-8 >= portions &&
     prep.cooked_on <= date && date <= prep.use_by;
@@ -69,21 +72,32 @@ export function generateWeek(data: WeekData, slots: Slot[], portions: number,
     const covered = lines.filter(l => l.ratio >= 0.999999).length;
     const availability = lines.reduce((s,l) => s + l.ratio, 0) / lines.length;
     const repeated = recipe.foods.reduce((sum, food) => sum + (frequency.get(food) ?? 0), 0);
-    let shared = 0;
+    let shared = 0, cost = 0, incomplete = false;
     for (const [i, need] of recipe.needs.entries()) {
-      if (!need.pack) continue;
       const missing = (1 - lines[i].ratio) * portions * need.quantity;
       if (missing <= 1e-8) continue;
       const balance = carry.get(need.key) ?? 0;
+      if (missing > balance + 1e-8 && budget) {
+        const amount = missing - balance;
+        const price = budget.prices[need.key];
+        if (price) cost += (purchase(amount, need.pack)?.quantity ?? amount) * price;
+        else incomplete = true;
+      }
+      if (!need.pack) continue;
       if (balance > 1e-8 && balance + 1e-8 >= missing) shared++;
       if (apply) carry.set(need.key, remainingPack(balance, missing, need.pack));
     }
-    const points = Math.min(20, 12 * shared) + 50 * availability + (urgent ? 25 : 0) + (recipe.favorite ? 5 : 0) - 6 * repeated;
-    return { points, urgent, covered, shared };
+    // L'objectif reste indicatif. Une recette entièrement chiffrée dans le budget
+    // prime sur les estimations partielles, puis sur les dépassements connus.
+    const penalty = !budget?.cap ? 0 : spent + cost > budget.cap + 1e-6 ? 500 : incomplete ? 150 :
+      Math.min(50, cost / budget.cap * 100);
+    if (apply) spent += cost;
+    const points = -penalty + Math.min(20, 12 * shared) + 50 * availability + (urgent ? 25 : 0) + (recipe.favorite ? 5 : 0) - 6 * repeated;
+    return { points, urgent, covered, shared, cost, incomplete };
   };
   const save = ({date, meal_type}: Slot, recipe: Dish) => {
-    const { urgent, covered, shared } = score(recipe, date, true);
-    result.push({date, meal_type, recipe, urgent, covered, shared});
+    const { urgent, covered, shared, cost, incomplete } = score(recipe, date, true);
+    result.push({date, meal_type, recipe, urgent, covered, shared, cost, incomplete});
     used.add(nameKey(recipe.name));
     for (const food of recipe.foods) if (!staple.test(food)) frequency.set(food, (frequency.get(food) ?? 0) + 1);
   };

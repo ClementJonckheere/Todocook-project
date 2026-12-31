@@ -1,4 +1,5 @@
-import { packSize, remainingPack } from "@/lib/purchase";
+import { householdPrices } from "@/lib/budget-prices";
+import { packSize, remainingPack, purchase } from "@/lib/purchase";
 import { activePreps, lockPrep } from "@/lib/meal-prep-server";
 import { NextResponse } from "next/server";
 import { z } from "zod";
@@ -39,7 +40,7 @@ export async function GET(request: Request) {
   if (params.response) return params.response;
   const { start } = params.data;
   const end = endOf(start), today = todayInAppTimezone();
-  const [booked, catalog, lots, needs, prepared] = await Promise.all([
+  const [booked, catalog, lots, needs, prepared, rates] = await Promise.all([
     query<Slot & { name: string }>(bookedSql, [user.id, start, end]),
     query<Food & { package_quantity: number | null; package_unit: string | null; recipe: number; title: string; favorite: boolean; amount: number; measure: string }>(
       `SELECT r.id AS recipe, r.name AS title, fav.recipe_id IS NOT NULL AS favorite,
@@ -54,17 +55,26 @@ export async function GET(request: Request) {
        WHERE p.household_id=home_of($1) ORDER BY l.expires_at NULLS LAST, l.id`, [user.id]),
     plannedNeeds(user.id, today, end, today),
     activePreps(user.id, today),
+    householdPrices(user.id),
   ]);
   const stock = inventory(lots.rows.map(l => ({ ...normalize(l, l.amount, l.measure), expiry: l.expiry, kind: l.kind })));
   // Seul le manque de la semaine affichée ouvre des paquets prévisionnels.
   const carry = new Map<string, number>();
+  const budget = { ...rates, bookedCost: 0, incomplete: false };
   for (const n of needs.rows) {
     const line = normalize(n, n.needed, n.recipe_unit);
     const used = take(stock, line, n.date, 1, true);
     const pack = packSize(n, line.key.split(":")[1]);
-    if (pack && n.date >= start) {
+    if (n.date >= start) {
       const missing = (1 - used.ratio) * line.quantity;
-      carry.set(line.key, remainingPack(carry.get(line.key) ?? 0, missing, pack));
+      const balance = carry.get(line.key) ?? 0;
+      if (missing > balance + 1e-8) {
+        const amount = missing - balance;
+        const price = rates.prices[line.key];
+        if (price) budget.bookedCost += (purchase(amount,pack)?.quantity ?? amount) * price;
+        else budget.incomplete = true;
+      }
+      if (pack) carry.set(line.key, remainingPack(balance, missing, pack));
     }
   }
   const recipes = new Map<number, Dish>();
@@ -78,7 +88,7 @@ export async function GET(request: Request) {
   }
   const preps = prepared.filter(p => p.storage === "frais" && p.available > 0 && p.use_by >= start && p.use_by >= today && p.cooked_on <= end)
     .map(({id, recipe_id, recipe_name, available, cooked_on, use_by}) => ({id, recipe_id, recipe_name, available, cooked_on, use_by}));
-  const data: WeekData = { preps, carry: [...carry], booked: booked.rows, recipes: [...recipes.values()].filter(r => r.needs.length >= 2 && mainDish(r.name)),
+  const data: WeekData = { budget, preps, carry: [...carry], booked: booked.rows, recipes: [...recipes.values()].filter(r => r.needs.length >= 2 && mainDish(r.name)),
     lots: [...stock.values()].flat().filter(l => l.quantity > 0) };
   return NextResponse.json(data, { headers: { "Cache-Control": "private, no-store" } });
 }

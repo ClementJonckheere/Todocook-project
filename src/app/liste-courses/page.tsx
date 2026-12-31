@@ -17,6 +17,8 @@ import { extraQuantityLabel, type ShoppingExtra } from "@/lib/shopping-extras";
 import { isItemChecked, type ShoppingCheck } from "@/lib/shopping-checks";
 import { AddShoppingExtraSheet } from "@/components/shopping/AddShoppingExtraSheet";
 import { EditShoppingExtraSheet } from "@/components/shopping/EditShoppingExtraSheet";
+import { euros } from "@/lib/receipt-budget";
+import { purchase } from "@/lib/purchase";
 import { PackChoice } from "@/components/shopping/PackChoice";
 import { PutAwaySheet } from "@/components/shopping/PutAwaySheet";
 import { putAwayCandidates } from "@/lib/put-away";
@@ -36,6 +38,7 @@ interface ShoppingItem {
   in_pantry: number;
   to_buy: number;
   pack_size?: number;
+  unit_price?: number;
   /** Une date dépassée de type inconnu au garde-manger : le stock n'est pas compté */
   to_check?: boolean;
 }
@@ -288,6 +291,11 @@ function WeeklyList({ initialDay }: { initialDay: string | null }) {
   );
 
   // Compteur calculé sur les articles de la semaine affichée
+  const estimate = (item: ShoppingItem) => {
+    const bought = checks.find(c => c.ingredient_id === item.id && c.unit === item.unit && c.quantity >= item.to_buy);
+    return (bought?.quantity ?? purchase(item.to_buy, item.pack_size)?.quantity ?? item.to_buy) * (item.unit_price ?? 0);
+  };
+  const priced = items.filter(item => item.unit_price);
   const totalItems = items.length + extras.length;
   const checkedCount = items.filter((item) => isItemChecked(item, checks)).length + extras.filter((extra) => extra.checked).length;
 
@@ -387,6 +395,10 @@ function WeeklyList({ initialDay }: { initialDay: string | null }) {
               </div>
             )}
             {/* Progress bar */}
+            {priced.length > 0 && <p className="rounded-xl bg-white p-3 text-sm dark:bg-gray-800">
+              <strong>Panier estimé · {euros(priced.reduce((sum,item)=>sum+estimate(item),0))}</strong>
+              <span className="block">{priced.length}/{items.length} ingrédients chiffrés · derniers prix du foyer, hors ajouts manuels</span>
+            </p>}
             {totalItems > 0 && (
               <div className="bg-white dark:bg-gray-800 rounded-xl p-3">
                 <div className="h-2 bg-gray-100 dark:bg-gray-700 rounded-full overflow-hidden">
@@ -508,6 +520,7 @@ function WeeklyList({ initialDay }: { initialDay: string | null }) {
                           </p>
                           <p className="text-xs text-gray-500 dark:text-gray-400">
                             {quantityText(item.to_buy, item.unit)}
+                            {item.unit_price && <span> · ≈ {euros(estimate(item))}</span>}
                             {isChecked && bought && bought > item.to_buy ? <strong> · acheté {quantityText(bought, item.unit)}</strong> : null}
                             {item.in_pantry > 0 && (
                               <span className="text-primary-600 dark:text-primary-400">
