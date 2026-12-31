@@ -1,0 +1,99 @@
+import { NextResponse } from "next/server";
+import { z } from "zod";
+import { addDays, formatISO, parseISO } from "date-fns";
+import { getAuthUser, UNAUTHENTICATED_RESPONSE } from "@/lib/auth";
+import { parseJsonBody, parseQuery } from "@/lib/api-validation";
+import { query } from "@/lib/db";
+import { familyTransaction } from "@/lib/family-route";
+import { createFamilyMeal, FamilyRefusal } from "@/lib/family-meals-server";
+import { lockKitchen } from "@/lib/kitchen";
+import { familyMealCreateSchema, isoDate } from "@/lib/schemas";
+import { mainDish } from "@/lib/season";
+import { inventory, slotKey, take, type Dish, type Slot, type WeekData } from "@/lib/week-plan";
+import { plannedNeeds } from "@/lib/planned-needs";
+import { convertQuantity } from "@/lib/pantry-sync";
+import { todayInAppTimezone } from "@/lib/timezone";
+import type { DateType } from "@/lib/expiry";
+
+export const dynamic = "force-dynamic";
+const week = z.object({ start: isoDate });
+const endOf = (start: string) => formatISO(addDays(parseISO(start), 6), { representation: "date" });
+const bookedSql = `SELECT to_char(m.date,'YYYY-MM-DD') AS date, m.meal_type, r.name
+  FROM meal_plans m JOIN recipes r ON r.id=m.recipe_id
+  WHERE m.user_id=$1 AND m.family_meal_id IS NULL AND m.date BETWEEN $2 AND $3
+  UNION ALL SELECT to_char(f.date,'YYYY-MM-DD'), f.meal_type, r.name
+  FROM family_meals f JOIN recipes r ON r.id=f.recipe_id
+  WHERE f.household_id=home_of($1) AND f.date BETWEEN $2 AND $3`;
+type Food = { id: number; name: string; barcode: string | null; unit: string };
+function normalize(i: Food, amount: number, unit: string) {
+  const value = convertQuantity(i, Number(amount), unit, i.unit);
+  return { key: i.id + ":" + (value === null ? unit : i.unit), quantity: value ?? Number(amount) };
+}
+
+export async function GET(request: Request) {
+  const user = await getAuthUser(request);
+  if (!user) return NextResponse.json(UNAUTHENTICATED_RESPONSE, { status: 401 });
+  const params = parseQuery(request, week);
+  if (params.response) return params.response;
+  const { start } = params.data;
+  const end = endOf(start), today = todayInAppTimezone();
+  const [booked, catalog, lots, needs] = await Promise.all([
+    query<Slot & { name: string }>(bookedSql, [user.id, start, end]),
+    query<Food & { recipe: number; title: string; favorite: boolean; amount: number; measure: string }>(
+      `SELECT r.id AS recipe, r.name AS title, fav.recipe_id IS NOT NULL AS favorite,
+        i.id, i.name, i.unit, i.barcode, ri.quantity / GREATEST(r.servings,1) AS amount, COALESCE(ri.unit,'g') AS measure
+       FROM recipes r JOIN recipe_ingredients ri ON ri.recipe_id=r.id JOIN ingredients i ON i.id=ri.ingredient_id
+       LEFT JOIN recipe_favorites fav ON fav.recipe_id=r.id AND fav.user_id=$1
+       WHERE r.is_public OR r.shared_household_id=home_of($1) ORDER BY r.id, i.id`, [user.id]),
+    query<Food & { amount: number; measure: string; expiry: string | null; kind: DateType }>(
+      `SELECT i.id, i.name, i.barcode, i.unit, l.quantity AS amount, p.unit AS measure,
+        to_char(l.expires_at,'YYYY-MM-DD') AS expiry, l.date_type AS kind
+       FROM pantry_items p JOIN pantry_lots l ON l.pantry_item_id=p.id JOIN ingredients i ON i.id=p.ingredient_id
+       WHERE p.household_id=home_of($1) ORDER BY l.expires_at NULLS LAST, l.id`, [user.id]),
+    plannedNeeds(user.id, today, end, today),
+  ]);
+  const stock = inventory(lots.rows.map(l => ({ ...normalize(l, l.amount, l.measure), expiry: l.expiry, kind: l.kind })));
+  for (const n of needs.rows) take(stock, normalize(n, n.needed, n.recipe_unit), n.date, 1, true);
+  const recipes = new Map<number, Dish>();
+  for (const row of catalog.rows) {
+    if (!recipes.has(row.recipe)) recipes.set(row.recipe, { id: row.recipe, name: row.title, favorite: row.favorite, foods: [], needs: [] });
+    const dish = recipes.get(row.recipe)!;
+    const line = normalize(row, row.amount, row.measure);
+    const same = dish.needs.find(n => n.key === line.key);
+    if (same) same.quantity += line.quantity;
+    else { dish.needs.push(line); dish.foods.push(row.name); }
+  }
+  const data: WeekData = { booked: booked.rows, recipes: [...recipes.values()].filter(r => r.needs.length >= 2 && mainDish(r.name)),
+    lots: [...stock.values()].flat().filter(l => l.quantity > 0) };
+  return NextResponse.json(data, { headers: { "Cache-Control": "private, no-store" } });
+}
+
+const batch = week.extend({ meals: z.array(familyMealCreateSchema).min(1).max(14) });
+export async function POST(request: Request) {
+  const user = await getAuthUser(request);
+  if (!user) return NextResponse.json(UNAUTHENTICATED_RESPONSE, { status: 401 });
+  const parsed = await parseJsonBody(request, batch);
+  if (parsed.response) return parsed.response;
+  const { start, meals } = parsed.data;
+  const end = endOf(start);
+  const keys = meals.map(m => m.date + "/" + m.meal_type);
+  if (new Set(keys).size !== meals.length || new Set(meals.map(m => m.request_id)).size !== meals.length ||
+    meals.some(m => !m.home || m.date < start || m.date > end || !["dejeuner","diner"].includes(m.meal_type))) {
+    return NextResponse.json({ error: "Créneaux invalides ou en double." }, { status: 400 });
+  }
+  return familyTransaction("POST /api/week-plan", async client => {
+    await lockKitchen(client, user.id);
+    const replay = await client.query(
+      `SELECT request_id, recipe_id, to_char(date,'YYYY-MM-DD') AS day, meal_type, household_id FROM family_meals
+       WHERE household_id=home_of($1) AND created_by=$1 AND request_id=ANY($2::uuid[])`,
+      [user.id, meals.map(m => m.request_id)]);
+    if (replay.rows.length && meals.every(m => replay.rows.some(r => r.request_id === m.request_id && r.recipe_id === m.recipe_id &&
+      r.day === m.date && r.meal_type === m.meal_type && r.household_id === m.home))) return NextResponse.json({ count: meals.length });
+    const occupied = await client.query<Slot>(bookedSql, [user.id, start, end]);
+    if (replay.rows.length || occupied.rows.some(s => keys.includes(slotKey(s))) || meals.some(m => m.date < todayInAppTimezone())) {
+      throw new FamilyRefusal(409, "La semaine a changé. Actualisez les propositions.");
+    }
+    for (const meal of meals) await createFamilyMeal(client, user.id, meal);
+    return NextResponse.json({ count: meals.length }, { status: 201 });
+  });
+}

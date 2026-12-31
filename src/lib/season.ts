@@ -24,10 +24,12 @@ export function outOfSeason(names: string[], date: string) {
   });
 }
 
+export const mainDish = (name: string) => !/\b(dessert|gateau|gâteau|cookies?|smoothie|pancakes?|compote|crêpes?|porridge|muffins?|gaufres?|brioche|brownie|tiramisu)\b/i.test(name);
+
 type Choice = { id: number; name: string; foods?: string[]; is_favorite: boolean; can_share?: boolean };
 export function weekIdeas<T extends Choice>(choices: T[], days: string[]) {
   const used = new Set<string>();
-  const pool = choices.filter(r => r.can_share && (r.foods?.length ?? 0) >= 2 && !/\b(dessert|gateau|gâteau|cookies?|smoothie|pancakes?|compote|crêpes?|porridge|muffins?|gaufres?|brioche|brownie|tiramisu)\b/i.test(r.name))
+  const pool = choices.filter(r => r.can_share && (r.foods?.length ?? 0) >= 2 && mainDish(r.name))
     .sort((a,b) => Number(b.is_favorite) - Number(a.is_favorite) || a.id - b.id);
   return days.flatMap(date => {
     const available = pool.filter(r => !used.has(r.name) && !outOfSeason(r.foods!, date).length);

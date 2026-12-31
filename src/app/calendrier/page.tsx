@@ -1,6 +1,7 @@
 "use client";
 
 import { useKitchenRevision } from "@/lib/use-kitchen-sync";
+import { WeekPlanner } from "@/components/planning/WeekPlanner";
 
 import { Suspense, useCallback, useEffect, useRef, useState } from "react";
 import { useRouter, useSearchParams } from "next/navigation";
@@ -321,6 +322,9 @@ function Planning() {
           </button>
         </div>
       </header>
+
+      {home && weekEnd >= today && <WeekPlanner key={weekStart + ":" + home.id} days={days} today={today} home={home} me={user?.id}
+        saved={message => { reload(); setToast({ message, actions: [] }); }} />}
 
       <div role="tablist" aria-label="Jours de la semaine" className="mt-5 grid grid-cols-7 gap-1.5">
         {days.map((day) => {
