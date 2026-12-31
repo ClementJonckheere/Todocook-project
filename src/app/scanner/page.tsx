@@ -133,6 +133,7 @@ export default function ScannerPage() {
           </span>
         </div>
       </header>
+      <Link href="/tickets" className="mt-4 flex min-h-11 items-center justify-center rounded-full bg-white/15 font-semibold">Importer un ticket de caisse</Link>
 
       <div className="relative mt-6 aspect-[4/3] overflow-hidden rounded-[28px] bg-black">
         <div id="scanner-video" className="absolute inset-0 [&_video]:h-full [&_video]:w-full [&_video]:object-cover" />

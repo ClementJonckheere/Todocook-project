@@ -12,7 +12,7 @@ const config = [
     },
   },
   {
-    ignores: [".next/**", "node_modules/**", "mobile/**", "public/sw.js", "scripts/generate-icons.js", "next-env.d.ts"],
+    ignores: [".next/**", "node_modules/**", "mobile/**", "public/sw.js", "public/receipt-assets/**", "scripts/generate-icons.js", "next-env.d.ts"],
   },
 ];
 

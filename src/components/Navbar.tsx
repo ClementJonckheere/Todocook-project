@@ -16,7 +16,7 @@ interface NavItem {
 const navItems: NavItem[] = [
   { href: "/dashboard", label: "Accueil", icon: Home, also: ["/foyer", "/profile", "/mes-recettes", "/suggestions-recettes", "/recommandations-ia", "/progression"] },
   { href: "/calendrier", label: "Planning", icon: CalendarDays, also: ["/liste-courses", "/pense-bete"] },
-  { href: "/scanner", label: "Scanner", icon: ScanBarcode },
+  { href: "/scanner", label: "Scanner", icon: ScanBarcode, also: ["/tickets"] },
   { href: "/garde-manger", label: "Stock", icon: ShoppingBasket, also: ["/gaspillage"] },
   { href: "/journal-alimentaire", label: "Journal", icon: NotebookPen },
 ];
