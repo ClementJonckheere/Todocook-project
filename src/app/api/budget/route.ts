@@ -36,6 +36,7 @@ const stockLine = z.object({
   date_type:dateTypeSchema,
 }).strict().refine(l => !l.date_type || !!l.expires_at);
 const schema = z.discriminatedUnion("action", [
+  z.object({action:z.literal("checkout"),home:id,bill,week:shoppingExtrasQuerySchema.shape.week,items:z.array(stockLine).min(1).max(500)}).strict(),
   z.object({action:z.literal("store"),week:shoppingExtrasQuerySchema.shape.week.optional(),home:id,id,revision:id,items:z.array(stockLine).min(1).max(500)}).strict(),
   z.object({action:z.literal("edit"),home:id,id,revision:id,bill}).strict(),
   z.object({action:z.literal("add"),home:id,bill}).strict(),
@@ -60,13 +61,37 @@ export async function GET(request: Request) {
 export async function POST(request: Request) {
   const user = await getAuthUser(request);
   if (!user) return NextResponse.json(UNAUTHENTICATED_RESPONSE,{status:401});
-  const parsed = await parseJsonBody(request,schema);
+  const parsed = await parseJsonBody(request,schema,256*1024);
   if (parsed.response) return parsed.response;
-  const data = parsed.data;
+  const input = parsed.data;
   return familyTransaction("budget",async client => {
     await lockKitchen(client,user.id);
-    if ((await client.query("SELECT home_of($1) AS id",[user.id])).rows[0].id !== data.home)
+    if ((await client.query("SELECT home_of($1) AS id",[user.id])).rows[0].id !== input.home)
       throw new FamilyRefusal(409,"Votre foyer a changé. Actualisez la page.");
+    if ("bill" in input) {
+      const b = input.bill;
+      const links = b.lines.filter(l => l.ingredient);
+      if (links.length) {
+        const ingredients = await client.query("SELECT id,unit FROM ingredients WHERE id=ANY($1::int[])",[links.map(l=>l.ingredient)]);
+        if (links.some(l => !ingredients.rows.some(i => i.id===l.ingredient && i.unit===l.unit)))
+          throw new FamilyRefusal(400,"Vérifiez les unités et les ingrédients associés.");
+      }
+    }
+    // Le ticket et les lots partagent la transaction et le verrou du foyer.
+    let data;
+    if (input.action === "checkout" || input.action === "add") {
+      const b = input.bill;
+      const saved = await client.query(
+        `INSERT INTO grocery_receipts(household_id,shop,day,purchased_at,total,articles,lines)
+         VALUES ($1,$2,$3,$4,$5,$6,$7) ON CONFLICT DO NOTHING RETURNING id,revision`,
+        [input.home,b.shop,b.day,b.time,b.total,b.articles,JSON.stringify(b.lines)]);
+      if (!saved.rowCount) throw new FamilyRefusal(409,"Ticket déjà enregistré dans ce foyer.");
+      if (input.action === "add") return NextResponse.json({ok:true});
+      const {id, revision} = saved.rows[0] as {id:number;revision:number};
+      data = {action:"store" as const, home:input.home, id, revision, week:input.week, items:input.items};
+    } else {
+      data = input;
+    }
     if (data.action === "store" || data.action === "edit") {
       const {rows} = await client.query<{revision:number; lines:Entry[]; stored_lines:number[]}>(
         "SELECT revision,lines,stored_lines FROM grocery_receipts WHERE id=$1 AND household_id=$2 FOR UPDATE",
@@ -102,7 +127,7 @@ export async function POST(request: Request) {
             purchases.set(ingredient.id,{ingredient,quantity});
           }
         }
-        await syncShopping(client,user.id,data.home,week,today,purchases,async()=>{
+        const summary = await syncShopping(client,user.id,data.home,week,today,purchases,async()=>{
           for (const {item,ingredient} of pending) {
             const result = await addPurchase(client,user.id,ingredient,item.quantity,ingredient.unit,item.expires_at,item.date_type,item.storage);
             if ("conflict" in result) throw new FamilyRefusal(409,"Unité incompatible avec le stock de "+ingredient.name+".");
@@ -113,7 +138,7 @@ export async function POST(request: Request) {
             ? [{index:item.index,ingredient:ingredient.id,date:item.expires_at,kind:item.date_type}] : []);
         await client.query("UPDATE grocery_receipts SET stored_lines=$1,revision=revision+1,observations=observations || $4::jsonb WHERE id=$2 AND household_id=$3",
           [[...indexes],data.id,data.home,JSON.stringify(observations)]);
-        return NextResponse.json({ok:true,stored:pending.length,week});
+        return NextResponse.json({ok:true,id:data.id,stored:pending.length,week,...summary});
       }
       if (receipt.lines.length !== data.bill.lines.length || receipt.lines.some((old,i) => {
         const next = data.bill.lines[i];
@@ -128,27 +153,13 @@ export async function POST(request: Request) {
     } else if (data.action === "remove") {
       const removed = await client.query("DELETE FROM grocery_receipts WHERE id=$1 AND household_id=$2 AND ($3::integer IS NULL OR revision=$3)",[data.id,data.home,data.revision ?? null]);
       if (!removed.rowCount) throw new FamilyRefusal(data.revision ? 409 : 404,"Ticket modifié ou supprimé. Actualisez le budget.");
-    } else {
+    } else if (data.action === "edit") {
       const b = data.bill;
-      const links = b.lines.filter(l => l.ingredient);
-      if (links.length) {
-        const ingredients = await client.query("SELECT id,unit FROM ingredients WHERE id=ANY($1::int[])",[links.map(l=>l.ingredient)]);
-        if (links.some(l => !ingredients.rows.some(i => i.id===l.ingredient && i.unit===l.unit)))
-          throw new FamilyRefusal(400,"Vérifiez les unités et les ingrédients associés.");
-      }
-      if (data.action === "edit") {
-        const updated = await client.query(
+      const updated = await client.query(
           `UPDATE grocery_receipts SET lines=$1,revision=revision+1
            WHERE household_id=$2 AND id=$3 AND revision=$4 AND day=$5 AND purchased_at=$6 AND shop=$7 AND total=$8 AND articles=$9`,
           [JSON.stringify(b.lines),data.home,data.id,data.revision,b.day,b.time,b.shop,b.total,b.articles]);
-        if (!updated.rowCount) throw new FamilyRefusal(409,"Ce ticket a changé. Vérifiez la dernière version.");
-        return NextResponse.json({ok:true});
-      }
-      const saved = await client.query(
-        `INSERT INTO grocery_receipts(household_id,shop,day,purchased_at,total,articles,lines)
-         VALUES ($1,$2,$3,$4,$5,$6,$7) ON CONFLICT DO NOTHING`,
-        [data.home,b.shop,b.day,b.time,b.total,b.articles,JSON.stringify(b.lines)]);
-      if (!saved.rowCount) throw new FamilyRefusal(409,"Ticket déjà enregistré dans ce foyer.");
+      if (!updated.rowCount) throw new FamilyRefusal(409,"Ce ticket a changé. Vérifiez la dernière version.");
     }
     return NextResponse.json({ok:true});
   });

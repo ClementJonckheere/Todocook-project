@@ -1,4 +1,4 @@
-import { receiptLinks, suggestion, unlinked } from "@/lib/receipt-links";
+import { receiptCategories, productKey, nameIndex, firstSuggestion, receiptLinks, suggestion, unlinked } from "@/lib/receipt-links";
 
 const item = {id:2,name:"Pomme de terre",unit:"g"};
 const catalog = new Map([[2,item]]);
@@ -28,4 +28,22 @@ it("demande confirmation sans poids fiable",()=>{
     const result = suggestion(bill.shop,unlinked(saved,true),receiptLinks([{...bill,lines:[saved]}]),catalog);
     expect(result).toMatchObject({automatic:false,amount:1000});
   }
+});
+
+it("retient la dernière catégorie du magasin sauf en cas de contradiction",()=>{
+  const key = productKey(bill.shop,line.label);
+  const ignored = unlinked(line,false);
+  expect(receiptCategories([{...bill,lines:[ignored]},bill]).get(key)).toBe(false);
+  expect(receiptCategories([bill,{...bill,lines:[ignored]}]).get(key)).toBe(true);
+  expect(receiptCategories([{...bill,lines:[ignored,line]},bill]).get(key)).toBeNull();
+  expect(receiptCategories([bill]).has(productKey("Autre",line.label))).toBe(false);
+});
+
+it("propose un nom unique dès le premier achat sans valider le poids à la place du foyer",()=>{
+  const rice = {id:3,name:"Riz",unit:"g"};
+  const line = {...fresh,label:"RIZ 1kg",count:2};
+  const names = nameIndex(new Map([[3,rice]]));
+  expect(firstSuggestion(line,names)).toEqual({item:rice,amount:2000,automatic:false});
+  expect(firstSuggestion({...line,label:"RIZ AU LAIT 1kg"},names)).toBeUndefined();
+  expect(firstSuggestion(line,nameIndex(new Map([[3,rice],[4,{...rice,id:4}]])))).toBeUndefined();
 });
