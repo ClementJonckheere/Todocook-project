@@ -404,3 +404,16 @@ ambigu, sélectionner les convives manuellement. Les parts restent modifiables a
 La phrase est analysée sur l’appareil avec des règles françaises, un repas à la fois. Les nombres de un à
 douze peuvent être écrits en lettres. Le sélecteur charge les titres et ingrédients des recettes accessibles.
 Aucun service d’IA, nouvelle clé ou migration supplémentaire n’est requis.
+
+## V2.3 · Générer ma semaine
+
+Dans le planning de la PWA, ouvrir la semaine souhaitée et toucher « Générer ma semaine ».
+Choisir les dîners, les déjeuners ou les deux, puis ajuster si besoin les convives communs à tous les nouveaux repas.
+Les créneaux passés et les repas déjà enregistrés sont préservés.
+Dans l’aperçu, le cadenas protège une proposition pendant les relances. On peut aussi changer une seule idée ou passer un créneau.
+
+L’algorithme local utilise les recettes publiques et partagées du foyer. Il écarte les produits frais identifiés hors saison,
+réserve les stocks destinés aux repas existants et privilégie les lots proches de leur échéance.
+Il varie les ingrédients et évite les doublons de noms. Si le catalogue ne suffit pas, certains créneaux restent libres.
+Les propositions peuvent nécessiter des achats. Seule la validation crée des repas du foyer, en une transaction,
+et les ingrédients manquants apparaissent dans les courses de la semaine. Aucun stock n’est consommé lors de la planification.

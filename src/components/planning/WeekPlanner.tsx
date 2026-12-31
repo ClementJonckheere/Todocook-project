@@ -1,0 +1,143 @@
+"use client";
+
+import { useRef, useState } from "react";
+import { format, parseISO } from "date-fns";
+import { fr } from "date-fns/locale";
+import { Lock, LockOpen, RefreshCw, Sparkles } from "lucide-react";
+import { BottomSheet } from "@/components/ui/BottomSheet";
+import { apiUrl } from "@/lib/api";
+import { timeoutSignal } from "@/lib/abort";
+import { newRequestId } from "@/lib/request-id";
+import { totalPortions, type Diners } from "@/lib/family-meal";
+import type { Household } from "@/lib/household";
+import { generateWeek, slotKey, type Picked, type Slot, type WeekData } from "@/lib/week-plan";
+import { DinersPicker, everyone } from "./DinersPicker";
+
+const modes = ["Dîners", "Déjeuners", "Les deux"] as const;
+type Mode = typeof modes[number];
+function schedule(days: string[], mode: Mode) {
+  const slots: Slot[] = [];
+  for (const date of days) {
+    if (mode !== "Dîners") slots.push({ date, meal_type: "dejeuner" });
+    if (mode !== "Déjeuners") slots.push({ date, meal_type: "diner" });
+  }
+  return slots;
+}
+const toggle = (list: string[], key: string) => list.includes(key) ? list.filter(k => k !== key) : [...list, key];
+const action = "min-h-11 rounded-full px-3 text-sm font-semibold text-primary-700 dark:text-primary-300";
+
+export function WeekPlanner({ days, today, home, me, saved }: {
+  days: string[]; today: string; home: Household; me?: number; saved: (message: string) => void;
+}) {
+  const [open, setOpen] = useState(false);
+  const [data, setData] = useState<WeekData>();
+  const [mode, setMode] = useState<Mode>("Dîners");
+  const [diners, setDiners] = useState<Diners>(() => everyone(home));
+  const [picks, setPicks] = useState<Picked[]>([]);
+  const [locked, setLocked] = useState<string[]>([]);
+  const [skip, setSkip] = useState<string[]>([]);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+  const [notice, setNotice] = useState("");
+  const attempt = useRef<{ key: string; ids: string[] } | null>(null);
+  const reading = useRef(0);
+  const future = days.filter(day => day >= today);
+  const slots = schedule(future, mode);
+  const portions = totalPortions(diners);
+  const url = apiUrl("/api/week-plan");
+
+  const load = async () => {
+    const id = ++reading.current;
+    const people = everyone(home);
+    setOpen(true); setData(undefined); setError(""); setNotice(""); setDiners(people);
+    setSkip([]); setLocked([]); setPicks([]);
+    try {
+      const res = await fetch(url + "?start=" + days[0], { signal: timeoutSignal(15000) });
+      if (!res.ok) throw Error();
+      const value: WeekData = await res.json();
+      if (id !== reading.current) return;
+      setData(value);
+      setPicks(generateWeek(value, slots, totalPortions(people)));
+    } catch { if (id === reading.current) setError("Impossible de charger la semaine."); }
+  };
+  function update(nextMode: Mode, people: Diners, omitted: string[], only?: string, renew = false) {
+    if (!data) return;
+    const scope = schedule(future, nextMode).filter(s => !omitted.includes(slotKey(s)));
+    const fixed = picks.filter(p => locked.includes(slotKey(p)) || (only && slotKey(p) !== only));
+    const next = generateWeek(data, scope, totalPortions(people), fixed, renew ? picks : []);
+    setPicks(next); setDiners(people); setMode(nextMode); setSkip(omitted);
+    setLocked(locked.filter(k => next.some(p => slotKey(p) === k)));
+    setNotice(renew && next.every(n => picks.some(p => slotKey(n) === slotKey(p) && n.recipe.id === p.recipe.id))
+      ? "Aucune autre combinaison disponible avec ces choix." : "");
+  }
+  const submit = async () => {
+    if (busy || !picks.length) return;
+    const meals = picks.map(({ date, meal_type, recipe }) => ({ date, meal_type, recipe_id: recipe.id, ...diners, home: home.id }));
+    const key = JSON.stringify(meals);
+    if (attempt.current?.key !== key) attempt.current = { key, ids: meals.map(() => newRequestId()) };
+    const ids = attempt.current.ids;
+    setBusy(true); setError("");
+    try {
+      const res = await fetch(url, { method: "POST", headers: { "Content-Type": "application/json" }, signal: timeoutSignal(25000),
+        body: JSON.stringify({ start: days[0], meals: meals.map((m,i) => ({ ...m, request_id: ids[i] })) }) });
+      if (!res.ok) { setError((await res.json()).error || "Vérifiez les repas."); return; }
+      attempt.current = null;
+      setOpen(false);
+      saved(meals.length + " repas ajouté" + (meals.length > 1 ? "s" : "") + " au planning du foyer.");
+    } catch { setError("Enregistrement non confirmé. Réessayez sans modifier la sélection."); }
+    finally { setBusy(false); }
+  };
+  const free = slots.filter(s => !data?.booked.some(b => slotKey(b) === slotKey(s)));
+  return <>
+    <button type="button" onClick={load} className="mt-4 flex min-h-12 w-full items-center justify-center gap-2 rounded-full bg-primary-500 font-semibold text-white">
+      <Sparkles size={18} aria-hidden /> Générer ma semaine
+    </button>
+    <BottomSheet open={open} title="Ma semaine" onClose={() => { if (!busy) { reading.current++; setOpen(false); } }}>
+      {!data && !error && <p role="status">Calcul des repas de saison…</p>}
+      {data && <fieldset disabled={busy} className="flex min-w-0 flex-col gap-3">
+        <div className="flex flex-wrap gap-1">
+          {modes.map(m => <button type="button" key={m} aria-pressed={mode === m} onClick={() => update(m, diners, skip)}
+            className={action + " aria-pressed:bg-primary-100 dark:aria-pressed:bg-primary-900"}>{m}</button>)}
+        </div>
+        <details>
+          <summary className="cursor-pointer py-2 font-semibold">Convives · {portions.toLocaleString("fr-FR")} {portions > 1 ? "portions" : "portion"} par repas</summary>
+          <DinersPicker home={home} me={me} value={diners} onChange={d => update(mode, d, skip)} disabled={busy} />
+        </details>
+        {(!portions || portions > 100) && <p role="alert">Choisissez entre 0,01 et 100 portions dans « Convives ».</p>}
+        <p className="text-sm">Les repas prévus sont conservés. Verrouillez vos idées préférées avant de relancer.</p>
+        <button type="button" disabled={!picks.some(p => !locked.includes(slotKey(p)))} className={action + " border disabled:opacity-40"}
+          onClick={() => update(mode, diners, skip, undefined, true)}>Relancer les propositions</button>
+        {notice && <p role="status" className="text-sm">{notice}</p>}
+        {slots.map(s => {
+          const key = slotKey(s), pin = locked.includes(key), off = skip.includes(key);
+          const booked = data.booked.filter(b => slotKey(b) === key);
+          const item = picks.find(p => slotKey(p) === key);
+          const label = format(parseISO(s.date), "EEE d MMM", { locale: fr }) + (s.meal_type === "diner" ? " · Soir" : " · Midi");
+          return <div key={key} className="rounded-2xl bg-warm-50 px-3 py-2 dark:bg-gray-800">
+            <div className="flex items-center justify-between gap-1 text-sm">
+              <strong className="capitalize">{label}</strong>
+              {booked.length ? <span>Déjà prévu</span> :
+                <button className={action} type="button" onClick={() => update(mode, diners, toggle(skip,key), key)}>{off ? "Inclure" : "Passer"}</button>}
+            </div>
+            {booked.length ? booked.map((b,i) => <p key={i}>{b.name}</p>) : item ?
+              <div className="flex items-center gap-1">
+                <div className="min-w-0 flex-1"><p className="break-words font-semibold">{item.recipe.name}</p>
+                  <p className="text-xs">{item.covered}/{item.recipe.needs.length} ingrédients en stock{item.urgent && " · À utiliser vite"}</p></div>
+                <button type="button" aria-label={"Changer " + label} className="grid size-11 shrink-0 place-items-center disabled:opacity-30" disabled={pin}
+                  onClick={() => update(mode, diners, skip, key, true)}><RefreshCw size={17} /></button>
+                <button type="button" aria-label={(pin ? "Déverrouiller " : "Verrouiller ") + label} aria-pressed={pin} onClick={() => setLocked(toggle(locked,key))}
+                  className="grid size-11 shrink-0 place-items-center rounded-full aria-pressed:bg-primary-100 aria-pressed:text-primary-800">
+                  {pin ? <Lock size={18} /> : <LockOpen size={18} />}</button>
+              </div> : <p className="text-sm">{off ? "Créneau ignoré" : "Aucun autre plat de saison disponible."}</p>}
+          </div>;
+        })}
+        {!free.length && <p>Ces créneaux sont déjà remplis.</p>}
+        <button type="button" disabled={!picks.length || portions <= 0 || portions > 100} onClick={submit}
+          className="sticky bottom-0 min-h-12 rounded-full bg-primary-500 font-semibold text-white disabled:opacity-50">
+          {busy ? "Enregistrement…" : "Ajouter " + picks.length + " repas au planning"}
+        </button>
+      </fieldset>}
+      {error && <p role="alert">{error} <button type="button" onClick={load} className={action}>Actualiser</button></p>}
+    </BottomSheet>
+  </>;
+}
