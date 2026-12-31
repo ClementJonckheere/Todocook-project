@@ -16,13 +16,14 @@ const primary = "h-12 rounded-full bg-primary-500 text-[15px] font-semibold text
  * Repas du foyer : convives (modifiables avant le service), « Repas servi » avec les portions
  * cuisinées, correction de sa propre portion, annulation du service, retrait du planning.
  */
-export function FamilyMealSheet({ meal, home, me, canEat, busy, onClose, onOpenRecipe, onSaveDiners, onServe, onUnserve, onSaveMine, onRemove }: {
+export function FamilyMealSheet({ meal, home, me, canEat, busy, onClose, onReplace, onOpenRecipe, onSaveDiners, onServe, onUnserve, onSaveMine, onRemove }: {
   meal: FamilyMeal | null;
   home: Household | null;
   me: number | undefined;
   canEat: boolean;
   busy: boolean;
   onClose: () => void;
+  onReplace: (meal: FamilyMeal) => void;
   onOpenRecipe: (meal: FamilyMeal) => void;
   onSaveDiners: (meal: FamilyMeal, diners: Diners) => void;
   onServe: (meal: FamilyMeal, cooked: number, storage: PrepStorage) => void;
@@ -52,6 +53,11 @@ export function FamilyMealSheet({ meal, home, me, canEat, busy, onClose, onOpenR
               {meal.planner ? ` · prévu par ${meal.planner}` : ""}
             </span>
           </p>
+          {meal.replace_token && !served && !busy && (
+            <button type="button" onClick={() => onReplace(meal)} className="min-h-12 rounded-full border border-primary-500 font-semibold text-primary-700 dark:text-primary-300">
+              Remplacer ce plat
+            </button>
+          )}
           <button type="button" onClick={() => onOpenRecipe(meal)} className="flex min-h-[56px] items-center gap-3 rounded-[18px] bg-warm-50 px-4 text-left text-[15px] font-semibold dark:bg-gray-800">
             <BookOpen size={20} className="text-primary-500 dark:text-primary-300" aria-hidden="true" /> Voir la recette
           </button>

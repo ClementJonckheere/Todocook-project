@@ -14,7 +14,7 @@ const round2 = (value: number) => Math.round(value * 100) / 100;
 
 export const dynamic = "force-dynamic";
 
-const mealFields = `mp.*, r.name AS recipe_name, COALESCE((mp.nutrition_per_portion->>'calories')::float8, r.calories / GREATEST(r.servings, 1)) AS calories,
+const mealFields = `mp.*, 'personal:' || mp.id || ':' || mp.xmin::text AS replace_token, r.name AS recipe_name, COALESCE((mp.nutrition_per_portion->>'calories')::float8, r.calories / GREATEST(r.servings, 1)) AS calories,
           COALESCE((mp.nutrition_per_portion->>'protein')::float8, r.protein / GREATEST(r.servings, 1)) AS protein,
           COALESCE((mp.nutrition_per_portion->>'carbs')::float8, r.carbs / GREATEST(r.servings, 1)) AS carbs,
           COALESCE((mp.nutrition_per_portion->>'fat')::float8, r.fat / GREATEST(r.servings, 1)) AS fat,

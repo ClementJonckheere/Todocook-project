@@ -4,6 +4,7 @@
 
 /** Repas du foyer tel que renvoyé par GET /api/family-meals */
 export interface FamilyMeal {
+  replace_token?: string;
   id: number;
   recipe_id: number;
   recipe_name: string;

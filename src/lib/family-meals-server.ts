@@ -75,7 +75,7 @@ async function saveDiners(client: PoolClient, mealId: number, diners: z.infer<ty
 }
 
 const MEAL_SELECT = `
-  SELECT f.id, f.recipe_id, r.name AS recipe_name, to_char(f.date, 'YYYY-MM-DD') AS date, f.meal_type, f.guests, f.prep_id,
+  SELECT f.id, 'family:' || f.id || ':' || f.xmin::text AS replace_token, f.recipe_id, r.name AS recipe_name, to_char(f.date, 'YYYY-MM-DD') AS date, f.meal_type, f.guests, f.prep_id,
          planner.first_name AS planner,
          COALESCE((p.nutrition_per_portion->>'calories')::float8, r.calories / GREATEST(r.servings, 1)) AS calories,
          COALESCE((p.nutrition_per_portion->>'protein')::float8, r.protein / GREATEST(r.servings, 1)) AS protein,

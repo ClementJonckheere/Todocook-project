@@ -50,6 +50,17 @@ async function saveDraft(client: PoolClient, user: number, home: number | null, 
   });
   const n = computeRecipeNutrition(lines);
   if (!n) throw new FamilyRefusal(409, "Valeurs nutritionnelles incomplètes.");
+  // Réutiliser uniquement une fiche identique dans le même périmètre de partage.
+  const existing = await client.query(
+    `SELECT r.id FROM recipes r
+     WHERE r.created_by=$1 AND r.shared_household_id IS NOT DISTINCT FROM $2::integer
+       AND NOT r.is_public AND r.name=$3 AND r.instructions=$4 AND r.servings=1
+       AND (SELECT jsonb_agg(jsonb_build_array(i.ingredient_id,i.quantity,i.unit) ORDER BY i.ingredient_id)
+            FROM recipe_ingredients i WHERE i.recipe_id=r.id)=$5::jsonb
+     ORDER BY r.id LIMIT 1 FOR SHARE`,
+    [user, home, name, draft.instructions, JSON.stringify([...lines].sort((a,b) => a.ingredient.id - b.ingredient.id)
+      .map(i => [i.ingredient.id, i.quantity, i.unit]))]);
+  if (existing.rows.length) return existing.rows[0].id as number;
   const result = await client.query(
     `INSERT INTO recipes (name,instructions,prep_time,cook_time,servings,calories,protein,carbs,fat,is_public,created_by,shared_household_id)
      VALUES ($1,$2,10,$3,1,$4,$5,$6,$7,false,$8,$9) RETURNING id`,

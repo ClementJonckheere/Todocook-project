@@ -8,6 +8,16 @@ objectifs nutritionnels personnalisés et listes de courses.
 - **Base de données** : PostgreSQL 16 (driver `pg`, SQL écrit à la main, sans ORM)
 - **Mobile** : Expo SDK 58 / React Native 0.88 dans `mobile/` (Node.js 22.13 minimum), qui consomme la même API
 
+## V2.25 · Composer et remplacer un plat dans la PWA
+
+Dans le planning, choisir « Ajouter un repas » puis « Composer mon plat ».
+Sélectionner la base, la garniture et l’assaisonnement. Les légumes hors saison restent accessibles.
+La composition s’effectue sur l’appareil. « Voir la recette » affiche les quantités et les étapes avant toute écriture.
+La saisie libre reste disponible, par exemple « Pâtes au saumon avec des champignons et de la crème ».
+
+Dans les options d’un plat, « Remplacer ce plat » reprend le créneau, les convives et les portions.
+Vérifier puis confirmer. Si le repas a changé depuis l’ouverture, rouvrir ses options pour repartir de la dernière version.
+
 ## Planifier un dîner dans la PWA
 
 Dans « Ajouter un repas », saisir par exemple « Je voudrais un poulet au curry thaïlandais avec du riz vendredi soir pour 4 personnes ».

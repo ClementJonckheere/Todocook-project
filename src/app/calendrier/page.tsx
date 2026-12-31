@@ -83,6 +83,7 @@ function Planning() {
   const [actionsMeal, setActionsMeal] = useState<Meal | null>(null);
   const [recipe, setRecipe] = useState<{ id: number; portions: number } | null>(null);
   const [searchOpen, setSearchOpen] = useState(false);
+  const [replacement, setReplacement] = useState<PlannedMeal | FamilyMeal>();
   // Plats cuisinés en avance (null : pas encore chargés ou indisponibles)
   const [preps, setPreps] = useState<MealPrep[] | null>(null);
   const [prepOpen, setPrepOpen] = useState<number | null>(null);
@@ -497,6 +498,7 @@ function Planning() {
       </section>
 
       <MealActionsSheet
+        onReplace={meal => { setActionsMeal(null); setReplacement(meal); setSearchOpen(true); }}
         meal={actionsMeal}
         canEat={actionsMeal ? actionsMeal.date <= today : false}
         onClose={() => setActionsMeal(null)}
@@ -513,6 +515,7 @@ function Planning() {
         onDone={(message) => { setPrepOpen(null); setToast({ message, actions: [] }); reload(); }}
       />
       <FamilyMealSheet
+        onReplace={meal => { setFamilyOpen(null); setReplacement(meal); setSearchOpen(true); }}
         meal={familyMeal}
         home={home}
         me={user?.id}
@@ -529,10 +532,11 @@ function Planning() {
       <RecipeSheet recipeId={recipe?.id ?? null} portions={recipe?.portions} onClose={() => setRecipe(null)} />
       <RecipeSearchSheet
         open={searchOpen}
+        replacement={replacement}
         today={today}
         days={days}
         initialDay={selected}
-        onClose={() => setSearchOpen(false)}
+        onClose={() => { setSearchOpen(false); setReplacement(undefined); }}
         onPlanned={(message, date) => {
           setWeekStart(iso(startOfWeek(parseISO(date), { weekStartsOn: 1 })));
           setPickedDay(date);
