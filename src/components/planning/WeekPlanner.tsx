@@ -36,6 +36,7 @@ export function WeekPlanner({ days, today, home, me, saved }: {
   const [picks, setPicks] = useState<Picked[]>([]);
   const [locked, setLocked] = useState<string[]>([]);
   const [skip, setSkip] = useState<string[]>([]);
+  const [reuse, setReuse] = useState(true);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
@@ -46,6 +47,9 @@ export function WeekPlanner({ days, today, home, me, saved }: {
   const portions = totalPortions(diners);
   const url = apiUrl("/api/week-plan");
 
+  const solo = (people: Diners) => people.members.length === 1 && people.members[0].id === me && !people.guests && !people.profiles.length;
+  const options = (value: WeekData, people: Diners, useRest: boolean) =>
+    solo(people) && useRest ? value : { ...value, preps: [] };
   const load = async () => {
     const id = ++reading.current;
     const people = everyone(home);
@@ -57,22 +61,23 @@ export function WeekPlanner({ days, today, home, me, saved }: {
       const value: WeekData = await res.json();
       if (id !== reading.current) return;
       setData(value);
-      setPicks(generateWeek(value, slots, totalPortions(people)));
+      setPicks(generateWeek(options(value, people, reuse), slots, totalPortions(people)));
     } catch { if (id === reading.current) setError("Impossible de charger la semaine."); }
   };
-  function update(nextMode: Mode, people: Diners, omitted: string[], only?: string, renew = false) {
+  function update(nextMode: Mode, people: Diners, omitted: string[], only?: string, renew = false, reuseNext = reuse) {
     if (!data) return;
     const scope = schedule(future, nextMode).filter(s => !omitted.includes(slotKey(s)));
     const fixed = picks.filter(p => locked.includes(slotKey(p)) || (only && slotKey(p) !== only));
-    const next = generateWeek(data, scope, totalPortions(people), fixed, renew ? picks : []);
+    const next = generateWeek(options(data, people, reuseNext), scope, totalPortions(people), fixed, renew ? picks : []);
     setPicks(next); setDiners(people); setMode(nextMode); setSkip(omitted);
-    setLocked(locked.filter(k => next.some(p => slotKey(p) === k)));
-    setNotice(renew && next.every(n => picks.some(p => slotKey(n) === slotKey(p) && n.recipe.id === p.recipe.id))
+    setLocked(locked.filter(k => next.some(p => slotKey(p) === k &&
+      picks.some(old => slotKey(old) === k && old.prep?.id === p.prep?.id && old.recipe.id === p.recipe.id))));
+    setNotice(renew && next.every(n => picks.some(p => slotKey(n) === slotKey(p) && n.recipe.id === p.recipe.id && n.prep?.id === p.prep?.id))
       ? "Aucune autre combinaison disponible avec ces choix." : "");
   }
   const submit = async () => {
     if (busy || !picks.length) return;
-    const meals = picks.map(({ date, meal_type, recipe }) => ({ date, meal_type, recipe_id: recipe.id, ...diners, home: home.id }));
+    const meals = picks.map(({ date, meal_type, recipe, prep }) => ({ date, meal_type, prep_id: prep?.id, recipe_id: recipe.id, ...diners, home: home.id }));
     const key = JSON.stringify(meals);
     if (attempt.current?.key !== key) attempt.current = { key, ids: meals.map(() => newRequestId()) };
     const ids = attempt.current.ids;
@@ -83,7 +88,7 @@ export function WeekPlanner({ days, today, home, me, saved }: {
       if (!res.ok) { setError((await res.json()).error || "Vérifiez les repas."); return; }
       attempt.current = null;
       setOpen(false);
-      saved(meals.length + " repas ajouté" + (meals.length > 1 ? "s" : "") + " au planning du foyer.");
+      saved(meals.length + " repas ajouté" + (meals.length > 1 ? "s" : "") + (picks.some(p => p.prep) ? " au planning." : " au planning du foyer."));
     } catch { setError("Enregistrement non confirmé. Réessayez sans modifier la sélection."); }
     finally { setBusy(false); }
   };
@@ -103,6 +108,12 @@ export function WeekPlanner({ days, today, home, me, saved }: {
           <summary className="cursor-pointer py-2 font-semibold">Convives · {portions.toLocaleString("fr-FR")} {portions > 1 ? "portions" : "portion"} par repas</summary>
           <DinersPicker home={home} me={me} value={diners} onChange={d => update(mode, d, skip)} disabled={busy} />
         </details>
+        {!!data.preps?.length && (solo(diners) ?
+          <label className="flex min-h-11 items-center gap-2 text-sm"><input type="checkbox" checked={reuse}
+            onChange={event => { setReuse(event.target.checked); update(mode, diners, skip, undefined, false, event.target.checked); }} />
+            Utiliser les restes du foyer pour mes repas individuels
+          </label> :
+          <p className="text-sm">Restes au frais disponibles. Sélectionnez uniquement votre compte dans « Convives » pour les répartir.</p>)}
         {(!portions || portions > 100) && <p role="alert">Choisissez entre 0,01 et 100 portions dans « Convives ».</p>}
         <p className="text-sm">Les repas prévus sont conservés. Verrouillez vos idées préférées avant de relancer.</p>
         <button type="button" disabled={!picks.some(p => !locked.includes(slotKey(p)))} className={action + " border disabled:opacity-40"}
@@ -122,7 +133,9 @@ export function WeekPlanner({ days, today, home, me, saved }: {
             {booked.length ? booked.map((b,i) => <p key={i}>{b.name}</p>) : item ?
               <div className="flex items-center gap-1">
                 <div className="min-w-0 flex-1"><p className="break-words font-semibold">{item.recipe.name}</p>
-                  <p className="text-xs">{item.covered}/{item.recipe.needs.length} ingrédients en stock{item.urgent && " · À utiliser vite"}</p></div>
+                  {item.prep ? <p className="text-xs font-semibold text-primary-700 dark:text-primary-300">Reste au frais · à finir le {format(parseISO(item.prep.use_by), "dd/MM")} · aucun achat</p> :
+                    <p className="text-xs">{item.covered}/{item.recipe.needs.length} ingrédients en stock{item.urgent && " · À utiliser vite"}
+                      {!!item.shared && " · Paquet partagé avec un autre repas"}</p>}</div>
                 <button type="button" aria-label={"Changer " + label} className="grid size-11 shrink-0 place-items-center disabled:opacity-30" disabled={pin}
                   onClick={() => update(mode, diners, skip, key, true)}><RefreshCw size={17} /></button>
                 <button type="button" aria-label={(pin ? "Déverrouiller " : "Verrouiller ") + label} aria-pressed={pin} onClick={() => setLocked(toggle(locked,key))}

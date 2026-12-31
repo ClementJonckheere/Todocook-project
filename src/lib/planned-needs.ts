@@ -4,6 +4,7 @@ import { query } from "./db";
 export async function plannedNeeds(userId: number, startDate: string, endDate: string, today: string) {
   return query<{
     id: number; name: string; category: string; unit: string; barcode: string | null;
+    package_quantity: number | null; package_unit: string | null;
     recipe_unit: string; date: string; needed: number;
   }>(
     `WITH portions AS (
@@ -18,7 +19,7 @@ export async function plannedNeeds(userId: number, startDate: string, endDate: s
        FROM family_meals f
        WHERE f.household_id = home_of($1) AND f.date BETWEEN $2 AND $3 AND f.prep_id IS NULL
      )
-     SELECT i.id, i.name, i.category, i.unit, i.barcode, COALESCE(ri.unit, 'g') AS recipe_unit,
+     SELECT i.id, i.name, i.category, i.unit, i.barcode, i.package_quantity, i.package_unit, COALESCE(ri.unit, 'g') AS recipe_unit,
             to_char(p.date, 'YYYY-MM-DD') AS date,
             SUM(ri.quantity * p.portions / GREATEST(r.servings, 1)) AS needed
      FROM portions p

@@ -1,16 +1,21 @@
+import { remainingPack } from "./purchase";
+import type { MealPrep } from "./meal-prep";
 import { stockUsability, type DateType } from "./expiry";
 import { outOfSeason } from "./season";
 
 export type Slot = { date: string; meal_type: "diner" | "dejeuner" };
-export type Need = { key: string; quantity: number };
+export type Need = { key: string; quantity: number; pack?: number };
 export type Lot = Need & { expiry: string | null; kind: DateType };
 export type Dish = { id: number; name: string; favorite: boolean; foods: string[]; needs: Need[] };
+export type Leftover = Pick<MealPrep, "id" | "recipe_id" | "recipe_name" | "available" | "cooked_on" | "use_by">;
 export type WeekData = {
+  preps?: Leftover[];
+  carry?: [string, number][];
   recipes: Dish[];
   lots: Lot[];
   booked: (Slot & { name: string })[];
 };
-export type Picked = Slot & { recipe: Dish; covered: number; urgent: boolean };
+export type Picked = Slot & { recipe: Dish; covered: number; urgent: boolean; shared?: number; prep?: Leftover };
 export const slotKey = (s: Slot) => s.date + "/" + s.meal_type;
 
 // Les lots arrivent déjà triés par échéance. Chaque simulation possède son propre solde.
@@ -42,6 +47,18 @@ const nameKey = (name: string) => name.toLowerCase().trim();
 export function generateWeek(data: WeekData, slots: Slot[], portions: number,
   fixed: Picked[] = [], previous: Picked[] = []) {
   const stock = inventory(data.lots);
+  // Solde prévisionnel des achats, distinct des quantités réellement en stock.
+  const carry = new Map(data.carry);
+  const preps = (data.preps ?? []).map(p => ({ ...p })).sort((a,b) => a.use_by.localeCompare(b.use_by));
+  const usable = (prep: Leftover, date: string) => portions > 0 && prep.available + 1e-8 >= portions &&
+    prep.cooked_on <= date && date <= prep.use_by;
+  const reserve = (slot: Slot, prep: Leftover) => {
+    prep.available -= portions;
+    used.add(nameKey(prep.recipe_name));
+    result.push({ date: slot.date, meal_type: slot.meal_type, prep: { ...prep }, covered: 0, urgent: false,
+      recipe: { id: prep.recipe_id, name: prep.recipe_name, foods: [], needs: [], favorite: false } });
+    taken.add(slotKey(slot));
+  };
   const taken = new Set(data.booked.map(slotKey));
   const used = new Set(data.booked.map(m => nameKey(m.name)));
   const frequency = new Map<string, number>();
@@ -52,12 +69,21 @@ export function generateWeek(data: WeekData, slots: Slot[], portions: number,
     const covered = lines.filter(l => l.ratio >= 0.999999).length;
     const availability = lines.reduce((s,l) => s + l.ratio, 0) / lines.length;
     const repeated = recipe.foods.reduce((sum, food) => sum + (frequency.get(food) ?? 0), 0);
-    const points = 50 * availability + (urgent ? 25 : 0) + (recipe.favorite ? 5 : 0) - 6 * repeated;
-    return { points, urgent, covered };
+    let shared = 0;
+    for (const [i, need] of recipe.needs.entries()) {
+      if (!need.pack) continue;
+      const missing = (1 - lines[i].ratio) * portions * need.quantity;
+      if (missing <= 1e-8) continue;
+      const balance = carry.get(need.key) ?? 0;
+      if (balance > 1e-8 && balance + 1e-8 >= missing) shared++;
+      if (apply) carry.set(need.key, remainingPack(balance, missing, need.pack));
+    }
+    const points = Math.min(20, 12 * shared) + 50 * availability + (urgent ? 25 : 0) + (recipe.favorite ? 5 : 0) - 6 * repeated;
+    return { points, urgent, covered, shared };
   };
   const save = ({date, meal_type}: Slot, recipe: Dish) => {
-    const { urgent, covered } = score(recipe, date, true);
-    result.push({date, meal_type, recipe, urgent, covered});
+    const { urgent, covered, shared } = score(recipe, date, true);
+    result.push({date, meal_type, recipe, urgent, covered, shared});
     used.add(nameKey(recipe.name));
     for (const food of recipe.foods) if (!staple.test(food)) frequency.set(food, (frequency.get(food) ?? 0) + 1);
   };
@@ -66,6 +92,11 @@ export function generateWeek(data: WeekData, slots: Slot[], portions: number,
   for (const slot of ordered) {
     const locked = fixed.find(f => slotKey(f) === slotKey(slot));
     if (locked && !taken.has(slotKey(slot))) {
+      if (locked.prep) {
+        const prep = preps.find(p => p.id === locked.prep!.id);
+        if (prep && usable(prep, slot.date)) reserve(slot, prep);
+        continue;
+      }
       save(slot, locked.recipe);
       taken.add(slotKey(slot));
     }
@@ -73,6 +104,8 @@ export function generateWeek(data: WeekData, slots: Slot[], portions: number,
   for (const slot of ordered) {
     if (taken.has(slotKey(slot))) continue;
     const old = previous.find(p => slotKey(p) === slotKey(slot));
+    const rest = preps.find(p => usable(p, slot.date) && p.id !== old?.prep?.id);
+    if (rest) { reserve(slot, rest); continue; }
     let best: Dish | undefined, top = -Infinity;
     for (const recipe of data.recipes) {
       if (!recipe.needs.length || used.has(nameKey(recipe.name)) || outOfSeason(recipe.foods, slot.date).length) continue;
@@ -80,6 +113,10 @@ export function generateWeek(data: WeekData, slots: Slot[], portions: number,
       if (points > top) { top = points; best = recipe; }
     }
     if (best) save(slot, best);
+    else {
+      const fallback = preps.find(p => usable(p, slot.date));
+      if (fallback) reserve(slot, fallback);
+    }
   }
   return result.sort((a,b) => slotKey(a).localeCompare(slotKey(b)));
 }
