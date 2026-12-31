@@ -1,40 +1,62 @@
 "use client";
 import { useState } from "react";
-import type { SavedBill } from "@/lib/receipt-budget";
+import { format, parseISO, startOfWeek } from "date-fns";
+import Link from "next/link";
+import type { SavedBill, PriorStorage } from "@/lib/receipt-budget";
 import type { CatalogItem } from "@/lib/receipt-links";
 
-type Choice = { skip?: boolean; amount?: string; storage?: string; date?: string; type?: string };
+type Choice = { decision?:string; skip?: boolean; amount?: string; storage?: string; date?: string; type?: string };
 
-export function ReceiptStock({bill, catalog, busy, write}: {
-  bill: SavedBill; catalog: Map<number,CatalogItem>; busy:boolean; write:(payload:object)=>Promise<void>;
+export function ReceiptStock({bill, catalog, busy, write, previous, synced}: {
+  previous:PriorStorage[]; synced?:string; bill: SavedBill; catalog: Map<number,CatalogItem>; busy:boolean; write:(payload:object)=>Promise<void>;
 }) {
   const [choices,setChoices] = useState<Record<number,Choice>>({});
   const [open,setOpen] = useState(false);
+  const [day,setDay] = useState(()=>format(new Date(),"yyyy-MM-dd"));
+  const week = format(startOfWeek(parseISO(day),{weekStartsOn:1}),"yyyy-MM-dd");
   const rows = bill.lines.flatMap((line,index)=>{
     const item = line.ingredient && catalog.get(line.ingredient);
     if (!line.food || !item || item.unit !== line.unit || !line.amount || bill.stored_lines.includes(index)) return [];
-    return [{index,item,label:line.label,max:line.amount}];
+    const prior = open && previous.find(p=>p.ingredient===item.id && p.week===week);
+    return [{index,item,prior,label:line.label,max:line.amount}];
   });
-  const items = rows.filter(r=>!choices[r.index]?.skip).map(({index,max})=>{
+  const selected = rows.filter(r=>!choices[r.index]?.skip);
+  const decided = selected.every(r=>!r.prior || [r.prior.version+"-same",r.prior.version+"-new"].includes(choices[r.index]?.decision ?? ""));
+  const items = selected.map(({index,max,prior})=>{
     const c = choices[index];
-    return {index, quantity:Number(c?.amount?.replace(",",".") ?? max), storage:c?.storage ?? "frais",
+    return {index, prior:prior ? {version:prior.version,already:c?.decision===prior.version+"-same"} : undefined,
+      quantity:prior && c?.decision===prior.version+"-same" ? Math.min(max,100000) : Number(c?.amount?.replace(",",".") ?? max), storage:c?.storage ?? "frais",
       expires_at:c?.date || null, date_type:c?.date && c.type || null};
   });
-  const valid = items.every(i=>i.quantity>0 && i.quantity<=Math.min(100000,bill.lines[i.index].amount!));
+  const valid = items.every(i=>i.prior?.already || (i.quantity>0 && i.quantity<=Math.min(100000,bill.lines[i.index].amount!)));
   const field = "block w-full min-w-0 rounded-xl border bg-transparent p-2 text-base";
   return <div className="my-2 text-sm">
-    {!!bill.stored_lines.length && <p role="status">{bill.stored_lines.length} ligne(s) déjà rangée(s). Les modifications du ticket ne changent pas le stock.</p>}
+    {synced && <Link className="block py-3 font-semibold underline" href={"/liste-courses?semaine="+synced}>
+      Voir les courses restantes du {format(parseISO(synced),"dd/MM/yyyy")}
+    </Link>}
+    {!!bill.stored_lines.length && <p role="status">{bill.stored_lines.length} ligne(s) traitée(s). Les modifications du ticket ne changent pas le stock.</p>}
     {rows.length ? <details onToggle={e=>setOpen(e.currentTarget.open)}>
       <summary className="cursor-pointer py-3 font-semibold">Ranger au garde-manger · {rows.length} ligne(s)</summary>
       {open && <fieldset disabled={busy} className="min-w-0 space-y-3">
-        <p>Décochez les achats déjà ajoutés autrement. Même avec une quantité réduite, la ligne sera marquée comme rangée.</p>
-        {rows.map(({index,item,label,max})=>{
+        <label className="block">Liste de la semaine du {format(parseISO(week),"dd/MM/yyyy")}
+          <input type="date" className={field} value={day} onChange={e=>{if(e.target.value) setDay(e.target.value);}}/>
+        </label>
+        <p>Les repas sont prioritaires. Le surplus réduit les ajouts manuels du catalogue. Décochez les achats déjà ajoutés autrement. Même avec une quantité réduite, la ligne sera marquée comme rangée.</p>
+        {rows.map(({index,item,label,max,prior})=>{
           const c = choices[index] ?? {};
           const update = (patch:Choice)=>setChoices(old=>({...old,[index]:{...old[index],...patch}}));
           return <div key={index} className="space-y-2 border-t pt-2">
             <label className="flex items-center gap-2"><input className="size-5 shrink-0" type="checkbox" checked={!c.skip}
               onChange={e=>update({skip:!e.target.checked})}/>{item.name} · {label}</label>
-            {!c.skip && <>
+            {!c.skip && prior && <label className="block rounded-xl border p-2">
+              Dernier rangement depuis la liste · {prior.quantity} {prior.unit}
+              <select className={field} value={c.decision ?? ""} onChange={e=>update({decision:e.target.value})}>
+                <option value="">Est-ce le même achat ?</option>
+                <option value={prior.version+"-same"}>Oui, déjà en stock</option>
+                <option value={prior.version+"-new"}>Ajouter une quantité au stock</option>
+              </select>
+            </label>}
+            {!c.skip && (!prior || c.decision===prior.version+"-new") && <>
               <label className="block">Quantité sur {max} {item.unit}
                 <input className={field} inputMode="decimal" value={c.amount ?? max} onChange={e=>update({amount:e.target.value})}/>
               </label>
@@ -52,7 +74,7 @@ export function ReceiptStock({bill, catalog, busy, write}: {
         })}
         {!valid && <p role="alert">Entrez une quantité positive sans dépasser la quantité achetée ni 100 000 unités.</p>}
         <button type="button" className="w-full min-h-11 rounded-xl bg-primary-600 font-semibold text-white disabled:opacity-50"
-          disabled={!valid || !items.length} onClick={()=>write({action:"store",id:bill.id,revision:bill.revision,items})}>
+          disabled={!valid || !decided || !items.length} onClick={()=>write({action:"store",week,id:bill.id,revision:bill.revision,items})}>
           Confirmer le rangement ({items.length})
         </button>
       </fieldset>}

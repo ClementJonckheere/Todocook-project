@@ -99,6 +99,13 @@ export async function POST(request: Request) {
           throw new PutAwayError(409, `${ingredient.name} est déjà ${place} en « ${added.conflict} » : indiquez la quantité achetée dans cette unité.`);
         }
         await mark();
+        await client.query(
+          `INSERT INTO list_storage(household_id,week_start,ingredient_id,quantity,unit)
+           VALUES(home_of($1),$2,$3,$4,$5)
+           ON CONFLICT(household_id,week_start,ingredient_id) DO UPDATE
+           SET version=EXCLUDED.version, quantity=EXCLUDED.quantity, unit=EXCLUDED.unit`,
+          [userId,week,ingredientId,item.quantity,item.unit]
+        );
         stored.push({ name: ingredient.name, quantity: item.quantity, unit: item.unit, storage: item.storage });
       }
       const outcome: PutAwayResult = { stored, skipped };

@@ -472,3 +472,21 @@ décochées restent disponibles. La quantité confirmée clôture chaque ligne c
 Deux membres ne peuvent pas ranger deux fois la même ligne d’un ticket conservé.
 Corriger le stock dans le garde-manger si nécessaire. Supprimer le ticket conserve
 le stock mais efface sa trace de rangement, y compris en cas de réimport.
+
+### V2.7 — Tickets et liste de courses
+
+Appliquer la migration 036 après la 035. À la confirmation du rangement, choisir
+la semaine des courses (la semaine en cours par défaut). Le ticket enregistré
+seul ne change ni les quantités ni les coches.
+
+- Les lots couvrent en priorité les repas, en tenant compte des dates. Le reste
+  à acheter réapparaît décoché. Le surplus réduit les ajouts du catalogue de la
+  semaine dans l’ordre d’ajout. Un ajout sans quantité absorbe le surplus restant.
+  Les textes libres et les unités incompatibles ne sont pas rapprochés.
+- Après un rangement via la liste, un nouvel import du même ingrédient pour
+  la même semaine demande si c’est le même achat ou une quantité supplémentaire.
+  Le premier choix clôture la ligne du ticket sans remettre le produit en stock.
+  Pour un achat partiellement rangé, ajouter seulement la quantité manquante.
+- Cette détection commence à la migration 036. Elle ne couvre pas les entrées
+  directes dans le garde-manger ni les autres semaines. Après confirmation,
+  ouvrir « Voir les courses restantes » pour retrouver la semaine choisie.

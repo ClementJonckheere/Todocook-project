@@ -73,6 +73,7 @@ export function ReceiptBudget({text}: {text:string}) {
   const [ingredients,setCatalog] = useState<Ingredient[]>([]);
   const catalog = useMemo(()=>new Map(ingredients.map(i=>[i.id,i])),[ingredients]);
   const links = useMemo(()=>receiptLinks(data?.bills ?? []),[data]);
+  const [synced,setSynced] = useState<Record<number,string>>({});
   const [editing,setEditing] = useState<number>();
   const [busy,setBusy] = useState(false);
   const [error,setError] = useState("");
@@ -100,6 +101,11 @@ export function ReceiptBudget({text}: {text:string}) {
     try {
       const r=await fetch(url,{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({...payload,home:data.home})});
       if(!r.ok) setError((await r.json()).error || "Vérifiez les lignes.");
+      else if ("action" in payload && payload.action==="store" && "id" in payload && typeof payload.id==="number") {
+        const {week} = await r.json();
+        const id = payload.id;
+        setSynced(old=>({...old,[id]:week}));
+      }
       const next = await fetch(url);
       if(!next.ok) throw Error();
       setData(await next.json());
@@ -115,6 +121,8 @@ export function ReceiptBudget({text}: {text:string}) {
     weeks.set(monday,(weeks.get(monday) ?? 0)+foodTotal(bill));
   }
   const known = new Map(data.bills.map(b=>[billKey(b),b]));
+  const stock = (b:Budget["bills"][number])=><ReceiptStock key={b.id+"-"+b.revision} bill={b} previous={data.previous}
+    synced={synced[b.id]} catalog={catalog} busy={busy} write={write}/>;
   const history = data.bills.flatMap(b=>b.lines.map(l=>({...l,shop:b.shop,day:b.day})))
     .filter(l=>search.trim() && plain(l.label+" "+l.shop).includes(plain(search.trim())));
   return <section className="space-y-4">
@@ -123,8 +131,7 @@ export function ReceiptBudget({text}: {text:string}) {
     {text && (!parsed.receipts.length || !!parsed.unreadable) && <p role="alert">Format incomplet ou non reconnu. Vérifiez le magasin, la date, la caisse, le total et le nombre d’articles dans le texte.</p>}
     {parsed.receipts.map((bill,i)=>known.has(billKey(bill)) ?
       <div key={i}>Déjà enregistré · {date(bill.day)} · {euros(bill.total)}
-        <ReceiptStock key={known.get(billKey(bill))!.id+"-"+known.get(billKey(bill))!.revision}
-          bill={known.get(billKey(bill))!} catalog={catalog} busy={busy} write={write}/>
+        {stock(known.get(billKey(bill))!)}
       </div> :
       <Review links={links} key={JSON.stringify(bill)+i} bill={bill} catalog={catalog} busy={busy} write={write}/>)}
     <details className="space-y-3 rounded-2xl bg-white p-4 shadow-sm dark:bg-gray-800">
@@ -150,7 +157,7 @@ export function ReceiptBudget({text}: {text:string}) {
         {search.trim() ? history.length ? history.map((l,i)=><p key={i} className="text-sm">{date(l.day)} · {l.shop} · {l.label} · {euros(l.cents/l.count)} par article</p>) : <p>Aucun résultat.</p> :
           data.bills.map(b=><details key={b.id} className="border-t py-2 text-sm">
             <summary>{date(b.day)} · {b.shop} · {euros(b.total)}</summary>
-            {editing !== b.id && <ReceiptStock key={b.revision} bill={b} catalog={catalog} busy={busy} write={write}/>}
+            {editing !== b.id && stock(b)}
             {editing === b.id && !!b.stored_lines.length && <p>Corrigez les quantités déjà rangées directement dans le garde-manger.</p>}
             {editing === b.id ? <Review key={b.revision} bill={b} edit={{id:b.id,revision:b.revision}} catalog={catalog} write={write} busy={busy}/> :
               b.lines.map((l,i)=><p key={i}>{l.count} × {l.label} · {euros(l.cents)}{!l.food && " · hors budget"}</p>)}

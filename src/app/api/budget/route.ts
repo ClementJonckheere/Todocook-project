@@ -7,7 +7,11 @@ import { familyTransaction } from "@/lib/family-route";
 import { FamilyRefusal } from "@/lib/family-meals-server";
 import { lockKitchen } from "@/lib/kitchen";
 import { addPurchase, type PurchaseIngredient } from "@/lib/pantry-add";
-import { dateTypeSchema, isoDate } from "@/lib/schemas";
+import { todayInAppTimezone } from "@/lib/timezone";
+import { format, parseISO, startOfWeek } from "date-fns";
+import { stockUsability } from "@/lib/expiry";
+import { syncShopping } from "@/lib/receipt-shopping";
+import { dateTypeSchema, isoDate, shoppingExtrasQuerySchema } from "@/lib/schemas";
 import { balanced, type Entry } from "@/lib/receipt-budget";
 
 export const dynamic = "force-dynamic";
@@ -24,6 +28,7 @@ const bill = z.object({
   articles: z.number().int().positive().max(10000), lines: z.array(line).min(1).max(500),
 }).strict().refine(balanced, "Le total ou le nombre d’articles ne correspond pas.");
 const stockLine = z.object({
+  prior:z.object({version:id,already:z.boolean()}).strict().optional(),
   index:z.number().int().min(0).max(499),
   quantity:z.number().positive().max(100000),
   storage:z.enum(["frais","congelateur"]),
@@ -31,7 +36,7 @@ const stockLine = z.object({
   date_type:dateTypeSchema,
 }).strict().refine(l => !l.date_type || !!l.expires_at);
 const schema = z.discriminatedUnion("action", [
-  z.object({action:z.literal("store"),home:id,id,revision:id,items:z.array(stockLine).min(1).max(500)}).strict(),
+  z.object({action:z.literal("store"),week:shoppingExtrasQuerySchema.shape.week.optional(),home:id,id,revision:id,items:z.array(stockLine).min(1).max(500)}).strict(),
   z.object({action:z.literal("edit"),home:id,id,revision:id,bill}).strict(),
   z.object({action:z.literal("add"),home:id,bill}).strict(),
   z.object({action:z.literal("remove"),home:id,id}).strict(),
@@ -43,6 +48,8 @@ export async function GET(request: Request) {
   if (!user) return NextResponse.json(UNAUTHENTICATED_RESPONSE,{status:401});
   const result = await query(
     `SELECT h.id AS home, h.weekly_budget_cents AS "limit",
+      COALESCE((SELECT json_agg(json_build_object('week',s.week_start,'ingredient',s.ingredient_id,
+        'version',s.version,'quantity',s.quantity,'unit',s.unit)) FROM list_storage s WHERE s.household_id=h.id),'[]') AS previous,
       COALESCE((SELECT json_agg(b ORDER BY b.day DESC,b.time DESC) FROM
         (SELECT id,revision,stored_lines,shop,day,purchased_at AS time,total,articles,lines FROM grocery_receipts
           WHERE household_id=h.id ORDER BY day DESC,purchased_at DESC LIMIT 200) b),'[]') AS bills
@@ -72,19 +79,38 @@ export async function POST(request: Request) {
         const ingredients = await client.query<PurchaseIngredient>(
           "SELECT id,name,unit,barcode FROM ingredients WHERE id=ANY($1::int[])",
           [receipt.lines.flatMap(l => l.ingredient ? [l.ingredient] : [])]);
+        const today = todayInAppTimezone();
+        const week = data.week ?? format(startOfWeek(parseISO(today),{weekStartsOn:1}),"yyyy-MM-dd");
+        const previous = await client.query<{ingredient_id:number;version:number}>(
+          "SELECT ingredient_id,version FROM list_storage WHERE household_id=$1 AND week_start=$2",[data.home,week]);
+        const purchases = new Map<number,{ingredient:PurchaseIngredient;quantity:number}>();
+        const pending = [];
         for (const item of data.items) {
           if (indexes.has(item.index)) throw new FamilyRefusal(409,"Article déjà rangé ou sélectionné deux fois.");
           const line = receipt.lines[item.index];
           const ingredient = ingredients.rows.find(i => i.id === line?.ingredient);
           if (!line?.food || !ingredient || !line.amount || line.unit !== ingredient.unit || item.quantity > line.amount)
             throw new FamilyRefusal(400,"Vérifiez les associations et quantités du ticket.");
-          const result = await addPurchase(client,user.id,ingredient,item.quantity,ingredient.unit,item.expires_at,item.date_type,item.storage);
-          if ("conflict" in result) throw new FamilyRefusal(409,"Unité incompatible avec le stock de "+ingredient.name+".");
+          const prior = previous.rows.find(p=>p.ingredient_id===ingredient.id);
+          if (prior?.version !== item.prior?.version)
+            throw new FamilyRefusal(409,"Un rangement de la liste a changé. Vérifiez les achats déjà rangés.");
           indexes.add(item.index);
+          if (item.prior?.already) continue;
+          pending.push({item,ingredient});
+          if (stockUsability(item.expires_at,today,item.date_type)==="usable") {
+            const quantity = (purchases.get(ingredient.id)?.quantity ?? 0) + item.quantity;
+            purchases.set(ingredient.id,{ingredient,quantity});
+          }
         }
+        await syncShopping(client,user.id,data.home,week,today,purchases,async()=>{
+          for (const {item,ingredient} of pending) {
+            const result = await addPurchase(client,user.id,ingredient,item.quantity,ingredient.unit,item.expires_at,item.date_type,item.storage);
+            if ("conflict" in result) throw new FamilyRefusal(409,"Unité incompatible avec le stock de "+ingredient.name+".");
+          }
+        });
         await client.query("UPDATE grocery_receipts SET stored_lines=$1,revision=revision+1 WHERE id=$2 AND household_id=$3",
           [[...indexes],data.id,data.home]);
-        return NextResponse.json({ok:true,stored:data.items.length});
+        return NextResponse.json({ok:true,stored:pending.length,week});
       }
       if (receipt.lines.length !== data.bill.lines.length || receipt.lines.some((old,i) => {
         const next = data.bill.lines[i];
