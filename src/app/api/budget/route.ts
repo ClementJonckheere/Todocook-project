@@ -84,7 +84,7 @@ export async function POST(request: Request) {
         const previous = await client.query<{ingredient_id:number;version:number}>(
           "SELECT ingredient_id,version FROM list_storage WHERE household_id=$1 AND week_start=$2",[data.home,week]);
         const purchases = new Map<number,{ingredient:PurchaseIngredient;quantity:number}>();
-        const pending = [];
+        const pending: {item:z.infer<typeof stockLine>;ingredient:PurchaseIngredient}[] = [];
         for (const item of data.items) {
           if (indexes.has(item.index)) throw new FamilyRefusal(409,"Article déjà rangé ou sélectionné deux fois.");
           const line = receipt.lines[item.index];
