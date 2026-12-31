@@ -1,3 +1,4 @@
+import { packSize } from "@/lib/purchase";
 import { plannedNeeds } from "@/lib/planned-needs";
 import { NextRequest, NextResponse } from "next/server";
 import { convertQuantity } from "@/lib/pantry-sync";
@@ -52,7 +53,7 @@ export async function GET(request: NextRequest) {
     }
 
     const items = new Map<string, { id: number; name: string; category: string; unit: string;
-      total_needed: number; in_pantry: number }>();
+      total_needed: number; in_pantry: number; pack_size?: number }>();
     const needs: { item: { unit: string; total_needed: number; in_pantry: number }; row: typeof rows[number]; needed: number }[] = [];
     for (const row of rows) {
       const ingredient = { name: row.name, unit: row.unit, barcode: row.barcode };
@@ -61,7 +62,7 @@ export async function GET(request: NextRequest) {
       const unit = converted === null ? row.recipe_unit : row.unit;
       const needed = converted ?? Number(row.needed);
       const key = JSON.stringify([row.id, unit]);
-      const item = (row.date >= startDate ? items.get(key) : undefined) ?? { id: row.id, name: row.name, category: row.category, unit, total_needed: 0, in_pantry: 0 };
+      const item = (row.date >= startDate ? items.get(key) : undefined) ?? { id: row.id, name: row.name, category: row.category, unit, pack_size: packSize(row, unit), total_needed: 0, in_pantry: 0 };
       item.total_needed += needed;
       // Hors période, seul le solde des lots est affecté, jamais les totaux affichés.
       if (row.date >= startDate) items.set(key, item);

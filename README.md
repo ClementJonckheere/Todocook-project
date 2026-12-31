@@ -427,3 +427,16 @@ réserve les stocks destinés aux repas existants et privilégie les lots proche
 Il varie les ingrédients et évite les doublons de noms. Si le catalogue ne suffit pas, certains créneaux restent libres.
 Les propositions peuvent nécessiter des achats. Seule la validation crée des repas du foyer, en une transaction,
 et les ingrédients manquants apparaissent dans les courses de la semaine. Aucun stock n’est consommé lors de la planification.
+
+## V2.4 · Formats d’achat et restes dans la PWA
+
+La liste cumule les ingrédients des repas et déduit le stock utilisable. Sous un article, ouvrir le format pour ajuster la taille du paquet et cocher la quantité achetée. Le format scanné est prioritaire. Les formats du catalogue générique sont indicatifs.
+Pour le vrac, cocher directement la ligne. Le rangement reste une confirmation séparée, avec la quantité modifiable.
+
+Le planning favorise les plats qui peuvent finir les paquets prévus pour la semaine.
+Le surplus est une estimation, sans ajout automatique au stock. Le format saisi en magasin sert à cette coche et ne modifie pas le catalogue.
+
+Dans « Générer ma semaine », sélectionner son propre compte seul pour proposer les restes du foyer au frais.
+Les portions libres sont réparties jusqu’à leur date limite, avec une option pour désactiver la réutilisation.
+Ces réservations individuelles ne demandent aucun nouvel achat. Les repas à plusieurs restent des recettes à cuisiner.
+Les plats congelés sont disponibles après décongélation dans leur fiche.

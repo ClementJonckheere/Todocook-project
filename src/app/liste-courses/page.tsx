@@ -17,6 +17,7 @@ import { extraQuantityLabel, type ShoppingExtra } from "@/lib/shopping-extras";
 import { isItemChecked, type ShoppingCheck } from "@/lib/shopping-checks";
 import { AddShoppingExtraSheet } from "@/components/shopping/AddShoppingExtraSheet";
 import { EditShoppingExtraSheet } from "@/components/shopping/EditShoppingExtraSheet";
+import { PackChoice } from "@/components/shopping/PackChoice";
 import { PutAwaySheet } from "@/components/shopping/PutAwaySheet";
 import { putAwayCandidates } from "@/lib/put-away";
 import { clearOfflineShopping, scopeShopping, keepPageOffline, latestSnapshot, readShoppingStore, saveShoppingSnapshot, type ShoppingSnapshot } from "@/lib/offline-shopping";
@@ -34,6 +35,7 @@ interface ShoppingItem {
   total_needed: number;
   in_pantry: number;
   to_buy: number;
+  pack_size?: number;
   /** Une date dépassée de type inconnu au garde-manger : le stock n'est pas compté */
   to_check?: boolean;
 }
@@ -255,14 +257,14 @@ function WeeklyList({ initialDay }: { initialDay: string | null }) {
   };
 
   // Coche enregistrée tout de suite à l'écran, annulée si le serveur refuse
-  const toggleItem = async (item: ShoppingItem) => {
+  const toggleItem = async (item: ShoppingItem, quantity = item.to_buy) => {
     setExtraError("");
     setNotice("");
     const wasChecked = isItemChecked(item, checks);
     const others = (current: ShoppingCheck[]) => current.filter((check) => check.ingredient_id !== item.id || check.unit !== item.unit);
     const previous = checks.find((check) => check.ingredient_id === item.id && check.unit === item.unit);
-    updateChecks((current) => (wasChecked ? others(current) : [...others(current), { ingredient_id: item.id, unit: item.unit, quantity: item.to_buy }]));
-    const body = { week, ingredient_id: item.id, unit: item.unit, quantity: item.to_buy, checked: !wasChecked };
+    updateChecks((current) => (wasChecked ? others(current) : [...others(current), { ingredient_id: item.id, unit: item.unit, quantity }]));
+    const body = { week, ingredient_id: item.id, unit: item.unit, quantity, checked: !wasChecked };
     const kept = await sendCheck(
       { kind: "item", ...body, name: item.name },
       "/api/shopping-list/checks",
@@ -474,16 +476,16 @@ function WeeklyList({ initialDay }: { initialDay: string | null }) {
                 <div className="bg-white dark:bg-gray-800 rounded-xl overflow-hidden shadow-sm">
                   {categoryItems.map((item, idx) => {
                     const isChecked = isItemChecked(item, checks);
+                    const bought = checks.find(c => c.ingredient_id === item.id && c.unit === item.unit)?.quantity;
                     return (
+                      <div key={`${week}-${item.id}-${item.unit}`} className={idx < categoryItems.length - 1 ? "border-b border-gray-100 dark:border-gray-700" : ""}>
                       <button
-                        key={`${item.id}-${item.unit}`}
                         type="button"
                         role="checkbox"
                         aria-checked={isChecked}
                         onClick={() => toggleItem(item)}
                         className={`w-full flex items-center gap-3 p-3 text-left transition-colors ${
-                          idx < categoryItems.length - 1 ? "border-b border-gray-100 dark:border-gray-700" : ""
-                        } ${isChecked ? "bg-gray-50 dark:bg-gray-750" : ""}`}
+                          isChecked ? "bg-gray-50 dark:bg-gray-750" : ""}`}
                       >
                         <div
                           className={`w-6 h-6 rounded-full border-2 flex items-center justify-center flex-shrink-0 transition-colors ${
@@ -506,6 +508,7 @@ function WeeklyList({ initialDay }: { initialDay: string | null }) {
                           </p>
                           <p className="text-xs text-gray-500 dark:text-gray-400">
                             {quantityText(item.to_buy, item.unit)}
+                            {isChecked && bought && bought > item.to_buy ? <strong> · acheté {quantityText(bought, item.unit)}</strong> : null}
                             {item.in_pantry > 0 && (
                               <span className="text-primary-600 dark:text-primary-400">
                                 {" "}(déjà {quantityText(item.in_pantry, item.unit)} en stock)
@@ -517,6 +520,9 @@ function WeeklyList({ initialDay }: { initialDay: string | null }) {
                           </p>
                         </div>
                       </button>
+                      {!isChecked && !readOnly && <PackChoice name={item.name} needed={item.to_buy} unit={item.unit} size={item.pack_size}
+                        buy={quantity => toggleItem(item, quantity)} />}
+                      </div>
                     );
                   })}
                 </div>
