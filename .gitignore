@@ -42,3 +42,6 @@ mobile/.expo/
 mobile/android/
 mobile/ios/
 mobile/dist/
+
+# Moteurs de lecture générés avant dev/build
+/public/receipt-assets/

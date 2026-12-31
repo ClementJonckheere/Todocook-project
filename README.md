@@ -4,7 +4,7 @@ Assistant cuisine et nutrition : garde-manger, scanner de codes-barres (Open Foo
 suggestions de recettes, planning des repas avec portions, journal alimentaire,
 objectifs nutritionnels personnalisés et listes de courses.
 
-- **Web / PWA** : Next.js 16 (App Router, React 19) + routes API dans `src/app/api` ; Node.js 20.9 minimum
+- **Web / PWA** : Next.js 16 (App Router, React 19) + routes API dans `src/app/api` ; Node.js 20.16 minimum
 - **Base de données** : PostgreSQL 16 (driver `pg`, SQL écrit à la main, sans ORM)
 - **Mobile** : Expo SDK 58 / React Native 0.88 dans `mobile/` (Node.js 22.13 minimum), qui consomme la même API
 
@@ -96,6 +96,26 @@ Toutes les colonnes `date` sont de type `DATE`.
   et `nutrition/calculate`.
 - Connexion limitée à 10 tentatives / 15 min (par IP et par email), inscription à 5 / heure par IP.
   Ce compteur est en mémoire : avec plusieurs instances, il faudra le déplacer dans Redis ou Postgres.
+
+## Import de tickets de caisse (web et PWA)
+
+Depuis **Scanner** ou **Liste de courses**, ouvrir **Importer un ticket de caisse**.
+Photographier un ticket, sélectionner jusqu’à six captures dans l’ordre ou ouvrir un
+PDF de huit pages maximum depuis les fichiers du téléphone. Limites de 15 Mo par
+fichier et 30 Mo au total. Privilégier JPEG, PNG ou WebP. La lecture HEIC dépend
+du navigateur. Pour un PDF protégé, utiliser des captures ou une copie déverrouillée.
+
+PDF.js lit les lignes par position. Tesseract.js lit en français les images et les
+pages sans texte exploitable. Si seul un en-tête est reconnu, réimporter le PDF
+avec l’option de lecture de chaque page comme image. Vérifier les montants et les
+quantités. Le retrait des chevauchements entre pages est facultatif. Copier le
+texte corrigé avant de quitter la page. Aucun enregistrement de ticket, ajout au
+stock ou calcul de dépenses à cette étape.
+
+Les commandes `npm run dev` et `npm run build` préparent les fichiers locaux dans
+`public/receipt-assets`. Utiliser ces commandes pour inclure les moteurs dans le
+déploiement. La première lecture nécessite une connexion pour charger les moteurs
+depuis le domaine de l’application. Les images et PDF restent dans le navigateur.
 
 ## Tests
 

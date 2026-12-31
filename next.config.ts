@@ -19,6 +19,8 @@ const nextConfig: NextConfig = {
       // HSTS et upgrade-insecure-requests seulement si APP_URL est en https://
       { source: "/:path*", headers: securityHeaders(headerOptionsFromEnv()) },
       { source: "/api/:path*", headers: API_HEADERS },
+      // WebAssembly est réservé au worker OCR chargé directement depuis notre origine.
+      { source: "/receipt-assets/ocr.js", headers: [{ key: "Content-Security-Policy", value: "default-src 'none'; script-src 'self' 'wasm-unsafe-eval'; connect-src 'self'" }] },
       { source: "/sw.js", headers: [{ key: "Cache-Control", value: "no-cache, must-revalidate" }] },
     ];
   },

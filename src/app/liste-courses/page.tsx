@@ -3,6 +3,7 @@
 import { useKitchenRevision } from "@/lib/use-kitchen-sync";
 
 import { Suspense, useState, useEffect } from "react";
+import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
 import {
   ArrowLeft, ShoppingCart, Check, ChevronLeft, ChevronRight, CloudOff, PackageCheck, Pencil, Plus, X,
@@ -310,6 +311,7 @@ function WeeklyList({ initialDay }: { initialDay: string | null }) {
           )}
         </div>
 
+        <Link href="/tickets" className="mb-3 inline-block py-1 text-sm font-semibold text-primary-600 underline dark:text-primary-200">Importer un ticket de caisse</Link>
         {/* Week navigation */}
         <div className="flex items-center justify-between">
           <button
