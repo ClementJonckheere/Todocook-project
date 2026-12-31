@@ -116,6 +116,13 @@ export default function WasteScreen() {
           <View style={{ gap: 24, opacity: current ? 1 : 0.6 }}>
             <View style={s.hero} accessibilityLabel="Bilan">
               <Text style={s.heroTitle}>{wasteHeadline(shownData, shownData.weeks_count)}</Text>
+              {shownData.household_cost && <Text style={s.heroText}>
+                Gaspillage du foyer · {shownData.household_cost.priced
+                  ? (shownData.household_cost.cents/100).toFixed(2).replace(".",",")+" € estimés"
+                  : "Estimation indisponible"}
+                {" · "+shownData.household_cost.priced+" geste(s) chiffré(s) depuis l’activation du suivi"}
+                {shownData.household_cost.missing>0 && " · "+shownData.household_cost.missing+" sans prix complet"}
+              </Text>}
               {shownData.totals.count > 0 && (
                 <Text style={s.heroText}>
                   {formatWasteKcal(shownData.totals.calories)} perdues

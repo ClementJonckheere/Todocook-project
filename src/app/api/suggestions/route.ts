@@ -91,7 +91,8 @@ export async function GET(request: NextRequest) {
        GROUP BY r.id ORDER BY r.id`,
       [userId, minutes, dinner, ingredientId, today]
     );
-    const filtered = rows.filter(row => ingredientId !== null ||
+    const rescue = searchParams.get("antiGaspi")==="1";
+    const filtered = rows.filter(row => (ingredientId !== null && !rescue) ||
       !outOfSeason((row.ingredients as StockCheck[]).map(food => food.name), today).length).map(({ ingredients: lines, ...recipe }) => {
       // Seuls les lots utilisables comptent (voir la requête) ; un lot à date dépassée de type inconnu
       // est signalé à part (« date à vérifier »)
@@ -115,7 +116,7 @@ export async function GET(request: NextRequest) {
         unverified_ingredient_names: missing.filter((food) => Number(food.unverified) > 0).map((food) => food.name),
         expiring_ingredient_names: expiring.map(food => food.name) };
     }).filter(recipe => recipe.missing_count <= maxMissing)
-      .sort((a, b) => (personalized ? a.distance - b.distance : 0) || a.missing_count - b.missing_count || b.expiring_count - a.expiring_count);
+      .sort((a, b) => (rescue ? a.missing_count-b.missing_count || b.expiring_count-a.expiring_count : 0) || (personalized ? a.distance - b.distance : 0) || a.missing_count - b.missing_count || b.expiring_count - a.expiring_count);
     const total = filtered.length;
     const ingredient = ingredientId === null ? null
       : (await query<{ id: number; name: string }>("SELECT id, name FROM ingredients WHERE id = $1", [ingredientId])).rows[0] ?? null;

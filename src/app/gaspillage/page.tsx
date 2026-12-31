@@ -5,6 +5,7 @@ import { useKitchenRevision } from "@/lib/use-kitchen-sync";
 import { useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import { ArrowLeft, ChefHat, Lightbulb, Leaf, Minus, TrendingDown, TrendingUp, Undo2 } from "lucide-react";
+import { euros } from "@/lib/receipt-budget";
 import { apiUrl } from "@/lib/api";
 import { useToday } from "@/lib/use-today";
 import { quantityText, unitLabel } from "@/lib/units";
@@ -122,6 +123,13 @@ export default function WastePage() {
                 {shownData.totals.unweighed > 0 ? ` · ${shownData.totals.unweighed} sans poids connu` : ""}
               </p>
             )}
+            {shownData.household_cost && <div className="rounded-xl bg-white/10 p-3 text-sm">
+              <p className="font-semibold">Gaspillage du foyer · {shownData.household_cost.priced
+                ? euros(shownData.household_cost.cents)+" estimés" : "Estimation indisponible"}</p>
+              <p className="text-xs text-white/80">Depuis l’activation du suivi, sur la période choisie.
+                {" "}{shownData.household_cost.priced} geste(s) chiffré(s) au dernier prix connu des tickets
+                {shownData.household_cost.missing > 0 && " · "+shownData.household_cost.missing+" sans prix complet"}.</p>
+            </div>}
             {trend && (
               <p className="flex items-center gap-2 text-sm text-white/90"><TrendIcon size={16} aria-hidden="true" />{trend}</p>
             )}
