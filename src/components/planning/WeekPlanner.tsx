@@ -11,7 +11,7 @@ import { timeoutSignal } from "@/lib/abort";
 import { newRequestId } from "@/lib/request-id";
 import { totalPortions, type Diners } from "@/lib/family-meal";
 import type { Household } from "@/lib/household";
-import { cheaperMeal, generateWeek, slotKey, type Picked, type Slot, type WeekData } from "@/lib/week-plan";
+import { cheaperMeal, optimizeWeek, generateWeek, slotKey, type Picked, type Slot, type WeekData } from "@/lib/week-plan";
 import { WeekSettings } from "./WeekSettings";
 import { criteria, foodInfo, groupNames, groups, participants, type Preferences } from "@/lib/week-preferences";
 import { DinersPicker, everyone } from "./DinersPicker";
@@ -146,7 +146,9 @@ export function WeekPlanner({ days, today, home, me, saved }: {
     finally { setBusy(false); }
   };
   const free = slots.filter(s => !data?.booked.some(b => slotKey(b) === slotKey(s)));
-  const alternative=data && compare && !draft ? cheaperMeal(options(data,diners,reuse,custom,slots),picks,compare,portions) : undefined;
+  const optimized=data && compare==="week" && !draft
+    ? optimizeWeek(options(data,diners,reuse,custom,slots),picks,portions,locked) : null;
+  const alternative=data && compare && compare!=="week" && !draft ? cheaperMeal(options(data,diners,reuse,custom,slots),picks,compare,portions) : undefined;
   return <>
     <button type="button" onClick={load} className="mt-4 flex min-h-12 w-full items-center justify-center gap-2 rounded-full bg-primary-500 font-semibold text-white">
       <Sparkles size={18} aria-hidden /> Organiser ma semaine
@@ -181,6 +183,34 @@ export function WeekPlanner({ days, today, home, me, saved }: {
             <p className="text-xs">{partial ? "Des prix manquent. Le total est partiel." : "Selon les prix de vos tickets."} Repas déjà prévus inclus, hors ajouts manuels à acheter.</p>
           </>}
         </div>
+        {!draft && picks.some(p=>!p.prep && !locked.includes(slotKey(p))) && (
+          <div className="space-y-2 text-sm">
+            <button type="button" className={action+" w-full border"} aria-expanded={compare==="week"}
+              onClick={()=>{setNotice("");setCompare(compare==="week"?"":"week");}}>
+              {compare==="week" ? "Fermer la comparaison" : "Optimiser la semaine"}
+            </button>
+            {compare==="week" && (optimized ? (
+              <div role="status" className="space-y-2 rounded-2xl bg-primary-50 p-3 dark:bg-primary-950">
+                <strong>{optimized.saving===null ? "Prix incomplets · économie non chiffrée" :
+                  optimized.saving>0 ? euros(optimized.saving)+" d’économie estimée" : "Même coût estimé"}</strong>
+                {optimized.saving!==null && <p>Achats prévus · {euros(optimized.before.cost)} → {euros(optimized.after.cost)}</p>}
+                <p>Ingrédients à acheter · {optimized.before.keys.size} → {optimized.after.keys.size}<br/>
+                  Pour un seul repas · {optimized.before.singles} → {optimized.after.singles}<br/>
+                  Produits à finir utilisés · {optimized.before.urgent.size} → {optimized.after.urgent.size}</p>
+                <p className="text-xs">Mêmes convives et portions. Repas verrouillés et restes conservés.</p>
+                {optimized.next.map((p,i)=>p.recipe.id!==picks[i].recipe.id &&
+                  <p key={slotKey(p)} className="break-words border-t pt-2">
+                    <strong>{format(parseISO(p.date),"EEE d MMM",{locale:fr})} · {p.meal_type==="diner"?"Soir":"Midi"}</strong><br/>
+                    {picks[i].recipe.name} → {p.recipe.name}
+                  </p>)}
+                <button type="button" className="min-h-11 w-full rounded-xl bg-primary-600 px-3 font-semibold text-white"
+                  onClick={()=>{setPicks(optimized.next);setCompare("");setNotice("Proposition appliquée. Vérifiez les repas avant de les ajouter au planning.");}}>
+                  Appliquer à la proposition
+                </button>
+              </div>
+            ) : <p role="status">Aucune amélioration trouvée avec ces choix. Votre proposition reste inchangée.</p>)}
+          </div>
+        )}
         <details>
           <summary className="cursor-pointer py-2 font-semibold">Convives par défaut · {portions.toLocaleString("fr-FR")} {portions > 1 ? "portions" : "portion"} par repas</summary>
           <DinersPicker home={home} me={me} value={diners} onChange={d => update(mode, d, skip)} disabled={busy} />
