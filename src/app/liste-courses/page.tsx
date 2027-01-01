@@ -1,5 +1,7 @@
 "use client";
 
+import { fetchShoppingWeek, type ShoppingItem } from "@/lib/shopping-week";
+import { timeoutSignal } from "@/lib/abort";
 import { useKitchenRevision } from "@/lib/use-kitchen-sync";
 
 import { Suspense, useState, useEffect } from "react";
@@ -30,20 +32,6 @@ import {
 } from "@/lib/offline-checks";
 
 type Snapshot = ShoppingSnapshot<ShoppingItem, ShoppingExtra, ShoppingCheck>;
-
-interface ShoppingItem {
-  id: number;
-  name: string;
-  category: string;
-  unit: string;
-  total_needed: number;
-  in_pantry: number;
-  to_buy: number;
-  pack_size?: number;
-  unit_price?: number;
-  /** Une date dépassée de type inconnu au garde-manger : le stock n'est pas compté */
-  to_check?: boolean;
-}
 
 export default function ListeCoursesPage() {
   return <Suspense fallback={<p>Chargement des courses…</p>}><Courses /></Suspense>;
@@ -96,15 +84,8 @@ function WeeklyList({ initialDay }: { initialDay: string | null }) {
   const live = useKitchenRevision("stock meals recipes shopping", sending > 0 || puttingAway);
   useEffect(() => {
     let active = true;
-    const end = format(addDays(new Date(`${week}T00:00:00`), 6), "yyyy-MM-dd");
-    const fetchArray = async <T,>(url: string) => {
-      const res = await fetch(apiUrl(url));
-      const data = await res.json().catch(() => null);
-      if (!res.ok || !Array.isArray(data)) throw new Error("Liste indisponible");
-      return data as T[];
-    };
     // Les coches faites hors connexion partent d'abord : la liste rechargée les contient déjà
-    fetch(apiUrl("/api/auth/me"), { cache: "no-store" })
+    fetch(apiUrl("/api/auth/me"), { cache: "no-store", signal: timeoutSignal(8000) })
       .then(async response => {
         if (!response.ok) throw new Error("Session indisponible");
         const account = await response.json();
@@ -114,16 +95,14 @@ function WeeklyList({ initialDay }: { initialDay: string | null }) {
         }
         if (!active) throw new Error("Chargement annulé");
         scopeShopping(account.id, account.household_id);
-        return flushPendingChecks((path, init) => fetch(apiUrl(path), init));
-      })
-      .then((flushed) => Promise.all([
-        fetchArray<ShoppingItem>(`/api/shopping-list?startDate=${week}&endDate=${end}&today=${today}`),
-        fetchArray<ShoppingExtra>(`/api/shopping-list/extras?week=${week}`),
-        fetchArray<ShoppingCheck>(`/api/shopping-list/checks?week=${week}`),
-        flushed,
-      ]))
-      .then(([data, added, saved, flushed]) => {
+        const flushed = await flushPendingChecks((path, init) => fetch(apiUrl(path), { ...init, signal:timeoutSignal(10000) }));
         if (!active) return;
+        const { user, home, items:data, extras:added, checks:saved } = await fetchShoppingWeek(week,today);
+        if (!active) return;
+        if (user !== account.id || home !== account.household_id) {
+          clearOfflineShopping();
+          throw new Error("Le foyer a changé");
+        }
         // Une coche encore en attente (réseau retombé pendant l'envoi) reste visible
         const shown = applyPending(week, saved, added, readPending());
         setList({ week, items: data, extras: shown.extras, checks: shown.checks });
@@ -193,14 +172,14 @@ function WeeklyList({ initialDay }: { initialDay: string | null }) {
    */
   const sendCheck = async (input: PendingCheckInput, path: string, init: RequestInit): Promise<boolean> => {
     if (readOnly) {
-      queueCheck(input);
+      if (!queueCheck(input)) return false;
       refreshQueued();
       return true;
     }
     let status: number | null = null;
     setSending((n) => n + 1);
     try {
-      status = (await fetch(apiUrl(path), init)).status;
+      status = (await fetch(apiUrl(path), { ...init, signal:timeoutSignal(10000) })).status;
     } catch {
       status = null;
     } finally {
@@ -212,7 +191,7 @@ function WeeklyList({ initialDay }: { initialDay: string | null }) {
       return true;
     }
     if (!shouldRetry(status)) return false;
-    queueCheck(input);
+    if (!queueCheck(input)) return false;
     refreshQueued();
     setNotice(`Pas de réseau : « ${input.name} » est ${input.checked ? "coché" : "décoché"} sur l’appareil et sera enregistré au retour de la connexion.`);
     return true;

@@ -5,7 +5,7 @@ import { useKitchenRevision } from "@/lib/use-kitchen-sync";
 import { useEffect, useState } from "react";
 import Link from "next/link";
 import dynamic from "next/dynamic";
-import { CalendarPlus, PackagePlus, Wallet, ScanBarcode, Check, ChefHat, ChevronRight, Leaf, Search, ReceiptText, Sparkles, TrendingUp, UtensilsCrossed } from "lucide-react";
+import { CalendarPlus, PackagePlus, ScanBarcode, Check, ChefHat, ChevronRight, Leaf, Search, ReceiptText, CookingPot, UtensilsCrossed } from "lucide-react";
 import { format, parseISO } from "date-fns";
 import { fr } from "date-fns/locale";
 import { apiUrl } from "@/lib/api";
@@ -172,7 +172,7 @@ export default function DashboardPage() {
           <button type="button" onClick={() => setSearchOpen(true)} aria-label="Rechercher une recette" className="flex h-11 w-11 items-center justify-center rounded-full bg-white dark:bg-gray-900">
             <Search size={20} aria-hidden="true" />
           </button>
-          <Link href="/profile" aria-label="Mon profil" className="flex h-11 w-11 items-center justify-center rounded-full bg-primary-500 text-sm font-semibold text-white">
+          <Link href="/profile" aria-label="Mon profil et mes paramètres" className="flex h-11 w-11 items-center justify-center rounded-full bg-primary-500 text-sm font-semibold text-white">
             {initials || "?"}
           </Link>
         </div>
@@ -281,10 +281,8 @@ export default function DashboardPage() {
 
         <nav aria-label="Raccourcis" className="grid grid-cols-2 gap-2.5">
           {[
-            { href: "/budget", label: "Budget du foyer", icon: Wallet },
-            { href: "/suggestions-recettes", label: "Idées de dîner", icon: Sparkles },
+            { href: "/suggestions-recettes", label: "Idées de dîner", icon: CookingPot },
             { href: "/mes-recettes", label: "Mes recettes", icon: ChefHat },
-            { href: "/progression", label: "Ma progression", icon: TrendingUp },
             { href: "/gaspillage", label: "Gaspillage", icon: Leaf },
           ].map(({ href, label, icon: Icon }, index, all) => (
             <Link key={href} href={href} prefetch={false} className={`flex min-h-[52px] items-center gap-3 rounded-[18px] bg-white px-4 text-sm font-semibold transition active:scale-[0.98] dark:bg-gray-900 ${index === all.length - 1 && all.length % 2 ? "col-span-2" : ""}`}>

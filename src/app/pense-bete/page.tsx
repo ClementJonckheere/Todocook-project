@@ -405,7 +405,7 @@ export default function PenseBetePage() {
         <div className="flex items-center justify-between">
           <div className="flex items-center gap-3">
             <Link
-              href="/dashboard"
+              href="/liste-courses" aria-label="Retour aux courses"
               className="p-2 -ml-2 hover:bg-gray-100 dark:hover:bg-gray-700 rounded-lg"
             >
               <ChevronLeft className="w-5 h-5 text-gray-600 dark:text-gray-300" />

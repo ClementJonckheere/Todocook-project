@@ -105,7 +105,7 @@ export default function BudgetPage() {
   const current=data && data.start<=today && data.end>=today;
   return <main className="mx-auto max-w-xl space-y-4 px-4 pb-32 pt-6 text-ink dark:text-gray-100">
     <div className="flex items-center justify-between gap-2 text-sm font-semibold">
-      <Link href="/liste-courses" className="flex min-h-11 items-center gap-1"><ArrowLeft size={17}/> Courses</Link>
+      <Link href="/profile" className="flex min-h-11 items-center gap-1"><ArrowLeft size={17}/> Paramètres</Link>
       <Link href="/tickets" className="flex min-h-11 items-center gap-2"><ReceiptText size={17}/> Importer un ticket</Link>
     </div>
     <h1 className="font-display text-3xl font-bold">Budget du foyer</h1>

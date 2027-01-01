@@ -13,7 +13,7 @@ export const commandSchema = z.discriminatedUnion("action", [
   base.extend({ action: z.literal("restore"), id }),
   base.extend({ action: z.literal("join"), token }),
   base.extend({ action: z.literal("rename"), name: z.string().trim().min(1).max(60) }),
-  base.extend({ action: z.literal("invite") }),
+  base.extend({ action: z.literal("invite"), email: z.string().trim().max(254).email().toLowerCase().optional() }),
   base.extend({ action: z.literal("revoke"), id }),
   base.extend({ action: z.literal("leave") }),
   base.extend({ action: z.literal("remove"), id }),
@@ -30,7 +30,7 @@ export class HouseholdError extends Error {
 }
 const changed = () => new HouseholdError("Le foyer a changé. Actualisez la page.");
 const denied = () => new HouseholdError("Action réservée au propriétaire du foyer.", 403);
-const invalid = () => new HouseholdError("Invitation expirée, déjà utilisée ou révoquée.", 410);
+const invalid = () => new HouseholdError("Invitation indisponible. Vérifiez le compte utilisé et la validité du lien.", 410);
 
 export async function readHome(db: PoolClient, user: number): Promise<Household> {
   const home = (await db.query(
@@ -137,18 +137,30 @@ export async function beforeAccountDeletion(db: PoolClient, user: number) {
   await db.query("DELETE FROM household_members WHERE user_id=$1", [user]);
 }
 
-async function invitation(db: PoolClient, value: string) {
+// Les liens libres existants restent valides. Une invitation nominative associe
+// le jeton à l’adresse du compte sans inscrire cette adresse dans le lien ou la table.
+function invitationHash(value: string, email?: string) {
+  return hashToken(email ? value + ":" + email.trim().toLowerCase() : value);
+}
+
+async function invitation(db: PoolClient, value: string, user: number) {
+  const account = (await db.query("SELECT email FROM users WHERE id=$1", [user])).rows[0];
+  if (!account) throw invalid();
   const row = (await db.query(
-    `SELECT h.id,h.name FROM household_invitations i JOIN households h ON h.id=i.household_id
-     WHERE i.token_hash=$1 AND i.expires_at>clock_timestamp()`, [hashToken(value)])).rows[0];
+    `SELECT h.id,h.name,i.token_hash FROM household_invitations i JOIN households h ON h.id=i.household_id
+     WHERE i.token_hash IN ($1,$2) AND i.expires_at>clock_timestamp()`,
+    [invitationHash(value), invitationHash(value, account.email)])).rows[0];
   if (!row) throw invalid();
   return row;
 }
 
 export async function changeHome(db: PoolClient, user: number, cmd: z.infer<typeof commandSchema>) {
-  if (cmd.action === "preview") return { preview: await invitation(db, cmd.token) };
+  if (cmd.action === "preview") {
+    const { id, name } = await invitation(db, cmd.token, user);
+    return { preview: { id, name } };
+  }
   const id = cmd.home;
-  const destination = cmd.action === "join" ? await invitation(db, cmd.token) : null;
+  const destination = cmd.action === "join" ? await invitation(db, cmd.token, user) : null;
   await lock(db, destination ? [id, destination.id] : [id]);
   const home = await readHome(db, user);
   if (home.id !== id) throw changed();
@@ -176,7 +188,7 @@ export async function changeHome(db: PoolClient, user: number, cmd: z.infer<type
     }
     const used = await db.query(
       "DELETE FROM household_invitations WHERE household_id=$1 AND token_hash=$2 AND expires_at>clock_timestamp() RETURNING id",
-      [destination.id, hashToken(cmd.token)]);
+      [destination.id, destination.token_hash]);
     if (!used.rowCount) throw invalid();
     await db.query("INSERT INTO household_members(user_id,household_id,role) VALUES($1,$2,'adult')", [user, destination.id]);
     return {};
@@ -188,9 +200,12 @@ export async function changeHome(db: PoolClient, user: number, cmd: z.infer<type
       if (!result.rowCount) throw changed();
       return {};
     }
+    if (cmd.email && (await db.query(
+      "SELECT 1 FROM household_members m JOIN users u ON u.id=m.user_id WHERE m.household_id=$1 AND lower(u.email)=$2",
+      [id,cmd.email])).rowCount) throw new HouseholdError("Cette personne est déjà membre du foyer.");
     await db.query("DELETE FROM household_invitations WHERE household_id=$1 AND expires_at<=now()", [id]);
     const secret = randomBytes(32).toString("base64url");
-    const result = await db.query("INSERT INTO household_invitations(household_id,creator_id,token_hash) VALUES($1,$2,$3) RETURNING id", [id, user, hashToken(secret)]);
+    const result = await db.query("INSERT INTO household_invitations(household_id,creator_id,token_hash) VALUES($1,$2,$3) RETURNING id", [id, user, invitationHash(secret, cmd.email)]);
     return { token: secret, invitationId: result.rows[0].id };
   }
   if (cmd.action === "leave" || cmd.action === "remove") {

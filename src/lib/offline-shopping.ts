@@ -113,3 +113,11 @@ export function keepPageOffline(path: string): void {
     // service worker indisponible
   }
 }
+
+export function shoppingScopeMatches(user:number, home:number) {
+  try {
+    return storage()?.getItem(SHOPPING_SCOPE) === user + "/" + home;
+  } catch {
+    return false;
+  }
+}

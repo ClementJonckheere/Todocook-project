@@ -176,6 +176,14 @@ export default function ProfileScreen() {
           </View>
         )}
 
+        <TouchableOpacity style={s.section} onPress={() => router.push("/progression")} accessibilityRole="button">
+          <View style={s.sectionHeader}>
+            <Ionicons name="trending-up-outline" size={18} color={colors.primary[600]} />
+            <Text style={s.sectionTitle}>Ma progression</Text>
+            <Ionicons name="chevron-forward" size={18} color={colors.gray[400]} />
+          </View>
+        </TouchableOpacity>
+
         {/* Personal info */}
         <TouchableOpacity style={s.section} onPress={() => setShowInfo(!showInfo)}>
           <View style={s.sectionHeader}>

@@ -14,9 +14,9 @@ interface NavItem {
 
 // Cinq onglets : les achats sont accessibles depuis les courses et le stock, le profil s'ouvre depuis l'accueil
 const navItems: NavItem[] = [
-  { href: "/dashboard", label: "Accueil", icon: Home, also: ["/foyer", "/profile", "/mes-recettes", "/suggestions-recettes", "/progression"] },
-  { href: "/calendrier", label: "Planning", icon: CalendarDays, also: ["/pense-bete"] },
-  { href: "/liste-courses", label: "Courses", icon: ShoppingCart, also: ["/tickets", "/budget"] },
+  { href: "/dashboard", label: "Accueil", icon: Home, also: ["/foyer", "/profile", "/mes-recettes", "/suggestions-recettes", "/progression", "/budget"] },
+  { href: "/calendrier", label: "Planning", icon: CalendarDays },
+  { href: "/liste-courses", label: "Courses", icon: ShoppingCart, also: ["/tickets", "/pense-bete"] },
   { href: "/garde-manger", label: "Stock", icon: ShoppingBasket, also: ["/gaspillage", "/scanner"] },
   { href: "/journal-alimentaire", label: "Journal", icon: NotebookPen },
 ];

@@ -3,7 +3,7 @@
 import { useRef, useState } from "react";
 import { format, parseISO } from "date-fns";
 import { fr } from "date-fns/locale";
-import { Lock, LockOpen, RefreshCw, Sparkles } from "lucide-react";
+import { Lock, LockOpen, RefreshCw, CalendarDays } from "lucide-react";
 import { BottomSheet } from "@/components/ui/BottomSheet";
 import { euros } from "@/lib/receipt-budget";
 import { apiUrl } from "@/lib/api";
@@ -151,7 +151,7 @@ export function WeekPlanner({ days, today, home, me, saved }: {
   const alternative=data && compare && compare!=="week" && !draft ? cheaperMeal(options(data,diners,reuse,custom,slots),picks,compare,portions) : undefined;
   return <>
     <button type="button" onClick={load} className="mt-4 flex min-h-12 w-full items-center justify-center gap-2 rounded-full bg-primary-500 font-semibold text-white">
-      <Sparkles size={18} aria-hidden /> Organiser ma semaine
+      <CalendarDays size={18} aria-hidden /> Organiser ma semaine
     </button>
     <BottomSheet open={open} title="Organiser ma semaine" onClose={() => { if (!busy) { reading.current++; setOpen(false); } }}>
       {!data && !error && <p role="status">Calcul des repas de saison…</p>}

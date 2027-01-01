@@ -4,6 +4,7 @@ import { getAuthUser, UNAUTHENTICATED_RESPONSE } from "@/lib/auth";
 import { getPool } from "@/lib/db";
 import { parseJsonBody } from "@/lib/api-validation";
 import { changeHome, commandSchema, HouseholdError, readHome } from "@/lib/household-server";
+import { sendHouseholdInvite } from "@/lib/mailer";
 import { checkRateLimit, tooManyRequests } from "@/lib/rate-limit";
 
 export const dynamic = "force-dynamic";
@@ -20,6 +21,11 @@ async function handle(request?: Request) {
     const limit = checkRateLimit(`household:${user.id}`, 60, 60000);
     if (!limit.allowed) return tooManyRequests(limit.retryAfterSeconds);
   }
+  const recipient = parsed?.data.action === "invite" ? parsed.data.email : undefined;
+  if (recipient) {
+    const limit = checkRateLimit(`invite-email:${user.id}`, 10, 3600000);
+    if (!limit.allowed) return tooManyRequests(limit.retryAfterSeconds);
+  }
   let db: PoolClient | undefined;
   try {
     db = await (await getPool()).connect();
@@ -27,7 +33,19 @@ async function handle(request?: Request) {
     const result = parsed ? await changeHome(db, user.id, parsed.data) : {};
     const home = await readHome(db, user.id);
     await db.query("COMMIT");
-    return NextResponse.json({ home, ...result }, { headers: { "Cache-Control": "private, no-store" } });
+    const headers = { "Cache-Control": "private, no-store" };
+    if (request && recipient && "token" in result && result.token) {
+      db.release();
+      db = undefined;
+      try {
+        await sendHouseholdInvite(request, recipient, result.token);
+        return NextResponse.json({ home, invitationId: result.invitationId, delivery: "sent" }, { headers });
+      } catch {
+        // Un envoi incertain ne doit pas créer un second lien.
+        return NextResponse.json({ home, ...result, delivery: "unconfirmed" }, { headers });
+      }
+    }
+    return NextResponse.json({ home, ...result }, { headers });
   } catch (error) {
     await db?.query("ROLLBACK").catch(() => undefined);
     if (error instanceof HouseholdError) return NextResponse.json({ error: error.message }, { status: error.status });

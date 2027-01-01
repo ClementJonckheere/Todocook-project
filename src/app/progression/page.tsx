@@ -113,7 +113,7 @@ export default function ProgressionPage() {
   return (
     <div className="min-h-screen bg-warm-50 px-5 pb-32 pt-12 text-ink dark:bg-gray-950 dark:text-white">
       <header className="flex items-center gap-3">
-        <Link href="/dashboard" aria-label="Retour à l’accueil" className="flex h-10 w-10 items-center justify-center rounded-full bg-white dark:bg-gray-900">
+        <Link href="/profile" aria-label="Retour aux paramètres" className="flex h-10 w-10 items-center justify-center rounded-full bg-white dark:bg-gray-900">
           <ArrowLeft size={20} aria-hidden="true" />
         </Link>
         <div className="min-w-0">

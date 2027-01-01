@@ -112,6 +112,7 @@ function PantryItemForm({ item, today, onClose, onChanged }: {
     : { expires_at: expiresAt || null, date_type: dateType };
   const bodyFor = (nextQuantity: number) => pantrySaveBody(item, { ...fieldEdits, quantity: nextQuantity });
   const changed = quantityValid && bodyFor(quantity) !== null;
+  const correcting = changed && quantity !== Number(item.quantity);
   const freezeDate = format(moveMonths === 12 ? addYears(parseISO(today), 1) : addMonths(parseISO(today), moveMonths), "yyyy-MM-dd");
 
   const run = async (work: () => Promise<Response>, success: string, update?: PantryUpdate) => {
@@ -288,7 +289,7 @@ function PantryItemForm({ item, today, onClose, onChanged }: {
           </button>
         )}
         {!quantityValid && <p role="alert">Indiquez une quantité entre 0 et 100 000.</p>}
-        {changed && quantity !== Number(item.quantity) && (
+        {correcting && (
           <>
             <p className="text-sm">Correction du stock sans gaspillage ni ajout au journal.</p>
             <button type="button" disabled={busy} onClick={save}
@@ -442,12 +443,12 @@ function PantryItemForm({ item, today, onClose, onChanged }: {
         </Link>
       </div>
 
-      {error && <p role="alert" className="rounded-2xl bg-red-50 px-3.5 py-2.5 text-sm text-red-800 dark:bg-red-950/50 dark:text-red-200">{error}</p>}
+      {!correcting && error && <p role="alert" className="rounded-2xl bg-red-50 px-3.5 py-2.5 text-sm text-red-800 dark:bg-red-950/50 dark:text-red-200">{error}</p>}
 
       <div className="flex flex-col gap-1.5">
-        <button type="button" disabled={!changed || busy} onClick={save} className="h-14 rounded-full bg-primary-500 text-base font-semibold text-white disabled:opacity-50">
+        {!correcting && <button type="button" disabled={!changed || busy} onClick={save} className="h-14 rounded-full bg-primary-500 text-base font-semibold text-white disabled:opacity-50">
           Enregistrer
-        </button>
+        </button>}
 
         {!confirmRemove ? (
           <button type="button" onClick={() => setConfirmRemove(true)} className="h-11 text-sm font-semibold text-muted dark:text-gray-400">Retirer du stock (erreur de saisie)</button>

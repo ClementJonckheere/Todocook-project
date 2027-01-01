@@ -142,10 +142,10 @@ function writePending(pending: Pending): void {
 
 let sequence = 0;
 /** Garde une coche à envoyer plus tard ; renvoie la coche enregistrée. */
-export function queueCheck(input: PendingCheckInput): PendingCheck {
+export function queueCheck(input: PendingCheckInput): PendingCheck | null {
   const check = { ...input, at: `${new Date().toISOString()}#${++sequence}` } as PendingCheck;
   writePending(withPending(readPending(), check));
-  return check;
+  return readPending()[pendingKey(check)]?.at === check.at ? check : null;
 }
 
 /** Oublie la coche en attente d'un article (elle vient d'être enregistrée en ligne). */
@@ -185,6 +185,8 @@ export function flushPendingChecks(send: (path: string, init: RequestInit) => Pr
     const rejected: PendingCheck[] = [];
     const queue = Object.values(readPending()).sort((a, b) => a.at.localeCompare(b.at));
     for (const check of queue) {
+      // Ne pas envoyer un ancien état après une déconnexion ou une nouvelle coche.
+      if (readPending()[pendingKey(check)]?.at !== check.at) continue;
       const { path, init } = pendingRequest(check);
       let status: number | null;
       try {

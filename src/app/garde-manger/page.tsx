@@ -5,26 +5,18 @@ import { useKitchenRevision } from "@/lib/use-kitchen-sync";
 import { useCallback, useEffect, useState } from "react";
 import Link from "next/link";
 import { Leaf, Plus, Search, Snowflake } from "lucide-react";
-import { addDays, format, parseISO, startOfWeek } from "date-fns";
+import { format, parseISO, startOfWeek } from "date-fns";
 import { apiUrl } from "@/lib/api";
 import { useToday } from "@/lib/use-today";
 import { compareExpiry, freshness, type Freshness } from "@/lib/expiry";
 import { quantityText } from "@/lib/units";
 import { extraQuantityLabel, type ShoppingExtra } from "@/lib/shopping-extras";
-import { isItemChecked, type ShoppingCheck } from "@/lib/shopping-checks";
+import { remainingShopping, type ShoppingItem } from "@/lib/shopping-week";
+import { timeoutSignal } from "@/lib/abort";
 import { PantryItemSheet, type PantryLine, type PantryUpdate } from "@/components/pantry/PantryItemSheet";
 import { AddPantrySheet } from "@/components/pantry/AddPantrySheet";
 import { PurchaseLinks } from "@/components/shopping/PurchaseLinks";
 import { Toast } from "@/components/ui/Toast";
-
-interface ShoppingItem {
-  id: number;
-  name: string;
-  category: string | null;
-  unit: string;
-  to_buy: number;
-  to_check?: boolean;
-}
 
 const normalize = (text: string) => text.normalize("NFD").replace(/[̀-ͯ]/g, "").toLowerCase();
 const groupBy = <T,>(items: T[], key: (item: T) => string) =>
@@ -55,9 +47,10 @@ export default function GardeMangerPage() {
   // Aliment ouvert : la fiche suit la ligne rechargée (stock à jour), pas une copie prise à l'ouverture
   const [selectedId, setSelectedId] = useState<number | null>(null);
   const selected = (selectedId !== null && items?.find((line) => line.id === selectedId)) || null;
+  const [stockRevision, setStockRevision] = useState(0);
   const open = (item: PantryLine) => {
     setSelectedId(item.id);
-    setRevision((n) => n + 1);
+    setStockRevision((n) => n + 1);
   };
   const [adding, setAdding] = useState(false);
   const [toast, setToast] = useState<string | null>(null);
@@ -74,7 +67,7 @@ export default function GardeMangerPage() {
   }, []);
 
   const weekStart = format(startOfWeek(parseISO(today), { weekStartsOn: 1 }), "yyyy-MM-dd");
-  const weekEnd = format(addDays(parseISO(weekStart), 6), "yyyy-MM-dd");
+
 
   // Erreur ou coupure : on garde le dernier stock affiché (jamais un faux garde-manger vide) et on le signale
   const [stockError, setStockError] = useState(false);
@@ -86,18 +79,17 @@ export default function GardeMangerPage() {
     fetchList<PantryLine>(apiUrl("/api/pantry"))
       .then((data) => { if (active) { setItems(data); setStockError(false); } })
       .catch(() => { if (active) setStockError(true); });
-    Promise.all([
-      fetchList<ShoppingItem>(apiUrl(`/api/shopping-list?startDate=${weekStart}&endDate=${weekEnd}&today=${today}`)),
-      fetchList<ShoppingExtra>(apiUrl(`/api/shopping-list/extras?week=${weekStart}`)),
-      fetchList<ShoppingCheck>(apiUrl(`/api/shopping-list/checks?week=${weekStart}`)),
-    ])
-      // Les ingrédients déjà cochés dans la liste de courses ne sont plus « à acheter »
-      .then(([data, added, checks]) => {
-        if (active) { setShopping(data.filter((item) => !isItemChecked(item, checks))); setExtras(added); setShoppingError(false); }
+    return () => { active = false; };
+  }, [revision, stockRevision, live]);
+  useEffect(() => {
+    let active = true;
+    remainingShopping(weekStart,today)
+      .then(({visibleItems,visibleExtras}) => {
+        if (active) { setShopping(visibleItems); setExtras(visibleExtras); setShoppingError(false); }
       })
       .catch(() => { if (active) setShoppingError(true); });
     return () => { active = false; };
-  }, [revision, weekStart, weekEnd, today, live]);
+  }, [revision, weekStart, today, live]);
 
   const term = normalize(search.trim());
   const visible = (items ?? []).filter(item =>
@@ -116,7 +108,6 @@ export default function GardeMangerPage() {
     .sort((a, b) => compareExpiry(a.item.expires_at, b.item.expires_at));
   const groups = groupBy(fresh, (item) => item.category || "Autres");
   const shoppingGroups = groupBy(shopping ?? [], (item) => item.category || "Autres");
-  const toBuyExtras = extras.filter((extra) => !extra.checked);
 
   return (
     <div className="min-h-screen bg-warm-50 px-5 pb-8 pt-12 text-ink dark:bg-gray-950 dark:text-white">
@@ -145,7 +136,7 @@ export default function GardeMangerPage() {
         </button>
         <button type="button" role="tab" aria-selected={tab === "courses"} onClick={() => setTab("courses")}
           className={`min-h-11 flex-1 rounded-full px-2 text-sm transition ${tab === "courses" ? "bg-white font-semibold shadow-card dark:bg-gray-700" : "font-medium text-muted dark:text-gray-400"}`}>
-          Courses de la semaine{shopping ? ` · ${shopping.length + toBuyExtras.length}` : ""}
+          Courses de la semaine{shopping ? ` · ${shopping.length + extras.length}` : ""}
         </button>
       </div>
 
@@ -247,15 +238,15 @@ export default function GardeMangerPage() {
             <LoadError title="Liste de courses impossible à charger" onRetry={retry} />
           ) : shopping === null ? (
             <div aria-busy="true" className="h-32 animate-shimmer rounded-[20px] bg-white dark:bg-gray-900" />
-          ) : shopping.length === 0 && toBuyExtras.length === 0 ? (
+          ) : shopping.length === 0 && extras.length === 0 ? (
             <div className="rounded-card bg-white p-6 text-center text-[15px] font-semibold dark:bg-gray-900">Rien à acheter cette semaine.</div>
           ) : (
             <>
-            {toBuyExtras.length > 0 && (
+            {extras.length > 0 && (
               <section className="flex flex-col gap-2">
                 <h2 className="px-1 text-[13px] font-semibold text-muted dark:text-gray-400">Ajoutés par vous</h2>
                 <ul className="divide-y divide-warm-100 overflow-hidden rounded-[20px] bg-white dark:divide-gray-800 dark:bg-gray-900">
-                  {toBuyExtras.map((extra) => (
+                  {extras.map((extra) => (
                     <li key={extra.id} className="flex items-center justify-between gap-3 px-4 py-3.5">
                       <span className="min-w-0 break-words text-[15px] font-semibold">{extra.name}</span>
                       <span className="shrink-0 font-numeric text-[15px] font-semibold">{extraQuantityLabel(extra)}</span>
@@ -320,7 +311,7 @@ function PantryRow({ item, today, onOpen }: { item: PantryLine; today: string; o
 
 /** Liste renvoyée par l'API ; une erreur serveur ou une réponse inattendue est une erreur, pas une liste vide. */
 async function fetchList<T>(url: string): Promise<T[]> {
-  const res = await fetch(url);
+  const res = await fetch(url, { signal:timeoutSignal(12000) });
   if (!res.ok) throw new Error(`HTTP ${res.status}`);
   const data = await res.json();
   if (!Array.isArray(data)) throw new Error("Réponse inattendue");

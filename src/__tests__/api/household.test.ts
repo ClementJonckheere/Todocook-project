@@ -1,3 +1,4 @@
+import { setMailSenderForTests, type Mail } from "@/lib/mailer";
 import { call, closeDb, createUser, describeDb, query, type TestUser } from "../support/api-harness";
 import { GET, POST } from "@/app/api/household/route";
 import { DELETE } from "@/app/api/account/route";
@@ -18,6 +19,46 @@ const invite = async (owner: TestUser, user: TestUser) => {
 
 describeDb("Foyers", () => {
   afterAll(closeDb);
+  it("réserve le lien envoyé au compte invité et ne révèle ni le jeton ni l’adresse aux membres",async()=>{
+    const a=await createUser("ownerMail"), b=await createUser("guestMail"), c=await createUser("otherMail");
+    const id=(await read(a)).id, solo=(await read(b)).id, other=(await read(c)).id;
+    const mails:Mail[]=[];
+    setMailSenderForTests(async mail=>{mails.push(mail);});
+    try {
+      expect((await post(a,id,"invite",{email:"invalide"})).status).toBe(400);
+      expect((await post(a,id,"invite",{email:a.email})).status).toBe(409);
+      const response=await post(a,id,"invite",{email:b.email.toUpperCase()});
+      expect(response.body.delivery).toBe("sent");
+      expect(response.body.token).toBeUndefined();
+      expect(mails).toHaveLength(1);
+      expect(mails[0].to).toBe(b.email.toLowerCase());
+      const token=mails[0].text.match(/login#foyer=([A-Za-z0-9_-]{43})/)?.[1];
+      expect(token).toBeTruthy();
+      expect(JSON.stringify(await read(a))).not.toContain(mails[0].to);
+      expect((await post(c,other,"preview",{token})).status).toBe(410);
+      expect((await post(c,other,"join",{token})).status).toBe(410);
+      expect((await post(b,solo,"preview",{token})).body.preview.id).toBe(id);
+      expect((await post(b,solo,"join",{token})).status).toBe(200);
+      expect((await post(b,id,"preview",{token})).status).toBe(410);
+      expect((await post(b,id,"invite",{email:c.email})).status).toBe(403);
+      expect(mails).toHaveLength(1);
+    } finally {setMailSenderForTests(null);}
+  });
+
+  it("propose le même lien nominatif à copier si l’envoi échoue",async()=>{
+    const a=await createUser("mailFallback"),b=await createUser("recipient");
+    const id=(await read(a)).id;
+    setMailSenderForTests(async()=>{throw Error("hors ligne");});
+    try {
+      const result=await post(a,id,"invite",{email:b.email});
+      expect(result.body.delivery).toBe("unconfirmed");
+      expect((await read(a)).invitations).toHaveLength(1);
+      const {token}=result.body;
+      expect((await post(a,id,"preview",{token})).status).toBe(410);
+      expect((await post(b,(await read(b)).id,"join",{token})).status).toBe(200);
+    } finally {setMailSenderForTests(null);}
+  });
+
   it("crée des foyers distincts, masque les informations privées et consomme le lien une fois", async () => {
     const a = await createUser("Alice"), b = await createUser("Bob"), c = await createUser("Claire");
     const id = (await read(a)).id;

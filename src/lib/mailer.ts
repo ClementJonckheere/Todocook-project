@@ -69,3 +69,19 @@ export function appUrl(request: Request): string {
   if (process.env.NODE_ENV === "production") throw new Error("APP_URL doit être défini en production.");
   return new URL(request.url).origin;
 }
+
+
+export async function sendHouseholdInvite(request: Request, to: string, token: string) {
+  // Un lien d’accès ne doit jamais finir dans le journal de développement.
+  if (!testSender && !process.env.BREVO_API_KEY) throw new Error("Envoi non configuré");
+  const link = new URL("/login", appUrl(request));
+  link.hash = "foyer=" + token;
+  const intro = "Un proche vous invite à partager les repas du planning familial, le garde-manger et les listes de courses sur TodoCook.";
+  const instructions = "Connectez-vous ou créez un compte avec cette adresse e-mail, puis confirmez votre choix. Le lien est valable 48 h et utilisable une seule fois.";
+  const footer = "Si vous ne connaissez pas ce foyer, ignorez ce message.";
+  await sendMail({
+    to, subject: "Invitation à rejoindre un foyer sur TodoCook",
+    text: [intro, instructions, link.href, footer].join("\n\n"),
+    html: `<p>${intro}</p><p>${instructions}</p><p><a href="${link.href}">Voir l’invitation</a></p><p>${footer}</p>`,
+  });
+}

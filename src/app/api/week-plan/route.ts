@@ -55,7 +55,7 @@ export async function GET(request: Request) {
         to_char(l.expires_at,'YYYY-MM-DD') AS expiry, l.date_type AS kind
        FROM pantry_items p JOIN pantry_lots l ON l.pantry_item_id=p.id JOIN ingredients i ON i.id=p.ingredient_id
        WHERE p.household_id=home_of($1) ORDER BY l.expires_at NULLS LAST, l.id`, [user.id]),
-    plannedNeeds(user.id, today, end, today),
+    plannedNeeds(user.id, start, end, today),
     activePreps(user.id, today),
     householdPrices(user.id),
     query<{paid:number}>(`SELECT COALESCE(SUM((l->>'cents')::bigint),0)::float8 AS paid
@@ -71,7 +71,8 @@ export async function GET(request: Request) {
   const budget = { ...rates, paid:paid.rows[0].paid, bookedCost: 0, incomplete: false };
   for (const n of needs.rows) {
     const line = normalize(n, n.needed, n.recipe_unit);
-    const used = take(stock, line, n.date, 1, true);
+    // Un repas passé encore en attente utilise uniquement le stock utilisable aujourd’hui.
+    const used = take(stock, line, n.date < today ? today : n.date, 1, true);
     const pack = packSize(n, line.key.split(":")[1]);
     if (n.date >= start) {
       const missing = (1 - used.ratio) * line.quantity;
