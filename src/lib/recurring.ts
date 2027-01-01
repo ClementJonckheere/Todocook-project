@@ -1,4 +1,4 @@
-import { differenceInCalendarDays, parseISO } from "date-fns";
+import { addDays, format, differenceInCalendarDays, parseISO } from "date-fns";
 
 export type Sample = {day:string; amount:number};
 export type Habit = {
@@ -6,7 +6,7 @@ export type Habit = {
   weekly:number|null; source:"cooking"|"receipts"|null; days:number|null;
   stock:number; listed:number; uncertain:boolean; quantity:number;
 };
-export type Habits = { week:string; home:number; rows:Habit[] };
+export type Habits = { today:string; week:string; home:number; rows:Habit[] };
 
 const gap = (a:string,b:string)=>differenceInCalendarDays(parseISO(a),parseISO(b));
 function daily(samples:Sample[],today:string,window:number) {
@@ -45,4 +45,15 @@ export function estimate(input:Omit<Habit,"days"|"quantity">):Habit {
     ? Math.ceil(missing-1e-8) : Math.round(missing*1000)/1000;
   return {...input,days:weekly ? Math.floor(stock*7/weekly) : null,
     quantity:enabled && !uncertain && rounded>0 && rounded<=100000 ? rounded : 0};
+}
+
+// Projection à stock constant, avant de ranger les achats de la liste.
+export function depletion(today:string,row:Pick<Habit,"uncertain"|"days"|"stock"|"enabled">) {
+  if (!row.enabled || row.uncertain) return null;
+  if (row.stock===0) return "Stock épuisé";
+  if (row.days===null) return null;
+  if (row.days===0) return "Rupture estimée aujourd’hui";
+  if (row.days===1) return "Rupture estimée demain";
+  if (row.days>90) return "Plus de 90 jours de stock estimés";
+  return "Rupture estimée le "+format(addDays(parseISO(today),row.days),"dd/MM/yyyy");
 }
