@@ -1,5 +1,7 @@
 "use client";
 
+import { timeoutSignal } from "@/lib/abort";
+import { remainingShopping } from "@/lib/shopping-week";
 import { useKitchenRevision } from "@/lib/use-kitchen-sync";
 import { WeekPlanner } from "@/components/planning/WeekPlanner";
 
@@ -98,7 +100,7 @@ function Planning() {
   const live = useKitchenRevision("meals recipes stock shopping home", familyBusy);
   useEffect(() => {
     let active = true;
-    const read = (path: string) => fetch(apiUrl(path)).then((res) => (res.ok ? res.json() : null));
+    const read = (path: string) => fetch(apiUrl(path), { signal:timeoutSignal(12000) }).then((res) => (res.ok ? res.json() : null));
     // Repas personnels et repas du foyer : l'un sans l'autre donnerait un planning trompeur
     Promise.all([read(`/api/meal-plans?startDate=${weekStart}&endDate=${weekEnd}`), read(`/api/family-meals?startDate=${weekStart}&endDate=${weekEnd}`)])
       .then(([meals, family]) => {
@@ -109,15 +111,14 @@ function Planning() {
         setOptimistic({});
       })
       .catch(() => { if (active) setFailedWeek(weekStart); });
-    fetch(apiUrl("/api/household"))
+    fetch(apiUrl("/api/household"), { signal:timeoutSignal(12000) })
       .then((res) => (res.ok ? res.json() : null))
       .then((body) => { if (active && body?.home) setHome(body.home); })
       .catch(() => undefined);
-    fetch(apiUrl(`/api/shopping-list?startDate=${weekStart}&endDate=${weekEnd}&today=${today}`))
-      .then((res) => (res.ok ? res.json() : null))
-      .then((items) => { if (active) setToBuy({ week: weekStart, count: Array.isArray(items) ? items.length : null }); })
+    remainingShopping(weekStart,today)
+      .then(({remaining}) => { if (active) setToBuy({ week:weekStart, count:remaining }); })
       .catch(() => { if (active) setToBuy({ week: weekStart, count: null }); });
-    fetch(apiUrl(`/api/meal-preps?today=${today}`))
+    fetch(apiUrl(`/api/meal-preps?today=${today}`), { signal:timeoutSignal(12000) })
       .then((res) => (res.ok ? res.json() : null))
       .then((list) => { if (active) setPreps(Array.isArray(list) ? list : null); })
       .catch(() => { if (active) setPreps(null); });
@@ -509,7 +510,7 @@ function Planning() {
         )}
         <Link href={`/liste-courses?semaine=${weekStart}`} className="flex h-12 items-center justify-center gap-2 rounded-full bg-white text-[15px] font-semibold text-ink">
           <ShoppingCart size={18} aria-hidden="true" />
-          Liste de courses{toBuy?.week === weekStart && toBuy.count !== null ? ` · ${toBuy.count} article${toBuy.count > 1 ? "s" : ""}` : ""}
+          À acheter{toBuy?.week === weekStart && toBuy.count !== null ? ` · ${toBuy.count} article${toBuy.count > 1 ? "s" : ""}` : ""}
         </Link>
         <Link href="/pense-bete" className="flex h-11 items-center justify-center gap-2 text-sm font-semibold text-warm-300">
           <ClipboardList size={16} aria-hidden="true" /> Pense-bête

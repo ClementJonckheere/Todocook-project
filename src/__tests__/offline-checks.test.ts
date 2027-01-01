@@ -55,6 +55,22 @@ describe("coches hors connexion : file d'attente", () => {
 describe("coches hors connexion : envoi au retour du réseau", () => {
   const body = (init: RequestInit) => JSON.parse(String(init.body));
 
+  it("ne confirme pas une coche si le stockage est saturé",()=>{
+    const failed=jest.spyOn(localStorage,"setItem").mockImplementation(()=>{throw Error("quota");});
+    try {
+      expect(queueCheck(extra(9,true))).toBeNull();
+      expect(readPending()).toEqual({});
+    } finally { failed.mockRestore(); }
+  });
+
+  it("interrompt la reprise si la file a été effacée pendant le premier envoi",async()=>{
+    queueCheck(extra(9,true));
+    queueCheck(extra(10,true));
+    const send=jest.fn(async()=>{clearPendingChecks();return {status:200};});
+    await flushPendingChecks(send);
+    expect(send).toHaveBeenCalledTimes(1);
+  });
+
   it("envoie dans l'ordre, abandonne une coche refusée et vide la file", async () => {
     queueCheck({ kind: "item", week: WEEK, ingredient_id: 5, unit: "g", name: "Riz", quantity: 300, checked: true });
     queueCheck({ kind: "extra", week: WEEK, id: 9, name: "Lessive", checked: true });

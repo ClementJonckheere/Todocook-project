@@ -1,3 +1,5 @@
+import * as shoppingWeek from "@/app/api/shopping-list/week/route";
+import { shoppingView } from "@/lib/shopping-view";
 import * as weekly from "@/app/api/week-plan/route";
 import * as catalog from "@/app/api/recipes/route";
 import { parseMealRequest, matchRecipes, suggestDiners } from "@/lib/meal-request";
@@ -47,6 +49,24 @@ async function setup(label: string) {
 
 describeDb("Repas du foyer", () => {
   afterAll(closeDb);
+  it("partage le même reste à acheter après conversion, demi-portion, invités, ajouts et coches",async()=>{
+    const {a,b,homeId,recipe,ingredient,plan}=await setup("weeklyView");
+    const week=range.startDate;
+    await query("UPDATE recipe_ingredients SET quantity=0.1,unit='kg' WHERE recipe_id=$1",[recipe.id]);
+    await query("UPDATE pantry_lots SET quantity=200 WHERE pantry_item_id IN (SELECT id FROM pantry_items WHERE household_id=$1)",[homeId]);
+    expect((await plan()).status).toBe(201);
+    await query("INSERT INTO shopping_extras(user_id,week_start,name,checked) VALUES($1,$2,'Savon',false),($1,$2,'Papier',true)",[a.id,week]);
+    await query("INSERT INTO shopping_checks(user_id,week_start,ingredient_id,unit,quantity) VALUES($1,$2,$3,'g',250)",[a.id,week,ingredient.id]);
+    for (const user of [a,b]) {
+      const result=await get(shoppingWeek.GET,user,{week,today:day});
+      expect(result.items).toMatchObject([{unit:"g",total_needed:450,in_pantry:200,to_buy:250}]);
+      expect(shoppingView(result.items,result.extras,result.checks,true)).toMatchObject({remaining:1,visibleExtras:[{name:"Savon"}]});
+    }
+    const other=await get(shoppingWeek.GET,await createUser("weeklyElse"),{week,today:day});
+    expect(other).toMatchObject({items:[],checks:[],extras:[]});
+    expect((await call(shoppingWeek.GET,"/x",{token:a.token,query:{week:day,today:day}})).status).toBe(400);
+  });
+
   it("réserve, sert et annule 3,5 portions sans racheter ni déduire les ingrédients",async()=>{
     const {a,b,homeId,kid,recipe}=await setup("reuse");
     const start="2099-01-05";
