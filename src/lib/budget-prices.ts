@@ -8,9 +8,10 @@ export async function householdPrices(user: number, client?:PoolClient, through?
        SELECT jsonb_object_agg(p.key,p.price) FROM (
          SELECT DISTINCT ON (l->>'ingredient',l->>'unit')
            (l->>'ingredient') || ':' || (l->>'unit') AS key,
-           (l->>'cents')::float8 / (l->>'amount')::float8 AS price
+           SUM((l->>'cents')::float8) / SUM((l->>'amount')::float8) AS price
          FROM grocery_receipts r CROSS JOIN LATERAL jsonb_array_elements(r.lines) l
          WHERE r.household_id=h.id AND l ? 'ingredient' AND ($2::date IS NULL OR r.day <= $2)
+         GROUP BY r.id,l->>'ingredient',l->>'unit'
          ORDER BY l->>'ingredient',l->>'unit',r.day DESC,r.purchased_at DESC,r.id DESC
        ) p),'{}'::jsonb) AS prices
      FROM households h WHERE h.id=home_of($1)`,[user,through ?? null]);

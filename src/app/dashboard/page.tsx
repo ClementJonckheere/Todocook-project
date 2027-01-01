@@ -4,7 +4,7 @@ import { useKitchenRevision } from "@/lib/use-kitchen-sync";
 
 import { useEffect, useState } from "react";
 import Link from "next/link";
-import { ScanBarcode, Check, ChefHat, ChevronRight, Leaf, Search, ReceiptText, Sparkles, TrendingUp, UtensilsCrossed } from "lucide-react";
+import { Wallet, ScanBarcode, Check, ChefHat, ChevronRight, Leaf, Search, ReceiptText, Sparkles, TrendingUp, UtensilsCrossed } from "lucide-react";
 import { format, parseISO } from "date-fns";
 import { fr } from "date-fns/locale";
 import { apiUrl } from "@/lib/api";
@@ -260,6 +260,7 @@ export default function DashboardPage() {
 
         <nav aria-label="Raccourcis" className="grid grid-cols-2 gap-2.5">
           {[
+            { href: "/budget", label: "Budget du foyer", icon: Wallet },
             { href: "/tickets", label: "Ticket de caisse", icon: ReceiptText },
             { href: "/suggestions-recettes", label: "Idées de dîner", icon: Sparkles },
             { href: "/mes-recettes", label: "Mes recettes", icon: ChefHat },

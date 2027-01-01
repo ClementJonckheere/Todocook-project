@@ -91,6 +91,7 @@ export default function TicketPage() {
         <h1 className="font-display text-2xl font-bold">{result ? "Vérifier le ticket" : "Importer un ticket"}</h1>
       </header>
       {error && <p role="alert" className="rounded-xl bg-amber-100 p-3 text-sm text-amber-950">{error}</p>}
+      <Link href="/budget" className="inline-flex min-h-11 items-center font-semibold underline">Budget du foyer et évolution des prix</Link>
       <ReceiptBudget text={result ? text : ""} />
       {result && merged ? <section className={panel + " space-y-4"}>
         <p className="text-sm">{result.usedOcr ? "Reconnaissance de caractères" : "Texte extrait du PDF"} · {result.pages.length} page(s)</p>

@@ -211,3 +211,19 @@ function simulate(data:WeekData, slots:Slot[], portions:number, fixed:Picked[], 
   }
   return result;
 }
+
+// Comparer les paniers complets avec le même stock et les mêmes convives.
+// Réserver les autres créneaux avant de tester le remplacement évite de
+// promettre des économies sur un paquet qui reste nécessaire ailleurs.
+export function cheaperMeal(data:WeekData,picks:Picked[],key:string,portions:number) {
+  const original=picks.find(p=>slotKey(p)===key);
+  if (!data.budget || !original || original.prep || picks.some(p=>p.incomplete)) return;
+  const fixed=picks.filter(p=>slotKey(p)!==key);
+  const options={...data,recipes:data.recipes.filter(r=>r.id!==original.recipe.id)};
+  const next=simulate(options,picks,portions,fixed,[],true);
+  const replacement=next.find(p=>slotKey(p)===key);
+  if (!replacement || next.length!==picks.length || next.some(p=>p.incomplete)) return;
+  const total=(menu:Picked[])=>Math.round(menu.reduce((sum,p)=>sum+(p.cost??0),0));
+  const saving=total(picks)-total(next);
+  if(saving>0) return {next,replacement,saving};
+}
