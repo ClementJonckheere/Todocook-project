@@ -12,6 +12,8 @@ import { newRequestId } from "@/lib/request-id";
 import { totalPortions, type Diners } from "@/lib/family-meal";
 import type { Household } from "@/lib/household";
 import { generateWeek, slotKey, type Picked, type Slot, type WeekData } from "@/lib/week-plan";
+import { WeekSettings } from "./WeekSettings";
+import { criteria, foodInfo, groupNames, groups, participants, type Preferences } from "@/lib/week-preferences";
 import { DinersPicker, everyone } from "./DinersPicker";
 
 const modes = ["Dîners", "Déjeuners", "Les deux"] as const;
@@ -34,6 +36,8 @@ export function WeekPlanner({ days, today, home, me, saved }: {
   const [data, setData] = useState<WeekData>();
   const [mode, setMode] = useState<Mode>("Dîners");
   const [diners, setDiners] = useState<Diners>(() => everyone(home));
+  const [custom,setCustom]=useState<Record<string,Diners>>({});
+  const [draft,setDraft]=useState<Preferences>();
   const [picks, setPicks] = useState<Picked[]>([]);
   const [locked, setLocked] = useState<string[]>([]);
   const [skip, setSkip] = useState<string[]>([]);
@@ -54,40 +58,78 @@ export function WeekPlanner({ days, today, home, me, saved }: {
   for (const pick of picks) {
     for (const key of pick.purchases ?? []) products.set(key,pick.recipe.foods[pick.recipe.needs.findIndex(n=>n.key===key)]);
   }
+  const counts={meat:0,fish:0,vegetarian:0};
+  const known=new Map(data?.recipes.map(dish=>[dish.id,dish]));
+  for (const id of [...(data?.booked.map(b=>b.recipe_id) ?? []),...picks.map(p=>p.recipe.id)]) {
+    const dish=id && known.get(id);
+    if (dish) counts[foodInfo(dish.name,dish.foods).group]++;
+  }
   const partial = budget?.incomplete || picks.some(p=>p.incomplete);
   const url = apiUrl("/api/week-plan");
 
   const solo = (people: Diners) => people.members.length === 1 && people.members[0].id === me && !people.guests && !people.profiles.length;
-  const options = (value: WeekData, people: Diners, useRest: boolean) =>
-    ({ ...value, preps: useRest ? value.preps?.filter(p=>solo(people) || p.shareable) : [] });
+  const options = (value:WeekData,people:Diners,useRest:boolean,overrides:Record<string,Diners>,scope:Slot[])=>({
+    ...value,preps:useRest?value.preps:[],
+    attendance:Object.fromEntries(scope.map(slot=>{
+      const present=overrides[slotKey(slot)] ?? people;
+      return [slotKey(slot),{portions:totalPortions(present),solo:solo(present),
+        tastes:value.preferences ? participants(value.preferences,present) : []}];
+    })),
+  });
   const load = async () => {
     const id = ++reading.current;
     const people = everyone(home);
     setOpen(true); setData(undefined); setError(""); setNotice(""); setDiners(people);
-    setSkip([]); setLocked([]); setPicks([]);
+    setSkip([]); setLocked([]); setPicks([]); setDraft(undefined); setCustom({});
     try {
       const res = await fetch(url + "?start=" + days[0], { signal: timeoutSignal(15000) });
       if (!res.ok) throw Error();
       const value: WeekData = await res.json();
       if (id !== reading.current) return;
+      if(value.preferences?.home!==home.id) throw Error();
       setData(value);
-      setPicks(generateWeek(options(value, people, reuse), slots, totalPortions(people)));
+      setPicks(generateWeek(options(value,people,reuse,{},slots), slots, totalPortions(people)));
     } catch { if (id === reading.current) setError("Impossible de charger la semaine."); }
   };
-  function update(nextMode: Mode, people: Diners, omitted: string[], only?: string, renew = false, reuseNext = reuse) {
-    if (!data) return;
+  function update(nextMode: Mode, people: Diners, omitted: string[], only?: string, renew = false, reuseNext = reuse, overrides = custom, current = data) {
+    if (!current) return;
     const scope = schedule(future, nextMode).filter(s => !omitted.includes(slotKey(s)));
     const fixed = picks.filter(p => locked.includes(slotKey(p)) || (only && slotKey(p) !== only));
-    const next = generateWeek(options(data, people, reuseNext), scope, totalPortions(people), fixed, renew ? picks : []);
+    const next = generateWeek(options(current,people,reuseNext,overrides,scope), scope, totalPortions(people), fixed, renew ? picks : []);
     setPicks(next); setDiners(people); setMode(nextMode); setSkip(omitted);
     setLocked(locked.filter(k => next.some(p => slotKey(p) === k &&
       picks.some(old => slotKey(old) === k && old.prep?.id === p.prep?.id && old.recipe.id === p.recipe.id))));
-    setNotice(fixed.some(p=>locked.includes(slotKey(p)) && !next.some(n=>slotKey(n)===slotKey(p) && n.prep?.id===p.prep?.id && n.recipe.id===p.recipe.id)) ? "Un verrou ne correspond plus aux créneaux ou aux portions. Vérifiez la sélection." : renew && next.every(n => picks.some(p => slotKey(n) === slotKey(p) && n.recipe.id === p.recipe.id && n.prep?.id === p.prep?.id))
+    setNotice(fixed.some(p=>locked.includes(slotKey(p)) && !next.some(n=>slotKey(n)===slotKey(p) && n.prep?.id===p.prep?.id && n.recipe.id===p.recipe.id)) ? "Un repas verrouillé est devenu incompatible avec vos choix. Vérifiez la sélection." : renew && next.every(n => picks.some(p => slotKey(n) === slotKey(p) && n.recipe.id === p.recipe.id && n.prep?.id === p.prep?.id))
       ? "Aucune autre combinaison disponible avec ces choix." : "");
   }
+  const changePeople=(key:string,next?:Diners)=>{
+    const overrides={...custom};
+    if (next) overrides[key]=next;
+    else delete overrides[key];
+    setCustom(overrides);
+    update(mode,diners,skip,undefined,false,reuse,overrides);
+  };
+  const saveSettings=async()=>{
+    if(!draft || !me || !data || busy) return;
+    setBusy(true);setError("");
+    try {
+      const res=await fetch(url,{method:"PUT",headers:{"Content-Type":"application/json"},signal:timeoutSignal(15000),
+        body:JSON.stringify({home:home.id,revision:draft.revision,rules:draft.rules,mine:draft.people["m"+me],
+          profiles:home.profiles.map(p=>({id:p.id,tastes:draft.people["p"+p.id]}))})});
+      if(!res.ok){setError((await res.json()).error || "Vérifiez les réglages.");return;}
+      const next={...data,preferences:await res.json() as Preferences};
+      setData(next);setDraft(undefined);
+      update(mode,diners,skip,undefined,false,reuse,custom,next);
+    } catch {setError("Réglages non confirmés. Actualisez la semaine.");}
+    finally {setBusy(false);}
+  };
   const submit = async () => {
-    if (busy || !picks.length) return;
-    const meals = picks.map(({ date, meal_type, recipe, prep }) => ({ date, meal_type, prep_id: prep?.id, family_prep: prep && !solo(diners) ? true : undefined, recipe_id: recipe.id, ...diners, home: home.id }));
+    if (busy || !picks.length || draft) return;
+    const meals = picks.map(({ date, meal_type, recipe, prep }) => {
+      const present=custom[slotKey({date,meal_type})] ?? diners;
+      return {date,meal_type,prep_id:prep?.id,family_prep:prep && !solo(present)?true:undefined,
+        recipe_id:recipe.id,...present,home:home.id};
+    });
     const key = JSON.stringify(meals);
     if (attempt.current?.key !== key) attempt.current = { key, ids: meals.map(() => newRequestId()) };
     const ids = attempt.current.ids;
@@ -114,8 +156,17 @@ export function WeekPlanner({ days, today, home, me, saved }: {
           {modes.map(m => <button type="button" key={m} aria-pressed={mode === m} onClick={() => update(m, diners, skip)}
             className={action + " aria-pressed:bg-primary-100 dark:aria-pressed:bg-primary-900"}>{m}</button>)}
         </div>
+        {data.preferences && me && <WeekSettings home={home} me={me} value={draft??data.preferences}
+          onChange={setDraft} dirty={!!draft} save={saveSettings} reset={()=>setDraft(undefined)}/>}
+        {draft && <p role="status">Enregistrez les réglages pour actualiser les propositions.</p>}
+        {data.preferences && slots.some(s=>criteria(participants(data.preferences!,custom[slotKey(s)]??diners)).strict) &&
+          <p className="rounded-xl bg-amber-50 p-3 text-sm text-amber-950">Restrictions actives. Les restes sont écartés pour les convives concernés. Vérifiez les recettes, les étiquettes et les traces, y compris pour les repas déjà prévus.</p>}
         <div className="space-y-1 rounded-2xl bg-primary-50 p-3 text-sm dark:bg-primary-950">
           <strong>{picks.length} repas · {picks.filter(p=>p.prep).length} avec des restes · {picks.filter(p=>p.urgent).length} avec des produits à finir</strong>
+          {groups.map(key=>{
+            const goal=data.preferences?.rules.targets[key];
+            return goal!=null && <p key={key}>{groupNames[key]} · {counts[key]} repas classé(s) sur {goal} souhaité(s)</p>;
+          })}
           {products.size ? <details>
             <summary className="cursor-pointer py-2 font-semibold">{products.size} ingrédient(s) à acheter pour ces propositions</summary>
             <p>{[...products.values()].join(", ")}</p>
@@ -129,10 +180,10 @@ export function WeekPlanner({ days, today, home, me, saved }: {
           </>}
         </div>
         <details>
-          <summary className="cursor-pointer py-2 font-semibold">Convives · {portions.toLocaleString("fr-FR")} {portions > 1 ? "portions" : "portion"} par repas</summary>
+          <summary className="cursor-pointer py-2 font-semibold">Convives par défaut · {portions.toLocaleString("fr-FR")} {portions > 1 ? "portions" : "portion"} par repas</summary>
           <DinersPicker home={home} me={me} value={diners} onChange={d => update(mode, d, skip)} disabled={busy} />
         </details>
-        {!!data.preps?.some(p=>solo(diners) || p.shareable) &&
+        {!!data.preps?.length &&
           <label className="flex min-h-11 items-center gap-2 text-sm"><input type="checkbox" checked={reuse}
             onChange={event => { setReuse(event.target.checked); update(mode, diners, skip, undefined, false, event.target.checked); }} />
             Utiliser les restes au frais si les portions suffisent à tous
@@ -146,6 +197,8 @@ export function WeekPlanner({ days, today, home, me, saved }: {
           const key = slotKey(s), pin = locked.includes(key), off = skip.includes(key);
           const booked = data.booked.filter(b => slotKey(b) === key);
           const item = picks.find(p => slotKey(p) === key);
+          const present=custom[key] ?? diners;
+          const amount=totalPortions(present);
           const label = format(parseISO(s.date), "EEE d MMM", { locale: fr }) + (s.meal_type === "diner" ? " · Soir" : " · Midi");
           return <div key={key} className="rounded-2xl bg-warm-50 px-3 py-2 dark:bg-gray-800">
             <div className="flex items-center justify-between gap-1 text-sm">
@@ -153,13 +206,22 @@ export function WeekPlanner({ days, today, home, me, saved }: {
               {booked.length ? <span>Déjà prévu</span> :
                 <button className={action+" disabled:opacity-40"} disabled={pin} type="button" onClick={() => update(mode, diners, toggle(skip,key), key)}>{off ? "Inclure" : "Passer"}</button>}
             </div>
+            {!booked.length && !off && <details className="text-sm">
+              <summary className="cursor-pointer py-2">{custom[key]?"Convives modifiés":"Convives"} · {amount.toLocaleString("fr-FR")} {amount>1?"portions":"portion"}</summary>
+              <DinersPicker home={home} me={me} value={present} onChange={d=>changePeople(key,d)} disabled={busy}/>
+              {custom[key] && <button type="button" className={action} onClick={()=>changePeople(key)}>Reprendre les convives par défaut</button>}
+            </details>}
             {booked.length ? booked.map((b,i) => <p key={i}>{b.name}</p>) : item ?
               <div className="flex items-center gap-1">
                 <div className="min-w-0 flex-1"><p className="break-words font-semibold">{item.recipe.name}</p>
+                  {!item.prep && <details className="text-xs">
+                    <summary className="cursor-pointer py-2">{groupNames[foodInfo(item.recipe.name,item.recipe.foods).group]} · {item.recipe.minutes ? item.recipe.minutes+" min" : "Durée inconnue"} · Ingrédients</summary>
+                    <p>{item.recipe.foods.join(", ")}</p>
+                  </details>}
                   {budget && !item.prep && item.recipe.needs.some(n=>budget.prices[n.key]) && (() => {
                     const total = item.recipe.needs.reduce((sum,n)=>sum+(budget.prices[n.key] ?? 0)*n.quantity,0);
                     const unknown = item.recipe.needs.some(n=>!budget.prices[n.key]);
-                    return <p className="text-xs">{unknown ? "Prix partiel" : "Ingrédients"} · {euros(total*portions)} · {euros(total)}/portion</p>;
+                    return <p className="text-xs">{unknown ? "Prix partiel" : "Ingrédients"} · {euros(total*amount)} · {euros(total)}/portion</p>;
                   })()}
                   {item.prep ? <p className="text-xs font-semibold text-primary-700 dark:text-primary-300">Reste au frais · à finir le {format(parseISO(item.prep.use_by), "dd/MM")} · aucun achat</p> :
                     <p className="text-xs">{item.covered}/{item.recipe.needs.length} ingrédients en stock{item.urgent && " · À utiliser vite"}
@@ -169,11 +231,11 @@ export function WeekPlanner({ days, today, home, me, saved }: {
                 <button type="button" aria-label={(pin ? "Déverrouiller " : "Verrouiller ") + label} aria-pressed={pin} onClick={() => setLocked(toggle(locked,key))}
                   className="grid size-11 shrink-0 place-items-center rounded-full aria-pressed:bg-primary-100 aria-pressed:text-primary-800">
                   {pin ? <Lock size={18} /> : <LockOpen size={18} />}</button>
-              </div> : <p className="text-sm">{off ? "Créneau ignoré" : "Aucun autre plat de saison disponible."}</p>}
+              </div> : <p className="text-sm">{off ? "Créneau ignoré" : "Aucun autre plat de saison compatible. Vérifiez les convives et les réglages."}</p>}
           </div>;
         })}
         {!free.length && <p>Ces créneaux sont déjà remplis.</p>}
-        <button type="button" disabled={!picks.length || portions <= 0 || portions > 100} onClick={submit}
+        <button type="button" disabled={!picks.length || !!draft || free.some(s=>!skip.includes(slotKey(s)) && (totalPortions(custom[slotKey(s)]??diners)<=0 || totalPortions(custom[slotKey(s)]??diners)>100))} onClick={submit}
           className="sticky bottom-0 min-h-12 rounded-full bg-primary-500 font-semibold text-white disabled:opacity-50">
           {busy ? "Enregistrement…" : "Ajouter " + picks.length + " repas au planning"}
         </button>

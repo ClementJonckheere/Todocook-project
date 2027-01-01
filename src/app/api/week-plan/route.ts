@@ -1,3 +1,4 @@
+import { preferenceSchema, readPreferences, savePreferences, verifyChoices } from "@/lib/week-preferences-server";
 import { totalPortions } from "@/lib/family-meal";
 import { householdPrices } from "@/lib/budget-prices";
 import { packSize, remainingPack, purchase } from "@/lib/purchase";
@@ -22,10 +23,10 @@ import type { DateType } from "@/lib/expiry";
 export const dynamic = "force-dynamic";
 const week = z.object({ start: isoDate });
 const endOf = (start: string) => formatISO(addDays(parseISO(start), 6), { representation: "date" });
-const bookedSql = `SELECT to_char(m.date,'YYYY-MM-DD') AS date, m.meal_type, r.name
+const bookedSql = `SELECT to_char(m.date,'YYYY-MM-DD') AS date, m.meal_type, r.name, r.id AS recipe_id
   FROM meal_plans m JOIN recipes r ON r.id=m.recipe_id
   WHERE m.user_id=$1 AND m.family_meal_id IS NULL AND m.date BETWEEN $2 AND $3
-  UNION ALL SELECT to_char(f.date,'YYYY-MM-DD'), f.meal_type, r.name
+  UNION ALL SELECT to_char(f.date,'YYYY-MM-DD'), f.meal_type, r.name, r.id AS recipe_id
   FROM family_meals f JOIN recipes r ON r.id=f.recipe_id
   WHERE f.household_id=home_of($1) AND f.date BETWEEN $2 AND $3`;
 type Food = { id: number; name: string; barcode: string | null; unit: string };
@@ -41,10 +42,10 @@ export async function GET(request: Request) {
   if (params.response) return params.response;
   const { start } = params.data;
   const end = endOf(start), today = todayInAppTimezone();
-  const [booked, catalog, lots, needs, prepared, rates, paid, recent] = await Promise.all([
+  const [booked, catalog, lots, needs, prepared, rates, paid, recent, preferences] = await Promise.all([
     query<Slot & { name: string }>(bookedSql, [user.id, start, end]),
-    query<Food & { package_quantity: number | null; package_unit: string | null; recipe: number; title: string; favorite: boolean; amount: number; measure: string }>(
-      `SELECT r.id AS recipe, r.name AS title, fav.recipe_id IS NOT NULL AS favorite,
+    query<Food & { package_quantity: number | null; package_unit: string | null; recipe: number; title: string; minutes:number|null; favorite: boolean; amount: number; measure: string }>(
+      `SELECT r.id AS recipe, r.name AS title, r.prep_time+r.cook_time AS minutes, fav.recipe_id IS NOT NULL AS favorite,
         i.id, i.name, i.unit, i.barcode, i.package_quantity, i.package_unit, ri.quantity / GREATEST(r.servings,1) AS amount, COALESCE(ri.unit,'g') AS measure
        FROM recipes r JOIN recipe_ingredients ri ON ri.recipe_id=r.id JOIN ingredients i ON i.id=ri.ingredient_id
        LEFT JOIN recipe_favorites fav ON fav.recipe_id=r.id AND fav.user_id=$1
@@ -62,6 +63,7 @@ export async function GET(request: Request) {
       WHERE r.household_id=home_of($1) AND r.day BETWEEN $2 AND $3 AND l->>'food'='true'`,[user.id,start,end]),
     query<{name:string}>(bookedSql,[user.id,formatISO(addDays(parseISO(start),-7),{representation:"date"}),
       formatISO(addDays(parseISO(start),-1),{representation:"date"})]),
+    readPreferences(user.id),
   ]);
   const stock = inventory(lots.rows.map(l => ({ ...normalize(l, l.amount, l.measure), expiry: l.expiry, kind: l.kind })));
   // Seul le manque de la semaine affichée ouvre des paquets prévisionnels.
@@ -85,7 +87,7 @@ export async function GET(request: Request) {
   }
   const recipes = new Map<number, Dish>();
   for (const row of catalog.rows) {
-    if (!recipes.has(row.recipe)) recipes.set(row.recipe, { id: row.recipe, name: row.title, favorite: row.favorite, foods: [], needs: [] });
+    if (!recipes.has(row.recipe)) recipes.set(row.recipe, { id: row.recipe, name: row.title, minutes:row.minutes, favorite: row.favorite, foods: [], needs: [] });
     const dish = recipes.get(row.recipe)!;
     const line = normalize(row, row.amount, row.measure);
     const same = dish.needs.find(n => n.key === line.key);
@@ -95,7 +97,7 @@ export async function GET(request: Request) {
   const shared = new Set(catalog.rows.map(r=>r.recipe));
   const preps = prepared.filter(p => p.storage === "frais" && p.available > 0 && p.use_by >= start && p.use_by >= today && p.cooked_on <= end)
     .map(({id, recipe_id, recipe_name, available, cooked_on, use_by}) => ({id, recipe_id, recipe_name, available, cooked_on, use_by, shareable:shared.has(recipe_id)}));
-  const data: WeekData = { recent:recent.rows.map(r=>r.name), budget, preps, carry: [...carry], booked: booked.rows, recipes: [...recipes.values()].filter(r => r.needs.length >= 2 && mainDish(r.name)),
+  const data: WeekData = { preferences, recent:recent.rows.map(r=>r.name), budget, preps, carry: [...carry], booked: booked.rows, recipes: [...recipes.values()].filter(r => r.needs.length >= 2 && mainDish(r.name)),
     lots: [...stock.values()].flat().filter(l => l.quantity > 0) };
   return NextResponse.json(data, { headers: { "Cache-Control": "private, no-store" } });
 }
@@ -129,6 +131,7 @@ export async function POST(request: Request) {
     }
     const home = (await client.query("SELECT home_of($1) AS id", [user.id])).rows[0].id;
     const today = todayInAppTimezone();
+    await verifyChoices(client,user.id,meals);
     for (const meal of meals) {
       if (!meal.prep_id) {
         await createFamilyMeal(client, user.id, meal);
@@ -160,5 +163,16 @@ export async function POST(request: Request) {
           JSON.stringify(prep.nutrition_per_portion),JSON.stringify(prep.ingredients_per_portion)]);
     }
     return NextResponse.json({ count: meals.length }, { status: 201 });
+  });
+}
+
+export async function PUT(request:Request) {
+  const user=await getAuthUser(request);
+  if (!user) return NextResponse.json(UNAUTHENTICATED_RESPONSE,{status:401});
+  const parsed=await parseJsonBody(request,preferenceSchema);
+  if (parsed.response) return parsed.response;
+  return familyTransaction("Préférences du planning",async client=>{
+    await lockKitchen(client,user.id);
+    return NextResponse.json(await savePreferences(client,user.id,parsed.data));
   });
 }
