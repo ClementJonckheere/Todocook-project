@@ -314,7 +314,11 @@ function Planning() {
             Semaine du {format(parseISO(weekStart), "d MMMM", { locale: fr })}
           </span>
         </div>
-        <div className="flex gap-2">
+        <div className="flex gap-1">
+          <Link href={`/liste-courses?semaine=${weekStart}`} aria-label="Courses de cette semaine"
+            className="flex size-11 items-center justify-center rounded-full bg-white text-primary-700 dark:bg-gray-900 dark:text-primary-200">
+            <ShoppingCart size={19} aria-hidden />
+          </Link>
           <button type="button" onClick={() => moveWeek(-1)} aria-label="Semaine précédente" className="flex h-11 w-11 items-center justify-center rounded-full bg-white dark:bg-gray-900">
             <ChevronLeft size={18} aria-hidden="true" />
           </button>
@@ -323,6 +327,17 @@ function Planning() {
           </button>
         </div>
       </header>
+
+      {selected !== today && (
+        <button type="button" className="mt-2 min-h-11 w-full rounded-full bg-primary-100 text-sm font-semibold text-primary-800 dark:bg-primary-900 dark:text-primary-100"
+          onClick={() => {
+            setWeekStart(iso(startOfWeek(parseISO(today), { weekStartsOn: 1 })));
+            setPickedDay(null);
+            setPendingMeal(null);
+          }}>
+          Revenir à aujourd’hui
+        </button>
+      )}
 
       {home && weekEnd >= today && <WeekPlanner key={weekStart + ":" + home.id} days={days} today={today} home={home} me={user?.id}
         saved={message => { reload(); setToast({ message, actions: [] }); }} />}

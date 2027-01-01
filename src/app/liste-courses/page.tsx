@@ -15,6 +15,7 @@ import { useToday } from "@/lib/use-today";
 import { quantityText } from "@/lib/units";
 import { extraQuantityLabel, type ShoppingExtra } from "@/lib/shopping-extras";
 import { isItemChecked, type ShoppingCheck } from "@/lib/shopping-checks";
+import { shoppingView } from "@/lib/shopping-view";
 import { Recurring } from "@/components/shopping/Recurring";
 import { AddShoppingExtraSheet } from "@/components/shopping/AddShoppingExtraSheet";
 import { EditShoppingExtraSheet } from "@/components/shopping/EditShoppingExtraSheet";
@@ -63,6 +64,7 @@ function WeeklyList({ initialDay }: { initialDay: string | null }) {
   // checks : coches enregistrées des ingrédients calculés de la semaine
   // offline : liste enregistrée sur l'appareil, lue quand le chargement échoue (hors connexion en magasin)
   const [list, setList] = useState<{ week: string; items: ShoppingItem[] | null; extras: ShoppingExtra[]; checks: ShoppingCheck[]; offline?: { here: Snapshot | null; latest: Snapshot | null } } | null>(null);
+  const [remainingOnly, setRemainingOnly] = useState(false);
   const [adding, setAdding] = useState(false);
   const [editing, setEditing] = useState<ShoppingExtra | null>(null);
   const [extraError, setExtraError] = useState("");
@@ -280,7 +282,8 @@ function WeeklyList({ initialDay }: { initialDay: string | null }) {
   };
 
   // Group by category
-  const grouped = items.reduce(
+  const { visibleItems, visibleExtras, remaining } = shoppingView(items, extras, checks, remainingOnly);
+  const grouped = visibleItems.reduce(
     (acc, item) => {
       const cat = item.category || "Autre";
       if (!acc[cat]) acc[cat] = [];
@@ -297,7 +300,7 @@ function WeeklyList({ initialDay }: { initialDay: string | null }) {
   };
   const priced = items.filter(item => item.unit_price);
   const totalItems = items.length + extras.length;
-  const checkedCount = items.filter((item) => isItemChecked(item, checks)).length + extras.filter((extra) => extra.checked).length;
+  const checkedCount = totalItems - remaining;
 
   return (
     <div className="min-h-screen bg-warm-50 dark:bg-gray-950 pb-8">
@@ -312,7 +315,7 @@ function WeeklyList({ initialDay }: { initialDay: string | null }) {
           </div>
           {!loading && !failed && !readOnly && (
             <button type="button" onClick={() => setAdding(true)}
-              className="flex h-10 items-center gap-1.5 rounded-full bg-primary-500 px-4 text-sm font-semibold text-white">
+              className="flex h-11 items-center gap-1.5 rounded-full bg-primary-500 px-4 text-sm font-semibold text-white">
               <Plus size={18} aria-hidden="true" /> Ajouter
             </button>
           )}
@@ -322,8 +325,9 @@ function WeeklyList({ initialDay }: { initialDay: string | null }) {
         {/* Week navigation */}
         <div className="flex items-center justify-between">
           <button
+            aria-label="Semaine précédente"
             onClick={() => setCurrentWeek(subWeeks(currentWeek, 1))}
-            className="p-2 rounded-lg bg-gray-100 dark:bg-gray-700"
+            className="flex size-11 items-center justify-center rounded-full bg-gray-100 dark:bg-gray-700"
           >
             <ChevronLeft size={18} className="dark:text-white" />
           </button>
@@ -334,8 +338,9 @@ function WeeklyList({ initialDay }: { initialDay: string | null }) {
             </p>
           </div>
           <button
+            aria-label="Semaine suivante"
             onClick={() => setCurrentWeek(addWeeks(currentWeek, 1))}
-            className="p-2 rounded-lg bg-gray-100 dark:bg-gray-700"
+            className="flex size-11 items-center justify-center rounded-full bg-gray-100 dark:bg-gray-700"
           >
             <ChevronRight size={18} className="dark:text-white" />
           </button>
@@ -376,7 +381,7 @@ function WeeklyList({ initialDay }: { initialDay: string | null }) {
               Planifiez des recettes, ou ajoutez vos propres articles
             </p>
             <button type="button" onClick={() => setAdding(true)}
-              className="mt-4 inline-flex h-10 items-center gap-1.5 rounded-full bg-primary-500 px-5 text-sm font-semibold text-white">
+              className="mt-4 inline-flex h-11 items-center gap-1.5 rounded-full bg-primary-500 px-5 text-sm font-semibold text-white">
               <Plus size={18} aria-hidden="true" /> Ajouter un article
             </button>
           </div>
@@ -400,6 +405,13 @@ function WeeklyList({ initialDay }: { initialDay: string | null }) {
             </p>}
             {totalItems > 0 && (
               <div className="bg-white dark:bg-gray-800 rounded-xl p-3">
+                <div className="mb-2 flex items-center justify-between gap-2 text-sm">
+                  <strong role="status">{remaining ? remaining + " à acheter" : "Tout est coché"}</strong>
+                  <button type="button" aria-pressed={remainingOnly} onClick={() => setRemainingOnly(value => !value)}
+                    className="min-h-11 rounded-xl bg-primary-100 px-3 font-semibold text-primary-800 dark:bg-primary-900 dark:text-primary-100">
+                    {remainingOnly ? "Tout afficher" : "Masquer les cochés"}
+                  </button>
+                </div>
                 <div className="h-2 bg-gray-100 dark:bg-gray-700 rounded-full overflow-hidden">
                   <div
                     className="h-full bg-primary-500 rounded-full transition-all duration-300"
@@ -441,14 +453,14 @@ function WeeklyList({ initialDay }: { initialDay: string | null }) {
               <p role="alert" className="rounded-xl bg-red-50 px-3.5 py-2.5 text-sm text-red-800 dark:bg-red-950/50 dark:text-red-200">{extraError}</p>
             )}
 
-            {extras.length > 0 && (
+            {visibleExtras.length > 0 && (
               <div>
                 <h3 className="text-sm font-medium text-gray-500 dark:text-gray-400 mb-2">Ajoutés par vous</h3>
                 <ul className="bg-white dark:bg-gray-800 rounded-xl overflow-hidden shadow-sm">
-                  {extras.map((extra, idx) => {
+                  {visibleExtras.map((extra, idx) => {
                     const quantity = extraQuantityLabel(extra);
                     return (
-                      <li key={extra.id} className={`flex items-center ${idx < extras.length - 1 ? "border-b border-gray-100 dark:border-gray-700" : ""} ${extra.checked ? "bg-gray-50 dark:bg-gray-750" : ""}`}>
+                      <li key={extra.id} className={`flex items-center ${idx < visibleExtras.length - 1 ? "border-b border-gray-100 dark:border-gray-700" : ""} ${extra.checked ? "bg-gray-50 dark:bg-gray-750" : ""}`}>
                         <button type="button" role="checkbox" aria-checked={extra.checked} onClick={() => toggleExtra(extra)} disabled={extra.stored}
                           className="flex min-w-0 flex-1 items-center gap-3 p-3 text-left">
                           <div className={`w-6 h-6 rounded-full border-2 flex items-center justify-center flex-shrink-0 transition-colors ${
