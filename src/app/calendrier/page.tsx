@@ -284,7 +284,7 @@ function Planning() {
   const unserveMeal = (meal: FamilyMeal) => familyCall(`/api/family-meals/serve?id=${meal.id}`, { method: "DELETE" }, () => unserveMeal(meal),
     (body) => {
       setFamilyOpen(null);
-      setToast({ message: "Service annulé : les ingrédients sont revenus au garde-manger.", detail: pantryNotice(0, body.pantry as Parameters<typeof pantryNotice>[1]) || undefined, actions: [] });
+      setToast({ message: meal.source_prep_id ? "Service annulé. Les restes sont de nouveau réservés pour ce repas." : "Service annulé : les ingrédients sont revenus au garde-manger.", detail: pantryNotice(0, body.pantry as Parameters<typeof pantryNotice>[1]) || undefined, actions: [] });
     },
     "Pas de connexion : le service n’a pas été annulé.");
   const saveDiners = (meal: FamilyMeal, diners: Diners) => familyCall("/api/family-meals", json("PATCH", { id: meal.id, ...diners }), () => saveDiners(meal, diners),
@@ -380,7 +380,7 @@ function Planning() {
                     <button type="button" onClick={() => setFamilyOpen(meal.id)} className="flex min-w-0 flex-1 items-center text-left">
                       <span className="flex min-w-0 flex-col gap-0.5 pl-0.5">
                         <span className="inline-flex items-center gap-1 text-xs font-semibold text-primary-700 dark:text-primary-300">
-                          {MEAL_LABELS[meal.meal_type] ?? meal.meal_type} · <Users size={13} aria-hidden="true" /> Foyer
+                          {MEAL_LABELS[meal.meal_type] ?? meal.meal_type} · <Users size={13} aria-hidden="true" /> Foyer{meal.source_prep_id ? " · Restes" : ""}
                         </span>
                         <span className="line-clamp-2 text-[15px] font-semibold leading-snug">{meal.recipe_name}</span>
                         <span className="line-clamp-2 text-xs text-muted dark:text-gray-400">

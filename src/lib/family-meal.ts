@@ -16,6 +16,7 @@ export interface FamilyMeal {
   guests: number;
   /** Plat créé au service : les ingrédients ont été retirés une fois */
   prep_id: number | null;
+  source_prep_id?: number | null;
   planner: string | null;
   members: { id: number; name: string; portions: number }[];
   profiles: { id: number; name: string; portions: number }[];

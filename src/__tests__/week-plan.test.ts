@@ -34,3 +34,28 @@ it("privilégie la DLC du jour devant une échéance plus lointaine à couvertur
   expect(menu[0].recipe.name).toBe("Poulet");
   expect(menu[1].recipe.name).toBe("Riz");
 });
+
+it("varie les plats de la semaine passée et évite les achats inutiles",()=>{
+  const base = {...data,lots:[],recent:["Riz"]};
+  expect(generateWeek(base,[slots[0]],1)[0].recipe.name).toBe("Riz sauté");
+  const recipes = base.recipes.slice(3);
+  const extra = {...recipes[0],favorite:true,needs:[...recipes[0].needs,{key:"autre",quantity:20}]};
+  expect(generateWeek({...base,recipes:[extra,recipes[1]]},slots,1)[0].purchases).toEqual(["Saumon"]);
+});
+
+it("applique le budget restant après les tickets et choisit le moindre dépassement",()=>{
+  const budget={cap:1000,prices:{Poulet:3,Saumon:1},paid:950,bookedCost:0,incomplete:false};
+  const recipes = data.recipes.slice(3);
+  const input={...data,lots:[],recipes:[{...recipes[0],favorite:true},recipes[1]],budget};
+  expect(generateWeek(input,slots,1)[0].recipe.name).toBe("Saumon");
+  expect(generateWeek(input,slots,2)[0].cost).toBe(100);
+});
+
+it("réévalue toute la semaine si un premier choix fait dépasser le plafond",()=>{
+  const recipes = ["A","B","C"].map((key,id)=>({id,name:key,foods:[key],favorite:id===0,needs:[{key,quantity:1}]}));
+  const input={recipes,lots:[],booked:[],budget:{prices:{A:54,B:50,C:50},cap:100,bookedCost:0,incomplete:false}};
+  const menu=generateWeek(input,slots.slice(0,2),1);
+  expect(menu.map(p=>p.recipe.name)).toEqual(["B","C"]);
+  const locked={...menu[0],recipe:recipes[0]};
+  expect(generateWeek(input,slots.slice(0,2),1,[locked])[0].recipe.name).toBe("A");
+});

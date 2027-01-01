@@ -1,3 +1,4 @@
+import * as weekly from "@/app/api/week-plan/route";
 import * as catalog from "@/app/api/recipes/route";
 import { parseMealRequest, matchRecipes, suggestDiners } from "@/lib/meal-request";
 import { call, closeDb, createIngredient, createRecipe, createUser, describeDb, query, randomUUID, type TestUser } from "../support/api-harness";
@@ -46,6 +47,39 @@ async function setup(label: string) {
 
 describeDb("Repas du foyer", () => {
   afterAll(closeDb);
+  it("réserve, sert et annule 3,5 portions sans racheter ni déduire les ingrédients",async()=>{
+    const {a,b,homeId,kid,recipe}=await setup("reuse");
+    const start="2099-01-05";
+    const source=(await query(`INSERT INTO meal_preps(user_id,recipe_id,request_id,cooked_on,use_by,portions,nutrition_per_portion,ingredients_per_portion)
+      VALUES ($1,$2,$3,$4,'2099-01-07',4,'{"calories":452}','[]') RETURNING id`,[a.id,recipe.id,randomUUID(),start])).rows[0].id;
+    const meal={home:homeId,recipe_id:recipe.id,date:start,meal_type:"diner",request_id:randomUUID(),
+      prep_id:source,family_prep:true,members:[{id:a.id,portions:1},{id:b.id,portions:1}],
+      guests:1,profiles:[{id:kid.id,portions:0.5}]};
+    const save=()=>send(weekly.POST,a,{start,meals:[meal]});
+    const read=()=>get(weekly.GET,b,{start});
+    expect((await read()).preps[0]).toMatchObject({available:4,shareable:true});
+    expect((await save()).status).toBe(201);
+    expect((await save()).status).toBe(200);
+    expect((await read()).preps[0].available).toBe(0.5);
+    expect((await read()).lots[0].quantity).toBe(1000);
+    const id=(await get(family.GET,b,{startDate:start,endDate:start}))[0].id;
+    expect((await send(family.PATCH,a,{id,members:meal.members,profiles:meal.profiles,guests:2},"PATCH")).status).toBe(409);
+    expect((await send(dishes.PATCH,a,{id:source,action:"freeze",today:start},"PATCH")).status).toBe(409);
+    expect((await send(weekly.POST,b,{start,meals:[{...meal,date:"2099-01-06",request_id:randomUUID()}]})).status).toBe(409);
+    const request={id,request_id:randomUUID(),today:start,storage:"frais"};
+    const result=await send(serve.POST,b,request);
+    expect(result.status).toBe(201);
+    expect(result.body.meal.mine.consumed).toBe(1);
+    expect((await send(serve.POST,b,request)).status).toBe(200);
+    expect((await read()).preps[0].available).toBe(0.5);
+    expect(await stockOf(a)).toBe(1000);
+    expect((await remove(serve.DELETE,a,id)).status).toBe(200);
+    expect((await read()).preps[0].available).toBe(0.5);
+    expect((await remove(family.DELETE,b,id)).status).toBe(200);
+    expect((await read()).preps[0].available).toBe(4);
+    expect(await stockOf(b)).toBe(1000);
+  });
+
 
   it("partage le repas, compte chaque convive une fois dans les courses et refuse les étrangers", async () => {
     const { a, b, kid, recipe, plan } = await setup("fam1");

@@ -48,12 +48,18 @@ export function WeekPlanner({ days, today, home, me, saved }: {
   const portions = totalPortions(diners);
   const budget = data?.budget;
   const estimated = (budget?.bookedCost ?? 0) + picks.reduce((total,p)=>total+(p.cost ?? 0),0);
+  const paid = budget?.paid ?? 0;
+  const projected = paid + estimated;
+  const products = new Map<string,string>();
+  for (const pick of picks) {
+    for (const key of pick.purchases ?? []) products.set(key,pick.recipe.foods[pick.recipe.needs.findIndex(n=>n.key===key)]);
+  }
   const partial = budget?.incomplete || picks.some(p=>p.incomplete);
   const url = apiUrl("/api/week-plan");
 
   const solo = (people: Diners) => people.members.length === 1 && people.members[0].id === me && !people.guests && !people.profiles.length;
   const options = (value: WeekData, people: Diners, useRest: boolean) =>
-    solo(people) && useRest ? value : { ...value, preps: [] };
+    ({ ...value, preps: useRest ? value.preps?.filter(p=>solo(people) || p.shareable) : [] });
   const load = async () => {
     const id = ++reading.current;
     const people = everyone(home);
@@ -76,12 +82,12 @@ export function WeekPlanner({ days, today, home, me, saved }: {
     setPicks(next); setDiners(people); setMode(nextMode); setSkip(omitted);
     setLocked(locked.filter(k => next.some(p => slotKey(p) === k &&
       picks.some(old => slotKey(old) === k && old.prep?.id === p.prep?.id && old.recipe.id === p.recipe.id))));
-    setNotice(renew && next.every(n => picks.some(p => slotKey(n) === slotKey(p) && n.recipe.id === p.recipe.id && n.prep?.id === p.prep?.id))
+    setNotice(fixed.some(p=>locked.includes(slotKey(p)) && !next.some(n=>slotKey(n)===slotKey(p) && n.prep?.id===p.prep?.id && n.recipe.id===p.recipe.id)) ? "Un verrou ne correspond plus aux créneaux ou aux portions. Vérifiez la sélection." : renew && next.every(n => picks.some(p => slotKey(n) === slotKey(p) && n.recipe.id === p.recipe.id && n.prep?.id === p.prep?.id))
       ? "Aucune autre combinaison disponible avec ces choix." : "");
   }
   const submit = async () => {
     if (busy || !picks.length) return;
-    const meals = picks.map(({ date, meal_type, recipe, prep }) => ({ date, meal_type, prep_id: prep?.id, recipe_id: recipe.id, ...diners, home: home.id }));
+    const meals = picks.map(({ date, meal_type, recipe, prep }) => ({ date, meal_type, prep_id: prep?.id, family_prep: prep && !solo(diners) ? true : undefined, recipe_id: recipe.id, ...diners, home: home.id }));
     const key = JSON.stringify(meals);
     if (attempt.current?.key !== key) attempt.current = { key, ids: meals.map(() => newRequestId()) };
     const ids = attempt.current.ids;
@@ -99,32 +105,40 @@ export function WeekPlanner({ days, today, home, me, saved }: {
   const free = slots.filter(s => !data?.booked.some(b => slotKey(b) === slotKey(s)));
   return <>
     <button type="button" onClick={load} className="mt-4 flex min-h-12 w-full items-center justify-center gap-2 rounded-full bg-primary-500 font-semibold text-white">
-      <Sparkles size={18} aria-hidden /> Générer ma semaine
+      <Sparkles size={18} aria-hidden /> Organiser ma semaine
     </button>
-    <BottomSheet open={open} title="Ma semaine" onClose={() => { if (!busy) { reading.current++; setOpen(false); } }}>
+    <BottomSheet open={open} title="Organiser ma semaine" onClose={() => { if (!busy) { reading.current++; setOpen(false); } }}>
       {!data && !error && <p role="status">Calcul des repas de saison…</p>}
       {data && <fieldset disabled={busy} className="flex min-w-0 flex-col gap-3">
         <div className="flex flex-wrap gap-1">
           {modes.map(m => <button type="button" key={m} aria-pressed={mode === m} onClick={() => update(m, diners, skip)}
             className={action + " aria-pressed:bg-primary-100 dark:aria-pressed:bg-primary-900"}>{m}</button>)}
         </div>
-        {budget && (budget.cap || Object.keys(budget.prices).length > 0) && <div className="rounded-xl border p-3 text-sm">
-          <strong>Achats de la semaine · {partial && "au moins "}{euros(estimated)}</strong>
-          {budget.cap && <p>Objectif du foyer · {euros(budget.cap)}{estimated > budget.cap && " · dépassement estimé"}</p>}
-          <p>{partial ? "Estimation partielle, des prix manquent." : "Estimation selon vos derniers tickets."} Hors ajouts manuels.</p>
-        </div>}
+        <div className="space-y-1 rounded-2xl bg-primary-50 p-3 text-sm dark:bg-primary-950">
+          <strong>{picks.length} repas · {picks.filter(p=>p.prep).length} avec des restes · {picks.filter(p=>p.urgent).length} avec des produits à finir</strong>
+          {products.size ? <details>
+            <summary className="cursor-pointer py-2 font-semibold">{products.size} ingrédient(s) à acheter pour ces propositions</summary>
+            <p>{[...products.values()].join(", ")}</p>
+          </details> : !!picks.length && <p>Aucun achat supplémentaire pour ces propositions.</p>}
+          {budget && <>
+            <p>Déjà payé · {euros(paid)} · Achats prévus · {partial && estimated===0 ? "Prix à renseigner" : (partial ? "au moins " : "")+euros(estimated)}</p>
+            {budget.cap && <p className="font-semibold">Objectif · {euros(budget.cap)} · {projected>budget.cap ?
+              "Dépassement estimé de "+euros(projected-budget.cap) :
+              partial ? "Solde avant achats "+euros(budget.cap-paid) : "Marge estimée "+euros(budget.cap-projected)}</p>}
+            <p className="text-xs">{partial ? "Des prix manquent. Le total est partiel." : "Selon les prix de vos tickets."} Repas déjà prévus inclus, hors ajouts manuels à acheter.</p>
+          </>}
+        </div>
         <details>
           <summary className="cursor-pointer py-2 font-semibold">Convives · {portions.toLocaleString("fr-FR")} {portions > 1 ? "portions" : "portion"} par repas</summary>
           <DinersPicker home={home} me={me} value={diners} onChange={d => update(mode, d, skip)} disabled={busy} />
         </details>
-        {!!data.preps?.length && (solo(diners) ?
+        {!!data.preps?.some(p=>solo(diners) || p.shareable) &&
           <label className="flex min-h-11 items-center gap-2 text-sm"><input type="checkbox" checked={reuse}
             onChange={event => { setReuse(event.target.checked); update(mode, diners, skip, undefined, false, event.target.checked); }} />
-            Utiliser les restes du foyer pour mes repas individuels
-          </label> :
-          <p className="text-sm">Restes au frais disponibles. Sélectionnez uniquement votre compte dans « Convives » pour les répartir.</p>)}
+            Utiliser les restes au frais si les portions suffisent à tous
+          </label>}
         {(!portions || portions > 100) && <p role="alert">Choisissez entre 0,01 et 100 portions dans « Convives ».</p>}
-        <p className="text-sm">Les repas prévus sont conservés. Verrouillez vos idées préférées avant de relancer.</p>
+        <p className="text-sm">Les repas prévus sont conservés. Verrouillez vos idées avant de relancer. Les verrous sont valables pendant cette sélection.</p>
         <button type="button" disabled={!picks.some(p => !locked.includes(slotKey(p)))} className={action + " border disabled:opacity-40"}
           onClick={() => update(mode, diners, skip, undefined, true)}>Relancer les propositions</button>
         {notice && <p role="status" className="text-sm">{notice}</p>}
@@ -137,7 +151,7 @@ export function WeekPlanner({ days, today, home, me, saved }: {
             <div className="flex items-center justify-between gap-1 text-sm">
               <strong className="capitalize">{label}</strong>
               {booked.length ? <span>Déjà prévu</span> :
-                <button className={action} type="button" onClick={() => update(mode, diners, toggle(skip,key), key)}>{off ? "Inclure" : "Passer"}</button>}
+                <button className={action+" disabled:opacity-40"} disabled={pin} type="button" onClick={() => update(mode, diners, toggle(skip,key), key)}>{off ? "Inclure" : "Passer"}</button>}
             </div>
             {booked.length ? booked.map((b,i) => <p key={i}>{b.name}</p>) : item ?
               <div className="flex items-center gap-1">

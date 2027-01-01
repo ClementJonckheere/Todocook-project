@@ -1,3 +1,4 @@
+import { todayInAppTimezone } from "./timezone";
 import type { PoolClient } from "pg";
 import type { z } from "zod";
 import { lockKitchen } from "./kitchen";
@@ -75,7 +76,7 @@ async function saveDiners(client: PoolClient, mealId: number, diners: z.infer<ty
 }
 
 const MEAL_SELECT = `
-  SELECT f.id, 'family:' || f.id || ':' || f.xmin::text AS replace_token, f.recipe_id, r.name AS recipe_name, to_char(f.date, 'YYYY-MM-DD') AS date, f.meal_type, f.guests, f.prep_id,
+  SELECT f.id, 'family:' || f.id || ':' || f.xmin::text AS replace_token, f.recipe_id, r.name AS recipe_name, to_char(f.date, 'YYYY-MM-DD') AS date, f.meal_type, f.guests, f.prep_id, f.source_prep_id,
          planner.first_name AS planner,
          COALESCE((p.nutrition_per_portion->>'calories')::float8, r.calories / GREATEST(r.servings, 1)) AS calories,
          COALESCE((p.nutrition_per_portion->>'protein')::float8, r.protein / GREATEST(r.servings, 1)) AS protein,
@@ -89,7 +90,7 @@ const MEAL_SELECT = `
           FROM meal_plans mp WHERE mp.family_meal_id = f.id AND mp.user_id = $1) AS mine
   FROM family_meals f
   JOIN recipes r ON r.id = f.recipe_id
-  LEFT JOIN meal_preps p ON p.id = f.prep_id
+  LEFT JOIN meal_preps p ON p.id = COALESCE(f.prep_id,f.source_prep_id)
   LEFT JOIN users planner ON planner.id = f.created_by
   WHERE f.household_id = home_of($1)`;
 
@@ -117,8 +118,8 @@ export async function familyMealById(client: PoolClient, userId: number, id: num
 /** Verrouille un repas du foyer de l'utilisateur (deux membres ne le servent pas en même temps). */
 async function lockMeal(client: PoolClient, userId: number, id: number) {
   const home = await homeFor(client, userId);
-  const { rows } = await client.query<{ id: number; recipe_id: number; date: string; meal_type: string; guests: number; prep_id: number | null }>(
-    `SELECT id, recipe_id, to_char(date, 'YYYY-MM-DD') AS date, meal_type, guests, prep_id
+  const { rows } = await client.query<{ id: number; recipe_id: number; date: string; meal_type: string; guests: number; prep_id: number | null; source_prep_id:number|null; leftover_service_id:string|null }>(
+    `SELECT id, recipe_id, to_char(date, 'YYYY-MM-DD') AS date, meal_type, guests, prep_id, source_prep_id, leftover_service_id
      FROM family_meals WHERE id = $1 AND household_id = $2 FOR UPDATE`, [id, home]
   );
   if (!rows[0]) throw notFound();
@@ -167,6 +168,10 @@ export async function createFamilyMeal(client: PoolClient, userId: number, data:
 export async function updateFamilyMeal(client: PoolClient, userId: number, data: z.infer<typeof familyMealUpdateSchema>) {
   const { home, meal } = await lockMeal(client, userId, data.id);
   if (meal.prep_id !== null) throw new FamilyRefusal(409, "Repas déjà servi : chacun peut corriger sa portion.");
+  if (meal.source_prep_id) {
+    const prep = await lockPrep(client,userId,meal.source_prep_id,todayInAppTimezone(),meal.id);
+    if (!prep || totalPortions(data)>prep.available+1e-8) throw new FamilyRefusal(409,"Il ne reste pas assez de portions pour ces convives.");
+  }
   await checkDiners(client, home, data);
   await saveDiners(client, meal.id, data, meal.recipe_id, meal.date, meal.meal_type);
 }
@@ -227,7 +232,8 @@ export async function serveFamilyMeal(
   )).rows[0];
   if (meal.prep_id !== null) {
     // Même demande renvoyée après une coupure : déjà servi par elle
-    if (previous?.id === meal.prep_id) return { status: 200, prepId: meal.prep_id, total, kept: round2(Number(previous.portions) - total), pantry: empty };
+    if (meal.leftover_service_id === data.request_id) return {status:200,prepId:meal.prep_id,total,kept:0,pantry:empty};
+    if (!meal.source_prep_id && previous?.id === meal.prep_id) return { status: 200, prepId: meal.prep_id, total, kept: round2(Number(previous.portions) - total), pantry: empty };
     if (alreadyServedOk) return { status: 200, prepId: meal.prep_id, total, kept: 0, pantry: empty };
     throw new FamilyRefusal(409, "Ce repas a déjà été servi.");
   }
@@ -236,6 +242,20 @@ export async function serveFamilyMeal(
   const cooked = data.cooked ?? total;
   if (total <= EPSILON) throw new FamilyRefusal(409, "Ce repas n’a aucun convive.");
   if (cooked < total - EPSILON) throw new FamilyRefusal(400, `Le plat doit compter au moins les ${portionsText(total)} du repas.`);
+
+  if (meal.source_prep_id) {
+    const prep = await lockPrep(client,userId,meal.source_prep_id,data.today,meal.id);
+    if (!prep || prep.storage!=="frais" || meal.date<prep.cooked_on || data.today>prep.use_by ||
+        total>prep.available+1e-8 || Math.abs(cooked-total)>1e-8)
+      throw new FamilyRefusal(409,"Ces restes ne suffisent plus ou leur date est dépassée. Vérifiez le planning.");
+    await client.query(
+      `UPDATE meal_plans SET prep_id=$2, consumed_portions=planned_portions, nutrition_per_portion=$3,
+         ingredients_per_portion=$4 WHERE family_meal_id=$1`,
+      [meal.id,prep.id,JSON.stringify(prep.nutrition_per_portion),JSON.stringify(prep.ingredients_per_portion)]);
+    await client.query("UPDATE family_meals SET prep_id=$2, served_others=$3, leftover_service_id=$4 WHERE id=$1",
+      [meal.id,prep.id,others,data.request_id]);
+    return {status:201,prepId:prep.id,total,kept:0,pantry:empty};
+  }
 
   const { rows: recipe } = await client.query<{ servings: number; nutrition: Record<string, number> }>(
     `SELECT servings, jsonb_build_object('calories', calories / GREATEST(servings, 1), 'protein', protein / GREATEST(servings, 1),
@@ -280,8 +300,17 @@ export async function unserveFamilyMeal(client: PoolClient, userId: number, id: 
   if (meal.prep_id === null) return { not_restored: [] as string[] };
   const prep = await lockPrep(client, userId, meal.prep_id, today);
   if (!prep) throw notFound();
+  if (meal.source_prep_id) {
+    await client.query("UPDATE meal_plans SET prep_id=NULL, consumed_portions=0, nutrition_per_portion=NULL, ingredients_per_portion=NULL WHERE family_meal_id=$1",[meal.id]);
+    await client.query("UPDATE family_meals SET prep_id=NULL, served_others=NULL, leftover_service_id=NULL WHERE id=$1",[meal.id]);
+    const restored = await lockPrep(client,userId,prep.id,today);
+    if (!restored || restored.reserved > restored.remaining+1e-8)
+      throw new FamilyRefusal(409,"Des portions sont déjà prises par un autre repas.");
+    return {not_restored:[] as string[]};
+  }
   const { rows } = await client.query(
     `SELECT 1 FROM meal_preps p WHERE p.id = $1 AND (p.discarded_portions > 0
+       OR EXISTS (SELECT 1 FROM family_meals WHERE source_prep_id=p.id)
        OR EXISTS (SELECT 1 FROM meal_plans WHERE prep_id = p.id AND family_meal_id IS DISTINCT FROM $2))`, [meal.prep_id, meal.id]
   );
   if (rows.length) throw new FamilyRefusal(409, "Des portions de ce plat ont déjà été prévues ou jetées : le service ne peut plus être annulé.");

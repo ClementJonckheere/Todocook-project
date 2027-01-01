@@ -81,6 +81,7 @@ export function FamilyMealSheet({ meal, home, me, canEat, busy, onClose, onRepla
               <span className="flex items-center gap-3 text-[15px] font-semibold">
                 <ChefHat size={20} className="text-primary-500 dark:text-primary-300" aria-hidden="true" /> Repas servi
               </span>
+              {meal.source_prep_id ? <p className="text-sm">Les portions réservées sont prises sur le plat déjà cuisiné. Vérifiez sa date avant le service. Le garde-manger reste inchangé.</p> : <>
               <div className="flex items-center justify-between gap-3">
                 <span className="text-sm">Portions cuisinées</span>
                 <div className="flex items-center gap-1">
@@ -104,6 +105,7 @@ export function FamilyMealSheet({ meal, home, me, canEat, busy, onClose, onRepla
                 Chaque membre retrouve sa portion dans son journal et peut la corriger.
                 {kept > 0 ? ` ${portionsText(kept)} ${kept > 1 ? "gardées" : "gardée"} pour plus tard.` : ""}
               </span>
+              </>}
               <button type="button" disabled={busy || total <= 0} onClick={() => onServe(meal, cooked, current.storage)} className={primary}>
                 Valider le repas servi
               </button>
