@@ -20,7 +20,7 @@ export type WeekData = {
   lots: Lot[];
   booked: (Slot & { name: string; recipe_id?:number })[];
 };
-export type Picked = Slot & { recipe: Dish; covered: number; urgent: boolean; cost?: number; incomplete?: boolean; shared?: number; purchases?:string[]; prep?: Leftover };
+export type Picked = Slot & { recipe: Dish; covered: number; urgent: boolean; cost?: number; incomplete?: boolean; shared?: number; purchases?:string[]; urgentKeys?:string[]; prep?: Leftover };
 export const slotKey = (s: Slot) => s.date + "/" + s.meal_type;
 
 // Les lots arrivent déjà triés par échéance. Chaque simulation possède son propre solde.
@@ -68,7 +68,8 @@ export function generateWeek(data: WeekData, slots: Slot[], portions: number,
   return economy;
 }
 
-function simulate(data:WeekData, slots:Slot[], portions:number, fixed:Picked[], previous:Picked[], economy:boolean) {
+function simulate(data:WeekData, slots:Slot[], portions:number, fixed:Picked[], previous:Picked[], economy:boolean,
+  info = new Map(data.recipes.map(r=>[r.id,foodInfo(r.name,r.foods)]))) {
   const stock = inventory(data.lots);
   // Solde prévisionnel des achats, distinct des quantités réellement en stock.
   const carry = new Map(data.carry);
@@ -76,7 +77,6 @@ function simulate(data:WeekData, slots:Slot[], portions:number, fixed:Picked[], 
   let spent = (budget?.paid ?? 0) + (budget?.bookedCost ?? 0);
   const recent = new Set(data.recent?.map(nameKey));
   const preps = (data.preps ?? []).map(p => ({ ...p })).sort((a,b) => a.use_by.localeCompare(b.use_by));
-  const info = new Map(data.recipes.map(r=>[r.id,foodInfo(r.name,r.foods)]));
   const counts:Record<Group,number>={meat:0,fish:0,vegetarian:0};
   const count = (id:number|undefined) => {
     const group=id && info.get(id)?.group;
@@ -148,12 +148,13 @@ function simulate(data:WeekData, slots:Slot[], portions:number, fixed:Picked[], 
     if (apply) spent += cost;
     const points = -penalty + Math.min(20,12*shared) + 50*availability + rescue + (recipe.favorite ? 5 : 0)
       - 6*repeated - 7*purchases.length - (recent.has(nameKey(recipe.name)) ? 18 : 0);
-    return { points, urgent, covered, shared, cost, incomplete, purchases };
+    const urgentKeys = apply ? recipe.needs.filter((_,i)=>lines[i].urgent).map(n=>n.key) : [];
+    return { points, urgent, covered, shared, cost, incomplete, purchases, urgentKeys };
   };
   const save = ({date, meal_type}: Slot, recipe: Dish) => {
-    const { urgent, covered, shared, cost, incomplete, purchases } = score(recipe, date, true,settings({date,meal_type}).amount);
+    const { urgent, covered, shared, cost, incomplete, purchases, urgentKeys } = score(recipe, date, true,settings({date,meal_type}).amount);
     count(recipe.id);
-    result.push({date, meal_type, recipe, urgent, covered, shared, cost, incomplete, purchases});
+    result.push({date, meal_type, recipe, urgent, covered, shared, cost, incomplete, purchases, urgentKeys});
     used.add(nameKey(recipe.name));
     for (const food of recipe.foods) if (!staple.test(food)) frequency.set(food, (frequency.get(food) ?? 0) + 1);
   };
@@ -172,6 +173,7 @@ function simulate(data:WeekData, slots:Slot[], portions:number, fixed:Picked[], 
       taken.add(slotKey(slot));
     }
   }
+  const reservedCount=result.length;
   for (const slot of ordered) {
     if (taken.has(slotKey(slot))) continue;
     const {amount,allowed,usable,bonus}=settings(slot);
@@ -198,15 +200,15 @@ function simulate(data:WeekData, slots:Slot[], portions:number, fixed:Picked[], 
   // Après le choix des plats, recalculer les coûts dans l’ordre réel des repas.
   // Un verrou tardif ne doit pas faire compter un paquet avant son achat.
   result.sort((a,b)=>slotKey(a).localeCompare(slotKey(b)));
-  if (fixed.length) {
+  if (reservedCount && reservedCount<result.length) {
     stock.clear();
     for (const [k,v] of inventory(data.lots)) stock.set(k,v);
     carry.clear();
     for (const [k,v] of data.carry ?? []) carry.set(k,v);
     for (const pick of result) {
       if (pick.prep) continue;
-      const {covered,urgent,shared,cost,incomplete,purchases} = score(pick.recipe,pick.date,true,settings(pick).amount);
-      Object.assign(pick,{covered,urgent,shared,cost,incomplete,purchases});
+      const {covered,urgent,shared,cost,incomplete,purchases,urgentKeys} = score(pick.recipe,pick.date,true,settings(pick).amount);
+      Object.assign(pick,{covered,urgent,shared,cost,incomplete,purchases,urgentKeys});
     }
   }
   return result;
@@ -226,4 +228,86 @@ export function cheaperMeal(data:WeekData,picks:Picked[],key:string,portions:num
   const total=(menu:Picked[])=>Math.round(menu.reduce((sum,p)=>sum+(p.cost??0),0));
   const saving=total(picks)-total(next);
   if(saving>0) return {next,replacement,saving};
+}
+
+function basket(menu:Picked[], data:WeekData) {
+  const keys=new Set(menu.flatMap(p=>p.purchases ?? []));
+  const urgent=new Set(menu.flatMap(p=>p.urgentKeys ?? []));
+  const uses=new Map<string,number>();
+  for (const p of menu) for (const n of p.recipe.needs) {
+    if (keys.has(n.key)) uses.set(n.key,(uses.get(n.key) ?? 0)+1);
+  }
+  const singles=[...uses.values()].filter(n=>n===1).length;
+  const cost=Math.round((data.budget?.bookedCost ?? 0)+menu.reduce((sum,p)=>sum+(p.cost ?? 0),0));
+  const partial=!data.budget || data.budget.incomplete || menu.some(p=>p.incomplete);
+  return {keys,urgent,singles,cost,partial};
+}
+
+// Recherche locale à la demande. Les propositions restent modifiables avant validation.
+export function optimizeWeek(data:WeekData,picks:Picked[],portions:number,locked:string[]) {
+  const info=new Map(data.recipes.map(r=>[r.id,foodInfo(r.name,r.foods)]));
+  const recent=new Set(data.recent?.map(nameKey));
+  const initial=basket(picks,data);
+  let current=initial, next=picks;
+  for (const original of picks) {
+    const key=slotKey(original);
+    if (locked.includes(key) || original.prep) continue;
+    const present=data.attendance?.[key];
+    const filter=criteria(present?.tastes ?? []);
+    const limit=data.preferences && timeLimit(data.preferences.rules,original.date);
+    const old=info.get(original.recipe.id);
+    if (!old) continue;
+    const names=new Set([...data.booked.map(b=>nameKey(b.name)),...next.map(p=>nameKey(p.recipe.name))]);
+    const pool=data.recipes.filter(r=>{
+      const food=info.get(r.id)!;
+      if (!r.needs.length || names.has(nameKey(r.name)) || recent.has(nameKey(r.name)) ||
+          (limit && (!r.minutes || r.minutes>limit)) || !filter.allows(food) ||
+          filter.points(food)<filter.points(old) || outOfSeason(r.foods,original.date).length) return false;
+      const goals=data.preferences?.rules.targets;
+      return food.group===old.group || (goals?.[food.group]==null && goals?.[old.group]==null);
+    });
+    // Borner les simulations complètes sur mobile. Sélectionner des plats qui réemploient
+    // les courses, puis des plats peu coûteux et ceux utilisant les lots proches de leur date.
+    const stock=inventory(data.lots);
+    const ranked=pool.map(recipe=>{
+      let extra=0, cost=0, priority=0;
+      for (const n of recipe.needs) {
+        const amount=present?.portions ?? portions;
+        const line=take(stock,n,original.date,amount,false);
+        priority+=line.priority;
+        const missing=(1-line.ratio)*amount*n.quantity;
+        if (missing<=1e-8) continue;
+        if (!current.keys.has(n.key)) extra++;
+        const price=data.budget?.prices[n.key];
+        cost+=price ? price*(purchase(missing,n.pack)?.quantity ?? missing) : Infinity;
+      }
+      return {recipe,extra,cost,priority};
+    });
+    const candidates=new Set([
+      ...ranked.sort((a,b)=>a.extra-b.extra || b.priority-a.priority).slice(0,5),
+      ...ranked.sort((a,b)=>a.cost-b.cost).slice(0,5),
+      ...ranked.sort((a,b)=>b.priority-a.priority).slice(0,3),
+    ]);
+    const base=next;
+    for (const {recipe} of candidates) {
+      const proposed=base.map(p=>slotKey(p)===key ? {...p,recipe} : p);
+      // Tous les créneaux sont fixés pour rejouer exactement le panier dans l'ordre des dates.
+      const trial=simulate(data,proposed,portions,proposed,[],false,info);
+      if (trial.length!==base.length || trial.some((p,i)=>slotKey(p)!==slotKey(base[i]) ||
+          p.recipe.id!==proposed[i].recipe.id || p.prep?.id!==base[i].prep?.id)) continue;
+      const after=basket(trial,data);
+      if (after.cost>current.cost || after.keys.size>current.keys.size || after.singles>current.singles ||
+          [...current.urgent].some(k=>!after.urgent.has(k)) || (!current.partial && after.partial)) continue;
+      if ((after.partial || current.partial) &&
+          [...after.keys].some(k=>!data.budget?.prices[k] && !current.keys.has(k))) continue;
+      const cheaper=!after.partial && !current.partial && after.cost<current.cost;
+      if (!cheaper && after.keys.size===current.keys.size && after.singles===current.singles &&
+          after.urgent.size===current.urgent.size) continue;
+      current=after;
+      next=trial;
+    }
+  }
+  if (next===picks) return null;
+  return {next, before:initial, after:current,
+    saving:initial.partial || current.partial ? null : initial.cost-current.cost};
 }
