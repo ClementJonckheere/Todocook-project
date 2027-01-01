@@ -1,14 +1,13 @@
 "use client";
 
 import { timeoutSignal } from "@/lib/abort";
-import { remainingShopping } from "@/lib/shopping-week";
 import { useKitchenRevision } from "@/lib/use-kitchen-sync";
 import { WeekPlanner } from "@/components/planning/WeekPlanner";
 
 import { Suspense, useCallback, useEffect, useRef, useState } from "react";
 import { useRouter, useSearchParams } from "next/navigation";
 import Link from "next/link";
-import { Check, ChefHat, ChevronLeft, ChevronRight, ClipboardList, MoreHorizontal, NotebookPen, Plus, ShoppingCart, Users } from "lucide-react";
+import { Check, ChefHat, ChevronLeft, ChevronRight, MoreHorizontal, NotebookPen, Plus, Users } from "lucide-react";
 import { addDays, addWeeks, format, parseISO, startOfWeek } from "date-fns";
 import { fr } from "date-fns/locale";
 import { apiUrl } from "@/lib/api";
@@ -77,7 +76,6 @@ function Planning() {
   const [familyOpen, setFamilyOpen] = useState<number | null>(null);
   const [familyBusy, setFamilyBusy] = useState(false);
   const [failedWeek, setFailedWeek] = useState<string | null>(null);
-  const [toBuy, setToBuy] = useState<{ week: string; count: number | null } | null>(null);
   const [revision, setRevision] = useState(0);
   const reload = () => setRevision((n) => n + 1);
   // Portions mangées affichées tout de suite (mise à jour optimiste), avant la réponse du serveur
@@ -97,7 +95,7 @@ function Planning() {
   // Jour affiché : celui choisi s'il est dans la semaine, sinon aujourd'hui, sinon le lundi
   const selected = pickedDay && days.includes(pickedDay) ? pickedDay : days.includes(today) ? today : weekStart;
 
-  const live = useKitchenRevision("meals recipes stock shopping home", familyBusy);
+  const live = useKitchenRevision("meals recipes stock home", familyBusy);
   useEffect(() => {
     let active = true;
     const read = (path: string) => fetch(apiUrl(path), { signal:timeoutSignal(12000) }).then((res) => (res.ok ? res.json() : null));
@@ -115,9 +113,6 @@ function Planning() {
       .then((res) => (res.ok ? res.json() : null))
       .then((body) => { if (active && body?.home) setHome(body.home); })
       .catch(() => undefined);
-    remainingShopping(weekStart,today)
-      .then(({remaining}) => { if (active) setToBuy({ week:weekStart, count:remaining }); })
-      .catch(() => { if (active) setToBuy({ week: weekStart, count: null }); });
     fetch(apiUrl(`/api/meal-preps?today=${today}`), { signal:timeoutSignal(12000) })
       .then((res) => (res.ok ? res.json() : null))
       .then((list) => { if (active) setPreps(Array.isArray(list) ? list : null); })
@@ -316,10 +311,6 @@ function Planning() {
           </span>
         </div>
         <div className="flex gap-1">
-          <Link href={`/liste-courses?semaine=${weekStart}`} aria-label="Courses de cette semaine"
-            className="flex size-11 items-center justify-center rounded-full bg-white text-primary-700 dark:bg-gray-900 dark:text-primary-200">
-            <ShoppingCart size={19} aria-hidden />
-          </Link>
           <button type="button" onClick={() => moveWeek(-1)} aria-label="Semaine précédente" className="flex h-11 w-11 items-center justify-center rounded-full bg-white dark:bg-gray-900">
             <ChevronLeft size={18} aria-hidden="true" />
           </button>
@@ -375,10 +366,9 @@ function Planning() {
           {!loading && dayEntries.length > 0 && <span className="font-numeric text-[13px] text-muted dark:text-gray-400">{kcal(dayKcal)} kcal</span>}
         </div>
 
-        {(failed || (toBuy?.week === weekStart && toBuy.count === null)) && (
+        {failed && (
           <div role="alert" className="rounded-xl bg-amber-100 p-3 text-sm text-amber-950">
-            {failed && <p>Planning indisponible.{!loading && " Derniers repas connus affichés."}</p>}
-            {toBuy?.week === weekStart && toBuy.count === null && <p>Nombre d’articles indisponible.</p>}
+            <p>Planning indisponible.{!loading && " Derniers repas connus affichés."}</p>
             <button type="button" className="mt-1 font-semibold underline" onClick={reload}>Réessayer</button>
           </div>
         )}
@@ -508,13 +498,6 @@ function Planning() {
         {!loading && plannedDays > 0 && (
           <span className="font-numeric text-[13px] text-warm-400">≈ {kcal(weekKcal / plannedDays)} kcal prévues par jour planifié</span>
         )}
-        <Link href={`/liste-courses?semaine=${weekStart}`} className="flex h-12 items-center justify-center gap-2 rounded-full bg-white text-[15px] font-semibold text-ink">
-          <ShoppingCart size={18} aria-hidden="true" />
-          À acheter{toBuy?.week === weekStart && toBuy.count !== null ? ` · ${toBuy.count} article${toBuy.count > 1 ? "s" : ""}` : ""}
-        </Link>
-        <Link href="/pense-bete" className="flex h-11 items-center justify-center gap-2 text-sm font-semibold text-warm-300">
-          <ClipboardList size={16} aria-hidden="true" /> Pense-bête
-        </Link>
       </section>
 
       <MealActionsSheet

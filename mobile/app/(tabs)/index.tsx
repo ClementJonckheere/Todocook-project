@@ -198,11 +198,10 @@ export default function HomeScreen() {
 
         <View style={s.shortcuts}>
           {[
-            { href: "/suggestions-recettes", label: "Idées de dîner", icon: "sparkles-outline" as const },
+            { href: "/suggestions-recettes", label: "Idées de dîner", icon: "restaurant-outline" as const },
             { href: "/mes-recettes", label: "Mes recettes", icon: "book-outline" as const },
             { href: "/creation-recette", label: "Créer une recette", icon: "add-circle-outline" as const },
             { href: "/pense-bete", label: "Pense-bête", icon: "clipboard-outline" as const },
-            { href: "/progression", label: "Ma progression", icon: "trending-up-outline" as const },
             { href: "/gaspillage", label: "Gaspillage", icon: "leaf-outline" as const },
           ].map((shortcut) => (
             <Pressable key={shortcut.href} onPress={() => router.push(shortcut.href as never)} accessibilityRole="button"

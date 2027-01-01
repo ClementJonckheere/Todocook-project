@@ -147,7 +147,7 @@ export default function LoginPage() {
         </h2>
 
         {invitation && <p className="mb-4 rounded-xl bg-primary-50 p-3 text-sm text-primary-800">
-          Vous avez reçu une invitation. Connectez-vous ou créez votre compte pour choisir de rejoindre le foyer.
+          Vous avez reçu une invitation. Connectez-vous ou créez votre compte avec l’adresse invitée pour rejoindre le foyer.
         </p>}
 
         {/* Registration steps indicator */}

@@ -7,7 +7,7 @@ import { GOAL_LABELS, goalIssue, type NutritionGoal } from "@/lib/nutrition";
 import { useState, useEffect } from "react";
 import { useRouter } from "next/navigation";
 import {
-  User, TrendingUp, Plus, Save, ChevronDown, ChevronUp,
+  Users, Wallet, Smartphone, ChevronRight, User, TrendingUp, Plus, Save, ChevronDown, ChevronUp,
   Flame, Beef, Wheat, Droplet, Moon, Sun, Download, Upload, LogOut,
   Calculator, RefreshCw, BookOpen,
 } from "lucide-react";
@@ -297,19 +297,33 @@ export default function ProfilePage() {
           <div className="w-16 h-16 bg-white/20 rounded-full flex items-center justify-center">
             <User size={32} className="text-white" />
           </div>
-          <div className="flex-1">
+          <div className="min-w-0 flex-1 break-words">
             <h1 className="text-xl font-bold text-white">{user.first_name} {user.last_name}</h1>
             <p className="text-primary-200 text-sm">{user.email}</p>
           </div>
-          <button onClick={toggleTheme} className="p-2 bg-white/20 rounded-full">
+          <button aria-label="Changer de thème" onClick={toggleTheme} className="p-2 bg-white/20 rounded-full">
             {theme === "dark" ? <Sun size={20} className="text-white" /> : <Moon size={20} className="text-white" />}
           </button>
         </div>
       </div>
 
-      {/* User details */}
-      <Link href="/foyer" className="mx-4 mb-8 -mt-4 flex items-center justify-between rounded-xl bg-white p-4 font-bold shadow-sm dark:bg-gray-800">Mon foyer <span aria-hidden="true">→</span></Link>
-      <Link href="/installer" className="mx-4 mb-8 -mt-4 flex items-center justify-between rounded-xl bg-white p-4 font-bold shadow-sm dark:bg-gray-800">Installer ou partager TodoCook <span aria-hidden="true">→</span></Link>
+      <nav aria-label="Paramètres" className="mx-4 -mt-4 mb-8 rounded-2xl bg-white p-4 shadow-sm dark:bg-gray-800">
+        <h2 className="mb-1 font-display text-lg font-bold dark:text-white">Paramètres</h2>
+        {[
+          {href:"/foyer",label:"Mon foyer",hint:"Inviter un proche et gérer le partage",icon:Users},
+          {href:"/budget",label:"Budget du foyer",hint:"Dépenses, objectifs et prix",icon:Wallet},
+          {href:"/progression",label:"Ma progression",hint:"Mon suivi personnel",icon:TrendingUp},
+          {href:"/installer",label:"Installer ou partager TodoCook",hint:"iPhone et Android",icon:Smartphone},
+        ].map(({href,label,hint,icon:Icon})=>(
+          <Link key={href} href={href} className="flex min-h-14 items-center gap-3 border-b border-gray-100 py-3 last:border-0 dark:border-gray-700">
+            <Icon size={20} aria-hidden className="shrink-0 text-primary-700 dark:text-primary-300"/>
+            <span className="flex-1"><strong className="block text-sm dark:text-white">{label}</strong>
+              <span className="block text-xs text-gray-600 dark:text-gray-300">{hint}</span>
+            </span>
+            <ChevronRight size={17} aria-hidden className="shrink-0 text-gray-500"/>
+          </Link>
+        ))}
+      </nav>
       <div className="px-4 -mt-4">
         <div className="bg-white dark:bg-gray-800 rounded-xl shadow-sm p-4">
           <div className="flex items-center justify-between mb-3">

@@ -34,7 +34,6 @@ export default function PlanningScreen() {
   const [weekStart, setWeekStart] = useState(() => iso(startOfWeek(parseISO(today), { weekStartsOn: 1 })));
   const [pickedDay, setPickedDay] = useState<string | null>(null);
   const [data, setData] = useState<{ week: string; meals: PlannedMeal[] } | null>(null);
-  const [toBuy, setToBuy] = useState<{ week: string; count: number } | null>(null);
   const [revision, setRevision] = useState(0);
   const reload = useCallback(() => setRevision((n) => n + 1), []);
   const [refreshing, setRefreshing] = useState(false);
@@ -82,10 +81,6 @@ export default function PlanningScreen() {
       })
       .catch(() => { if (active) setData({ week: weekStart, meals: [] }); })
       .finally(() => { if (active) setRefreshing(false); });
-    apiRequest(apiUrl(`/api/shopping-list?startDate=${weekStart}&endDate=${weekEnd}&today=${today}`))
-      .then((res) => (res.ok ? res.json() : []))
-      .then((items) => { if (active) setToBuy({ week: weekStart, count: Array.isArray(items) ? items.length : 0 }); })
-      .catch(() => undefined);
     apiRequest(apiUrl(`/api/meal-preps?today=${today}`))
       .then((res) => (res.ok ? res.json() : null))
       .then((list) => { if (active) setPreps(Array.isArray(list) ? list : null); })
@@ -316,14 +311,6 @@ export default function PlanningScreen() {
             <Text style={s.summaryMuted}>{loading ? "…" : `${meals.length} repas prévu${meals.length > 1 ? "s" : ""}`}</Text>
           </View>
           {!loading && plannedDays > 0 && <Text style={[s.summaryMuted, numeric]}>≈ {kcal(weekKcal / plannedDays)} kcal prévues par jour planifié</Text>}
-          <Pressable onPress={() => router.push({ pathname: "/garde-manger", params: { onglet: "courses" } })} accessibilityRole="button" style={s.shopping}>
-            <Ionicons name="cart-outline" size={18} color={colors.ink} />
-            <Text style={s.shoppingText}>À acheter{toBuy?.week === weekStart ? ` · ${toBuy.count} article${toBuy.count > 1 ? "s" : ""}` : ""}</Text>
-          </Pressable>
-          <Pressable onPress={() => router.push("/pense-bete")} accessibilityRole="button" style={s.memo}>
-            <Ionicons name="clipboard-outline" size={16} color={colors.warm[300]} />
-            <Text style={s.memoText}>Pense-bête</Text>
-          </Pressable>
         </View>
       </ScrollView>
 
@@ -389,8 +376,4 @@ const s = StyleSheet.create({
   summaryRow: { flexDirection: "row", alignItems: "baseline", justifyContent: "space-between", gap: 12 },
   summaryTitle: { fontFamily: fonts.semibold, fontSize: 15, color: colors.white },
   summaryMuted: { fontFamily: fonts.regular, fontSize: 13, color: colors.warm[400] },
-  shopping: { height: 48, borderRadius: 999, backgroundColor: colors.white, flexDirection: "row", alignItems: "center", justifyContent: "center", gap: 8 },
-  shoppingText: { fontFamily: fonts.semibold, fontSize: 15, color: colors.ink },
-  memo: { height: 44, flexDirection: "row", alignItems: "center", justifyContent: "center", gap: 8 },
-  memoText: { fontFamily: fonts.semibold, fontSize: 14, color: colors.warm[300] },
 });
