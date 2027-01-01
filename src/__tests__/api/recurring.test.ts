@@ -66,4 +66,23 @@ describeDb("Achats récurrents du foyer",()=>{
     }
     expect((await get(a.token)).rows[0]).toMatchObject({source:"cooking",weekly:300,quantity:300});
   });
+  it("refuse un lot périmé, répété ou étranger et ne complète les courses qu’une fois",async()=>{
+    const a=await createUser("batchHabit"),other=await createUser("batchOther");
+    const {home,week}=await get(a.token);
+    const items=[];
+    for (const minimum of [250,500]) {
+      const {id}=await createIngredient({unit:"g"});
+      expect((await send(a.token,{action:"settings",ingredient:id,home,unit:"g",minimum,enabled:true,revision:0})).status).toBe(200);
+      items.push({ingredient:id,unit:"g",revision:1,quantity:minimum});
+    }
+    const batch={action:"batch",week,home,items};
+    expect((await send(other.token,batch)).status).toBe(409);
+    expect((await send(a.token,{...batch,items:[items[0],items[0]]})).status).toBe(400);
+    expect((await send(a.token,{...batch,items:[items[0],{...items[1],quantity:400}]})).status).toBe(409);
+    const list=async()=> (await query("SELECT quantity FROM shopping_extras WHERE household_id=$1 ORDER BY quantity",[home])).rows;
+    expect(await list()).toHaveLength(0);
+    const results=await Promise.all([send(a.token,batch),send(a.token,batch)]);
+    expect(results.map(r=>r.status).sort()).toEqual([200,409]);
+    expect(await list()).toEqual([{quantity:250},{quantity:500}]);
+  });
 });
