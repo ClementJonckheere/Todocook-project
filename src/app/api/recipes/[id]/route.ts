@@ -1,3 +1,6 @@
+import { householdPrices } from "@/lib/budget-prices";
+import { convertQuantity } from "@/lib/pantry-sync";
+import { todayInAppTimezone } from "@/lib/timezone";
 import { NextResponse } from "next/server";
 import type { PoolClient } from "pg";
 import { getPool, query } from "@/lib/db";
@@ -38,6 +41,14 @@ export async function GET(_: Request, { params }: { params: Promise<{ id: string
       [recipeId]
     );
 
+    const {prices}=await householdPrices(userId,undefined,todayInAppTimezone());
+    const priced=ingredients.map(i=>{
+      const unit=i.ingredient_unit ?? "g";
+      const rate=prices[i.ingredient_id+":"+unit];
+      const quantity=convertQuantity({name:i.name,barcode:i.barcode,unit},i.quantity,i.unit??"g",unit);
+      return {...i,cost_cents:rate && quantity!==null ? rate*quantity : null};
+    });
+
     // Get rating info
     const { rows: ratingRows } = await query(
       `SELECT COALESCE(AVG(rating), 0) as avg_rating, COUNT(*) as rating_count FROM recipe_ratings WHERE recipe_id = $1`,
@@ -58,14 +69,14 @@ export async function GET(_: Request, { params }: { params: Promise<{ id: string
 
     return NextResponse.json({
       ...recipeRows[0],
-      ingredients,
+      ingredients:priced,
       avg_rating: parseFloat(ratingRows[0].avg_rating) || 0,
       rating_count: parseInt(ratingRows[0].rating_count) || 0,
       is_favorite: favRows.length > 0,
       user_rating: userRating[0] || null,
       // Seul le créateur peut modifier ou supprimer la recette
       is_owner: recipeRows[0].created_by === userId,
-    });
+    },{headers:{"Cache-Control":"private, no-store"}});
   } catch (error) {
     console.error("GET /api/recipes/[id] error:", error);
     return NextResponse.json({ error: "Erreur serveur" }, { status: 500 });

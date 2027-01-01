@@ -10,5 +10,6 @@ export function PurchaseLinks({ from }: { from:"stock"|"courses" }) {
     <Link href={"/scanner?from="+from} prefetch={false} className={style}>
       <ScanBarcode size={18} aria-hidden="true"/>Code-barres
     </Link>
+    {from==="courses" && <Link href="/budget" className="col-span-2 py-2 text-center text-sm font-semibold underline">Budget du foyer et prix des produits</Link>}
   </nav>;
 }

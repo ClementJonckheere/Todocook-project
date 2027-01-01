@@ -11,7 +11,7 @@ import { timeoutSignal } from "@/lib/abort";
 import { newRequestId } from "@/lib/request-id";
 import { totalPortions, type Diners } from "@/lib/family-meal";
 import type { Household } from "@/lib/household";
-import { generateWeek, slotKey, type Picked, type Slot, type WeekData } from "@/lib/week-plan";
+import { cheaperMeal, generateWeek, slotKey, type Picked, type Slot, type WeekData } from "@/lib/week-plan";
 import { WeekSettings } from "./WeekSettings";
 import { criteria, foodInfo, groupNames, groups, participants, type Preferences } from "@/lib/week-preferences";
 import { DinersPicker, everyone } from "./DinersPicker";
@@ -44,6 +44,7 @@ export function WeekPlanner({ days, today, home, me, saved }: {
   const [reuse, setReuse] = useState(true);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
+  const [compare,setCompare]=useState("");
   const [notice, setNotice] = useState("");
   const attempt = useRef<{ key: string; ids: string[] } | null>(null);
   const reading = useRef(0);
@@ -80,7 +81,7 @@ export function WeekPlanner({ days, today, home, me, saved }: {
     const id = ++reading.current;
     const people = everyone(home);
     setOpen(true); setData(undefined); setError(""); setNotice(""); setDiners(people);
-    setSkip([]); setLocked([]); setPicks([]); setDraft(undefined); setCustom({});
+    setCompare(""); setSkip([]); setLocked([]); setPicks([]); setDraft(undefined); setCustom({});
     try {
       const res = await fetch(url + "?start=" + days[0], { signal: timeoutSignal(15000) });
       if (!res.ok) throw Error();
@@ -96,7 +97,7 @@ export function WeekPlanner({ days, today, home, me, saved }: {
     const scope = schedule(future, nextMode).filter(s => !omitted.includes(slotKey(s)));
     const fixed = picks.filter(p => locked.includes(slotKey(p)) || (only && slotKey(p) !== only));
     const next = generateWeek(options(current,people,reuseNext,overrides,scope), scope, totalPortions(people), fixed, renew ? picks : []);
-    setPicks(next); setDiners(people); setMode(nextMode); setSkip(omitted);
+    setCompare(""); setPicks(next); setDiners(people); setMode(nextMode); setSkip(omitted);
     setLocked(locked.filter(k => next.some(p => slotKey(p) === k &&
       picks.some(old => slotKey(old) === k && old.prep?.id === p.prep?.id && old.recipe.id === p.recipe.id))));
     setNotice(fixed.some(p=>locked.includes(slotKey(p)) && !next.some(n=>slotKey(n)===slotKey(p) && n.prep?.id===p.prep?.id && n.recipe.id===p.recipe.id)) ? "Un repas verrouillé est devenu incompatible avec vos choix. Vérifiez la sélection." : renew && next.every(n => picks.some(p => slotKey(n) === slotKey(p) && n.recipe.id === p.recipe.id && n.prep?.id === p.prep?.id))
@@ -145,6 +146,7 @@ export function WeekPlanner({ days, today, home, me, saved }: {
     finally { setBusy(false); }
   };
   const free = slots.filter(s => !data?.booked.some(b => slotKey(b) === slotKey(s)));
+  const alternative=data && compare && !draft ? cheaperMeal(options(data,diners,reuse,custom,slots),picks,compare,portions) : undefined;
   return <>
     <button type="button" onClick={load} className="mt-4 flex min-h-12 w-full items-center justify-center gap-2 rounded-full bg-primary-500 font-semibold text-white">
       <Sparkles size={18} aria-hidden /> Organiser ma semaine
@@ -228,10 +230,21 @@ export function WeekPlanner({ days, today, home, me, saved }: {
                       {!!item.shared && " · Paquet partagé avec un autre repas"}</p>}</div>
                 <button type="button" aria-label={"Changer " + label} className="grid size-11 shrink-0 place-items-center disabled:opacity-30" disabled={pin}
                   onClick={() => update(mode, diners, skip, key, true)}><RefreshCw size={17} /></button>
-                <button type="button" aria-label={(pin ? "Déverrouiller " : "Verrouiller ") + label} aria-pressed={pin} onClick={() => setLocked(toggle(locked,key))}
+                <button type="button" aria-label={(pin ? "Déverrouiller " : "Verrouiller ") + label} aria-pressed={pin} onClick={() => {setCompare("");setLocked(toggle(locked,key));}}
                   className="grid size-11 shrink-0 place-items-center rounded-full aria-pressed:bg-primary-100 aria-pressed:text-primary-800">
                   {pin ? <Lock size={18} /> : <LockOpen size={18} />}</button>
               </div> : <p className="text-sm">{off ? "Créneau ignoré" : "Aucun autre plat de saison compatible. Vérifiez les convives et les réglages."}</p>}
+            {item && !item.prep && !pin && !draft && <div className="text-sm">
+              <button type="button" className="min-h-11 font-semibold text-primary-700 underline dark:text-primary-300"
+                onClick={()=>setCompare(compare===key?"":key)}>{compare===key?"Fermer la comparaison":"Chercher moins cher"}</button>
+              {compare===key && (alternative ? <div className="rounded-xl border p-3" role="status">
+                <strong>{alternative.replacement.recipe.name} · {euros(alternative.saving)} de moins sur les achats prévus</strong>
+                <p>{alternative.replacement.prep?"Reste au frais":alternative.replacement.recipe.foods.join(", ")}</p>
+                <button type="button" className="mt-2 min-h-11 rounded-xl bg-primary-600 px-3 text-white" onClick={()=>{
+                  setPicks(alternative.next);setCompare("");setNotice("Économie estimée sur les achats de la semaine · "+euros(alternative.saving));
+                }}>Choisir ce plat</button>
+              </div> : <p role="status">{picks.some(p=>p.incomplete)?"Des prix manquent pour comparer les paniers. Complétez les associations sur vos tickets.":"Aucun plat compatible moins cher trouvé avec les prix connus."}</p>)}
+            </div>}
           </div>;
         })}
         {!free.length && <p>Ces créneaux sont déjà remplis.</p>}
