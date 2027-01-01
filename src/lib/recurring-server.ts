@@ -3,11 +3,11 @@ import { addDays, format, parseISO } from "date-fns";
 import { stockUsability, type DateType } from "./expiry";
 import { convertQuantity } from "./pantry-sync";
 import { shoppingNeeds } from "./shopping-needs";
-import { estimate, rhythm, type Habit, type Sample } from "./recurring";
+import { estimate, rhythm, wasteReduction, type Habit, type Sample } from "./recurring";
 import { plain } from "./receipt-budget";
 
 type Product = Pick<Habit,"id"|"name"|"unit"|"enabled"|"minimum"|"revision"> & {barcode:string|null};
-type Event = {id:number; day:string; amount:number; unit:string; source:"cooking"|"receipts"};
+type Event = {id:number; day:string; amount:number; unit:string; source:"cooking"|"receipts"|"discarded"};
 
 // Un seul relevé par préparation, même si plusieurs membres en ont mangé.
 export async function habits(db:PoolClient,user:number,home:number,week:string,today:string) {
@@ -26,6 +26,10 @@ export async function habits(db:PoolClient,user:number,home:number,week:string,t
     SELECT (l->>'ingredient')::int,to_char(day,'YYYY-MM-DD'),(l->>'amount')::float8,l->>'unit','receipts'
       FROM grocery_receipts CROSS JOIN LATERAL jsonb_array_elements(lines) l
       WHERE household_id=$1 AND day BETWEEN $2::date-89 AND $2 AND l ? 'ingredient' AND (l->>'food')::boolean
+    UNION ALL
+    SELECT ingredient_id,to_char(date,'YYYY-MM-DD'),quantity::float8,unit,'discarded'
+      FROM waste_logs WHERE cost_home=$1 AND source='garde-manger'
+        AND date BETWEEN $2::date-89 AND $2 AND ingredient_id IS NOT NULL
   `,[home,today]);
   const {rows:products}=await db.query<Product>(`
     SELECT i.id,i.name,i.unit,i.barcode,COALESCE(p.enabled,true) AS enabled,
@@ -34,7 +38,7 @@ export async function habits(db:PoolClient,user:number,home:number,week:string,t
     WHERE (p.ingredient_id IS NOT NULL OR i.id=ANY($2::int[])) AND i.unit IS NOT NULL ORDER BY i.name,i.id`,
     [home,[...new Set(events.rows.map(e=>e.id))]]);
   if (!products.length) return [];
-  const byId=new Map(products.map(p=>[p.id,{p,cooking:[] as Sample[],receipts:[] as Sample[],stock:0,listed:0,uncertain:false}]));
+  const byId=new Map(products.map(p=>[p.id,{p,discarded:[] as Sample[],cooking:[] as Sample[],receipts:[] as Sample[],stock:0,listed:0,uncertain:false}]));
   for (const event of events.rows) {
     const row=byId.get(event.id);
     if (!row) continue;
@@ -66,11 +70,13 @@ export async function habits(db:PoolClient,user:number,home:number,week:string,t
     else row.listed+=n;
   }
   const result:Habit[]=[];
-  for (const {p,cooking,receipts,stock,listed,uncertain} of byId.values()) {
+  for (const {p,cooking,receipts,discarded,stock,listed,uncertain} of byId.values()) {
     const rate=rhythm(today,cooking,receipts);
     if (!rate.weekly && !p.revision) continue;
     const {id,name,unit,minimum,revision,enabled}=p;
-    result.push(estimate({id,name,unit,minimum,revision,enabled,...rate,stock,listed,
+    const reduction=rate.source==="receipts" && rate.weekly && minimum===null && enabled
+      ? wasteReduction(today,receipts,discarded,rate.weekly) : 0;
+    result.push(estimate({wasteReduction:reduction,id,name,unit,minimum,revision,enabled,...rate,stock,listed,
       uncertain:uncertain || labels.has(plain(name.trim()))}));
   }
   return result.sort((a,b)=>Number(b.quantity>0)-Number(a.quantity>0) || (a.days ?? Infinity)-(b.days ?? Infinity));

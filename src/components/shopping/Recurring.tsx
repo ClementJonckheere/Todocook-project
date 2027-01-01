@@ -134,6 +134,9 @@ export function Recurring({week,revision,refresh}:{week:string;revision:number;r
         <p>Stock · {quantityText(r.stock,r.unit)}</p>
         {depletion(data.today,r) && <p className="font-semibold">{depletion(data.today,r)}</p>}
         {r.weekly!==null && <p>{r.source==="receipts"?"Achats":"Cuisine"} · {quantityText(r.weekly,r.unit)}/semaine</p>}
+        {!!r.wasteReduction && <p className="text-sm text-primary-800 dark:text-primary-200">
+          Pertes répétées · objectif réduit de {quantityText(r.wasteReduction,r.unit)}/semaine (25 % maximum). Un minimum personnalisé remplace cet ajustement.
+        </p>}
         {r.minimum!==null && <p>Minimum · {quantityText(r.minimum,r.unit)}</p>}
         {r.listed>0 && <p>Déjà sur la liste · {quantityText(r.listed,r.unit)}</p>}
         {r.uncertain && <p>Vérifiez les unités, les dates ou les articles saisis à la main.</p>}

@@ -85,4 +85,17 @@ describeDb("Achats récurrents du foyer",()=>{
     expect(results.map(r=>r.status).sort()).toEqual([200,409]);
     expect(await list()).toEqual([{quantity:250},{quantity:500}]);
   });
+  it("réduit la cible automatique après des pertes récurrentes et respecte le minimum manuel",async()=>{
+    const a=await createUser("habitLoss");
+    const {home,today}=await get(a.token);
+    const {id}=await createIngredient({unit:"g"});
+    await query(`INSERT INTO grocery_receipts(household_id,shop,day,purchased_at,total,articles,lines)
+      SELECT $1,'Test',$2::date-n,'10:00:00',200,1,$3::jsonb FROM unnest(ARRAY[0,7,14]) n`,
+      [home,today,JSON.stringify([{label:"Riz",ingredient:id,unit:"g",amount:1000,food:true,count:1,cents:200}])]);
+    await query(`INSERT INTO waste_logs(user_id,request_id,date,source,reason,ingredient_id,name,quantity,unit,cost_home)
+      SELECT $1,gen_random_uuid(),$2::date-n,'garde-manger','trop',$3,'Riz',200,'g',$4 FROM unnest(ARRAY[2,9]) n`,[a.id,today,id,home]);
+    expect((await get(a.token)).rows[0]).toMatchObject({weekly:1000,wasteReduction:200,quantity:800});
+    await send(a.token,{action:"settings",ingredient:id,unit:"g",minimum:1200,revision:0,enabled:true,home});
+    expect((await get(a.token)).rows[0]).toMatchObject({wasteReduction:0,quantity:1200});
+  });
 });

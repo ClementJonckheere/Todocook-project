@@ -1,3 +1,4 @@
+import * as pantry from "@/app/api/pantry/route";
 import { call, closeDb, createIngredient, createRecipe, createUser, describeDb, query, randomUUID, type TestUser } from "../support/api-harness";
 import * as waste from "@/app/api/waste/route";
 import * as mealPreps from "@/app/api/meal-preps/route";
@@ -27,6 +28,28 @@ describeDb("Gaspillage alimentaire", () => {
     `INSERT INTO grocery_receipts(household_id,shop,day,purchased_at,total,articles,lines)
       VALUES(home_of($1),'Test',$2,'10:10:10',$3,1,$4)`,
     [user.id,day,cents,JSON.stringify([{label:"Test",ingredient:id,amount:500,unit:"g",count:1,cents,food:true}])]);
+
+  it("refuse la remise à zéro sur un stock modifié et distingue une correction des pertes",async()=>{
+    const {user,item}=await setup("correction");
+    const patch=(expected_quantity:number)=>call(pantry.PATCH,"/x",{method:"PATCH",token:user.token,
+      body:{id:item.id,quantity:0,expected_quantity}});
+    expect((await patch(600)).status).toBe(409);
+    expect(await lots(item.id)).toHaveLength(2);
+    expect((await patch(800)).status).toBe(200);
+    expect(await lots(item.id)).toEqual([]);
+    expect((await analysis(user)).totals.count).toBe(0);
+  });
+
+  it("regroupe les jours de perte du foyer avec un coût partiel et tient compte des annulations",async()=>{
+    const {user,item,lait}=await setup("pertes");
+    await throwAway(user,{pantry_item_id:item.id,quantity:100,today:"2026-12-16"});
+    await price(user,lait.id);
+    const second=await throwAway(user,{pantry_item_id:item.id,quantity:200});
+    expect((await analysis(user)).repeated_losses).toMatchObject([{id:lait.id,days:2,cents:100,missing:1}]);
+    expect((await analysis(await createUser("autre-pertes"))).repeated_losses).toEqual([]);
+    await call(waste.DELETE,"/x",{method:"DELETE",token:user.token,query:{id:second.body.entry.id}});
+    expect((await analysis(user)).repeated_losses).toEqual([]);
+  });
 
   it("fige le coût du foyer au jour du geste, ignore les achats futurs et annule le montant",async()=>{
     const {user,lait,item}=await setup("waste-cost");

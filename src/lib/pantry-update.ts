@@ -14,6 +14,7 @@ export interface PantryUpdate {
   id: number;
   lot_id?: number;
   quantity?: number;
+  expected_quantity?: number;
   expires_at?: string | null;
   date_type?: DateType;
   lots?: LotChange[];
@@ -38,6 +39,9 @@ export async function applyPantryUpdate(client: PoolClient, userId: number, upda
       [id, userId]
     );
     if (!items[0]) return { status: 404, error: "Article non trouvé" };
+    if (update.expected_quantity !== undefined && Math.abs(Number(items[0].quantity) - update.expected_quantity) > 1e-6) {
+      return { status: 409, error: "Le stock a changé. Rouvrez la fiche pour vérifier la quantité." };
+    }
     const lots = await lockLots(client, id);
 
     if (lot_id !== undefined) {

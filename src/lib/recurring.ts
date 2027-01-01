@@ -4,6 +4,7 @@ export type Sample = {day:string; amount:number};
 export type Habit = {
   id:number; name:string; unit:string; minimum:number|null; enabled:boolean; revision:number;
   weekly:number|null; source:"cooking"|"receipts"|null; days:number|null;
+  wasteReduction?:number;
   stock:number; listed:number; uncertain:boolean; quantity:number;
 };
 export type Habits = { today:string; week:string; home:number; rows:Habit[] };
@@ -37,9 +38,20 @@ export function rhythm(today:string,cooked:Sample[],bought:Sample[]) {
   return {source:null,weekly:null};
 }
 
+// Même période que les cycles d’achat terminés. La cuisine est déjà nette des pertes.
+export function wasteReduction(today:string,bought:Sample[],discarded:Sample[],weekly:number) {
+  const orders=daily(bought,today,90);
+  if (orders.length<3) return 0;
+  const first=orders[0][0],last=orders[orders.length-1][0];
+  const losses=daily(discarded,today,90).filter(([day])=>day>=first && day<last);
+  if (losses.length<2) return 0;
+  const average=7*losses.reduce((sum,[,amount])=>sum+amount,0)/gap(last,first);
+  return Math.min(average,weekly/4);
+}
+
 export function estimate(input:Omit<Habit,"days"|"quantity">):Habit {
   const {minimum,weekly,enabled,stock,listed,uncertain,unit}=input;
-  const target=minimum ?? weekly ?? 0;
+  const target=minimum ?? ((weekly ?? 0)-(input.wasteReduction ?? 0));
   const missing=Math.max(0,target-stock-listed);
   const rounded=/^(pièces?|pieces?|unités?|oeufs?|œufs?)$/i.test(unit)
     ? Math.ceil(missing-1e-8) : Math.round(missing*1000)/1000;

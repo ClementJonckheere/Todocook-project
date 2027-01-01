@@ -92,7 +92,7 @@ function PantryItemForm({ item, today, onClose, onChanged }: {
     setLotEdits({ ...lotEdits, [lot.id]: { ...lotEdit(lot), ...next } });
 
   const quantity = parseAmount(quantityText);
-  const quantityValid = Number.isFinite(quantity) && quantity >= 0 && quantity <= 100000;
+  const quantityValid = quantityText.trim() !== "" && Number.isFinite(quantity) && quantity >= 0 && quantity <= 100000;
   const unit = (value: number) => unitLabel(item.unit, value);
   // Chaque lot jugé avec son propre type de date
   const lotStates = lots.map((lot) => (multiLots
@@ -148,7 +148,7 @@ function PantryItemForm({ item, today, onClose, onChanged }: {
     try {
       // Réponse du serveur : quantité totale, date du premier lot et lots à jour
       const body = bodyFor(quantity);
-      const saved = body ? await patch(body) : null;
+      const saved = body ? await patch({ ...body, expected_quantity: Number(item.quantity) }) : null;
       onChanged(`${item.name} mis à jour.`, saved ? { id: item.id, next: saved } : undefined);
       onClose();
     } catch (err) {
@@ -278,6 +278,32 @@ function PantryItemForm({ item, today, onClose, onChanged }: {
           />
           <span className="text-[15px] text-muted dark:text-gray-400">{unit(quantity)}</span>
         </span>
+      </div>
+
+      <div className="flex flex-col gap-1">
+        {Number(item.quantity) > 0 && quantityValid && !changed && !moveOpen && !held && (
+          <button type="button" disabled={busy} onClick={() => setQuantityText("0")}
+            className="min-h-11 rounded-full bg-primary-100 text-sm font-semibold text-primary-800 dark:bg-primary-900 dark:text-primary-100">
+            Terminé · mettre à zéro
+          </button>
+        )}
+        {!quantityValid && <p role="alert">Indiquez une quantité entre 0 et 100 000.</p>}
+        {changed && quantity !== Number(item.quantity) && (
+          <>
+            <p className="text-sm">Correction du stock sans gaspillage ni ajout au journal.</p>
+            <button type="button" disabled={busy} onClick={save}
+              className="min-h-12 rounded-full bg-primary-600 font-semibold text-white">
+              Confirmer · {shown(quantity)} {unit(quantity)}
+            </button>
+            <button type="button" disabled={busy} className="min-h-11 text-sm underline"
+              onClick={() => setQuantityText(shown(Number(item.quantity)))}>Rétablir la quantité</button>
+            {error && <p role="alert" className="text-sm text-red-700 dark:text-red-300">{error}</p>}
+          </>
+        )}
+        {Number(item.quantity) > 0 && (
+          <ThrowAwayBlock item={item} today={today} disabled={busy || !quantityValid || changed || !!held || moveOpen}
+            defaultOpen={state.expired && state.tone === "danger"} onDone={(message) => { onChanged(message); onClose(); }} />
+        )}
       </div>
 
       <div className="flex flex-col gap-2.5">
@@ -422,9 +448,7 @@ function PantryItemForm({ item, today, onClose, onChanged }: {
         <button type="button" disabled={!changed || busy} onClick={save} className="h-14 rounded-full bg-primary-500 text-base font-semibold text-white disabled:opacity-50">
           Enregistrer
         </button>
-        {Number(item.quantity) > 0 && (
-          <ThrowAwayBlock item={item} today={today} disabled={busy} defaultOpen={state.expired && state.tone === "danger"} onDone={(message) => { onChanged(message); onClose(); }} />
-        )}
+
         {!confirmRemove ? (
           <button type="button" onClick={() => setConfirmRemove(true)} className="h-11 text-sm font-semibold text-muted dark:text-gray-400">Retirer du stock (erreur de saisie)</button>
         ) : (
