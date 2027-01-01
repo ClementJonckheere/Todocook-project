@@ -1,3 +1,4 @@
+import { criteria, foodInfo, timeLimit, type Attendance, type Preferences, type Group } from "./week-preferences";
 import { remainingPack, purchase } from "./purchase";
 import type { MealPrep } from "./meal-prep";
 import { EXPIRY_SOON_DAYS, stockUsability, type DateType } from "./expiry";
@@ -6,16 +7,18 @@ import { outOfSeason } from "./season";
 export type Slot = { date: string; meal_type: "diner" | "dejeuner" };
 export type Need = { key: string; quantity: number; pack?: number };
 export type Lot = Need & { expiry: string | null; kind: DateType };
-export type Dish = { id: number; name: string; favorite: boolean; foods: string[]; needs: Need[] };
+export type Dish = { minutes?:number|null; id: number; name: string; favorite: boolean; foods: string[]; needs: Need[] };
 export type Leftover = Pick<MealPrep, "id" | "recipe_id" | "recipe_name" | "available" | "cooked_on" | "use_by"> & {shareable?:boolean};
 export type WeekData = {
+  preferences?:Preferences;
+  attendance?:Record<string,Attendance>;
   recent?: string[];
   budget?: { paid?:number; cap: number | null; prices: Record<string,number>; bookedCost: number; incomplete: boolean };
   preps?: Leftover[];
   carry?: [string, number][];
   recipes: Dish[];
   lots: Lot[];
-  booked: (Slot & { name: string })[];
+  booked: (Slot & { name: string; recipe_id?:number })[];
 };
 export type Picked = Slot & { recipe: Dish; covered: number; urgent: boolean; cost?: number; incomplete?: boolean; shared?: number; purchases?:string[]; prep?: Leftover };
 export const slotKey = (s: Slot) => s.date + "/" + s.meal_type;
@@ -51,7 +54,7 @@ const staple = /^(sel|poivre|ail|oignon|huile|beurre|eau)\b/i;
 const nameKey = (name: string) => name.toLowerCase().trim();
 export function generateWeek(data: WeekData, slots: Slot[], portions: number,
   fixed: Picked[] = [], previous: Picked[] = []) {
-  if (!(portions > 0) || portions > 100) return [];
+  if (!data.attendance && (!(portions > 0) || portions > 100)) return [];
   const menu = simulate(data,slots,portions,fixed,previous,false);
   const budget = data.budget;
   const cost = (items:Picked[]) => items.reduce((sum,p)=>sum+(p.cost ?? 0),0);
@@ -73,10 +76,35 @@ function simulate(data:WeekData, slots:Slot[], portions:number, fixed:Picked[], 
   let spent = (budget?.paid ?? 0) + (budget?.bookedCost ?? 0);
   const recent = new Set(data.recent?.map(nameKey));
   const preps = (data.preps ?? []).map(p => ({ ...p })).sort((a,b) => a.use_by.localeCompare(b.use_by));
-  const usable = (prep: Leftover, date: string) => portions > 0 && prep.available + 1e-8 >= portions &&
-    prep.cooked_on <= date && date <= prep.use_by;
+  const info = new Map(data.recipes.map(r=>[r.id,foodInfo(r.name,r.foods)]));
+  const counts:Record<Group,number>={meat:0,fish:0,vegetarian:0};
+  const count = (id:number|undefined) => {
+    const group=id && info.get(id)?.group;
+    if (group) counts[group]++;
+  };
+  for (const booked of data.booked) count(booked.recipe_id);
+  const settings = (slot:Slot)=>{
+    const present=data.attendance?.[slotKey(slot)];
+    const amount=present?.portions ?? portions;
+    const valid=amount>0 && amount<=100;
+    const filter=criteria(present?.tastes ?? []);
+    const limit=data.preferences && timeLimit(data.preferences.rules,slot.date);
+    const allowed=(r:Dish)=>{
+      const food=info.get(r.id);
+      return valid && food && filter.allows(food) && (!limit || (!!r.minutes && r.minutes<=limit));
+    };
+    const usable=(prep:Leftover)=>valid && !filter.strict && (present?.solo!==false || prep.shareable) &&
+      prep.available+1e-8>=amount && prep.cooked_on<=slot.date && slot.date<=prep.use_by;
+    const bonus=(r:Dish)=>{
+      const food=info.get(r.id)!;
+      const goal=data.preferences?.rules.targets[food.group];
+      return filter.points(food)+(goal==null ? 0 : counts[food.group]<goal ? 35 : -25);
+    };
+    return {amount,allowed,usable,bonus};
+  };
   const reserve = (slot: Slot, prep: Leftover) => {
-    prep.available -= portions;
+    prep.available -= settings(slot).amount;
+    count(prep.recipe_id);
     used.add(nameKey(prep.recipe_name));
     result.push({ date: slot.date, meal_type: slot.meal_type, prep: { ...prep }, covered: 0, urgent: false,
       recipe: { id: prep.recipe_id, name: prep.recipe_name, foods: [], needs: [], favorite: false } });
@@ -86,7 +114,7 @@ function simulate(data:WeekData, slots:Slot[], portions:number, fixed:Picked[], 
   const used = new Set(data.booked.map(m => nameKey(m.name)));
   const frequency = new Map<string, number>();
   const result: Picked[] = [];
-  const score = (recipe: Dish, date: string, apply: boolean) => {
+  const score = (recipe: Dish, date: string, apply: boolean, portions:number) => {
     const lines = recipe.needs.map(n => take(stock, n, date, portions, apply));
     const priorities = lines.filter(l=>l.urgent).map(l=>l.priority);
     const urgent = priorities.length>0;
@@ -123,7 +151,8 @@ function simulate(data:WeekData, slots:Slot[], portions:number, fixed:Picked[], 
     return { points, urgent, covered, shared, cost, incomplete, purchases };
   };
   const save = ({date, meal_type}: Slot, recipe: Dish) => {
-    const { urgent, covered, shared, cost, incomplete, purchases } = score(recipe, date, true);
+    const { urgent, covered, shared, cost, incomplete, purchases } = score(recipe, date, true,settings({date,meal_type}).amount);
+    count(recipe.id);
     result.push({date, meal_type, recipe, urgent, covered, shared, cost, incomplete, purchases});
     used.add(nameKey(recipe.name));
     for (const food of recipe.foods) if (!staple.test(food)) frequency.set(food, (frequency.get(food) ?? 0) + 1);
@@ -135,24 +164,26 @@ function simulate(data:WeekData, slots:Slot[], portions:number, fixed:Picked[], 
     if (locked && !taken.has(slotKey(slot))) {
       if (locked.prep) {
         const prep = preps.find(p => p.id === locked.prep!.id);
-        if (prep && usable(prep, slot.date)) reserve(slot, prep);
+        if (prep && settings(slot).usable(prep)) reserve(slot, prep);
         continue;
       }
+      if (!settings(slot).allowed(locked.recipe)) continue;
       save(slot, locked.recipe);
       taken.add(slotKey(slot));
     }
   }
   for (const slot of ordered) {
     if (taken.has(slotKey(slot))) continue;
+    const {amount,allowed,usable,bonus}=settings(slot);
     const old = previous.find(p => slotKey(p) === slotKey(slot));
-    const available = preps.filter(p=>usable(p,slot.date) && p.id!==old?.prep?.id);
+    const available = preps.filter(p=>usable(p) && p.id!==old?.prep?.id);
     const rest = available.find(p=>p.use_by===slot.date || !used.has(nameKey(p.recipe_name))) ?? available[0];
     if (rest) { reserve(slot, rest); continue; }
     let best: Dish | undefined, top = -Infinity, cheapest = Infinity;
     for (const recipe of data.recipes) {
-      if (!recipe.needs.length || used.has(nameKey(recipe.name)) || outOfSeason(recipe.foods, slot.date).length) continue;
-      const candidate = score(recipe,slot.date,false);
-      const points = candidate.points - (old?.recipe.id === recipe.id ? 10000 : 0);
+      if (!recipe.needs.length || !allowed(recipe) || used.has(nameKey(recipe.name)) || outOfSeason(recipe.foods, slot.date).length) continue;
+      const candidate = score(recipe,slot.date,false,amount);
+      const points = candidate.points + bonus(recipe) - (old?.recipe.id === recipe.id ? 10000 : 0);
       const price = economy ? (candidate.incomplete ? Infinity : candidate.cost) : 0;
       if (price<cheapest || (price===cheapest && points>top)) {
         cheapest=price; top=points; best=recipe;
@@ -160,7 +191,7 @@ function simulate(data:WeekData, slots:Slot[], portions:number, fixed:Picked[], 
     }
     if (best) save(slot, best);
     else {
-      const fallback = preps.find(p => usable(p, slot.date));
+      const fallback = preps.find(p => usable(p));
       if (fallback) reserve(slot, fallback);
     }
   }
@@ -174,7 +205,7 @@ function simulate(data:WeekData, slots:Slot[], portions:number, fixed:Picked[], 
     for (const [k,v] of data.carry ?? []) carry.set(k,v);
     for (const pick of result) {
       if (pick.prep) continue;
-      const {covered,urgent,shared,cost,incomplete,purchases} = score(pick.recipe,pick.date,true);
+      const {covered,urgent,shared,cost,incomplete,purchases} = score(pick.recipe,pick.date,true,settings(pick).amount);
       Object.assign(pick,{covered,urgent,shared,cost,incomplete,purchases});
     }
   }
