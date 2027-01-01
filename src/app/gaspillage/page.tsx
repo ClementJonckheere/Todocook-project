@@ -130,6 +130,15 @@ export default function WastePage() {
                 {" "}{shownData.household_cost.priced} geste(s) chiffré(s) au dernier prix connu des tickets
                 {shownData.household_cost.missing > 0 && " · "+shownData.household_cost.missing+" sans prix complet"}.</p>
             </div>}
+            {!!shownData.repeated_losses?.length && <details className="rounded-xl bg-white/10 px-3 text-sm">
+              <summary className="cursor-pointer py-3 font-semibold">Produits jetés plusieurs jours · foyer ({shownData.repeated_losses.length})</summary>
+              <ul className="pb-2">
+                {shownData.repeated_losses.map(loss=><li key={loss.id} className="border-t border-white/20 py-2">
+                  <strong>{loss.name}</strong> · {loss.days} jours · {loss.cents===null ? "Prix inconnu" :
+                    euros(loss.cents)+(loss.missing ? " (estimation partielle)" : " estimés")}
+                </li>)}
+              </ul>
+            </details>}
             {trend && (
               <p className="flex items-center gap-2 text-sm text-white/90"><TrendIcon size={16} aria-hidden="true" />{trend}</p>
             )}

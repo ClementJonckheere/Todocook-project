@@ -122,6 +122,7 @@ export async function PATCH(request: Request) {
     const parsed = await parseJsonBody(request, pantryUpdateSchema);
     if (parsed.response) return parsed.response;
     const result = await withTransaction(async (client) => {
+      await lockKitchen(client, authUser.id);
       const failure = await applyPantryUpdate(client, authUser.id, parsed.data);
       if (failure) return failure;
       const { rows } = await client.query(

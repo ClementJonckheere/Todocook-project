@@ -1,4 +1,4 @@
-import { depletion,estimate,rhythm } from "@/lib/recurring";
+import { wasteReduction,depletion,estimate,rhythm } from "@/lib/recurring";
 
 const today="2026-12-30";
 const samples=["16","23","30"].map(day=>({day:"2026-12-"+day,amount:3000}));
@@ -27,4 +27,9 @@ it("projette le stock réel à partir de la date du foyer, même au changement d
   expect(depletion(today,{...row,stock:0})).toBe("Stock épuisé");
   expect(depletion(today,{...row,uncertain:true})).toBeNull();
   expect(depletion(today,{...row,enabled:false})).toBeNull();
+});
+
+it("ignore les pertes isolées et le cycle en cours, plafonne la baisse à un quart",()=>{
+  expect(wasteReduction(today,samples,[samples[0],samples[0],samples[2]],3000)).toBe(0);
+  expect(wasteReduction(today,samples,samples,3000)).toBe(750);
 });

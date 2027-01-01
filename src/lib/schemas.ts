@@ -166,6 +166,7 @@ const lotChangesSchema = z.array(z.object({
   .min(1).max(100);
 
 export const pantryUpdateSchema = z.object({
+  expected_quantity: z.number().nonnegative().optional(),
   id,
   /** Lot précis à modifier (fiche de l'aliment) ; sans lot, la modification porte sur l'aliment entier */
   lot_id: id.optional(),
