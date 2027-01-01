@@ -4,7 +4,8 @@ import { useKitchenRevision } from "@/lib/use-kitchen-sync";
 
 import { useEffect, useState } from "react";
 import Link from "next/link";
-import { Wallet, ScanBarcode, Check, ChefHat, ChevronRight, Leaf, Search, ReceiptText, Sparkles, TrendingUp, UtensilsCrossed } from "lucide-react";
+import dynamic from "next/dynamic";
+import { CalendarPlus, PackagePlus, Wallet, ScanBarcode, Check, ChefHat, ChevronRight, Leaf, Search, ReceiptText, Sparkles, TrendingUp, UtensilsCrossed } from "lucide-react";
 import { format, parseISO } from "date-fns";
 import { fr } from "date-fns/locale";
 import { apiUrl } from "@/lib/api";
@@ -13,10 +14,18 @@ import { compareExpiry, expiryInfo } from "@/lib/expiry";
 import { capitalize, unitLabel } from "@/lib/units";
 import { CalorieRing } from "@/components/home/CalorieRing";
 import { TonightCard, type DinnerPlan } from "@/components/home/TonightCard";
-import { RecipeSearchSheet } from "@/components/home/RecipeSearchSheet";
-import { EatNowSheet } from "@/components/home/EatNowSheet";
 import { PrepQuickList } from "@/components/home/PrepQuickList";
 import { RecipeSheet } from "@/components/RecipeSheet";
+
+function SheetLoading() {
+  return <p role="status" className="fixed inset-x-0 top-16 z-50 mx-auto w-fit rounded-full bg-gray-900 px-4 py-3 text-white shadow-lg">Ouverture…</p>;
+}
+
+const RecipeSearchSheet = dynamic(() => import("@/components/home/RecipeSearchSheet").then(m => m.RecipeSearchSheet), { loading: SheetLoading });
+const EatNowSheet = dynamic(() => import("@/components/home/EatNowSheet").then(m => m.EatNowSheet), { loading: SheetLoading });
+const AddPantrySheet = dynamic(() => import("@/components/pantry/AddPantrySheet").then(m => m.AddPantrySheet), { loading: SheetLoading });
+
+const quick = "flex min-h-16 min-w-0 flex-col items-center justify-center gap-1 rounded-2xl bg-white text-xs font-semibold text-primary-800 active:scale-95 dark:bg-gray-900 dark:text-primary-200";
 
 interface User {
   first_name: string;
@@ -85,6 +94,7 @@ export default function DashboardPage() {
   const [revision, setRevision] = useState(0);
   const reload = () => setRevision((n) => n + 1);
   const [retrying, setRetrying] = useState(false);
+  const [adding, setAdding] = useState(false);
   const [searchOpen, setSearchOpen] = useState<boolean | {id:number;portions:number}>(false);
   const [eatNowOpen, setEatNowOpen] = useState(false);
   const [recipe, setRecipe] = useState<{ id: number; portions: number } | null>(null);
@@ -173,28 +183,16 @@ export default function DashboardPage() {
       )}
 
       <div className="mt-5 flex flex-col gap-6">
-        <CalorieRing
-          loading={loading}
-          consumed={current?.totals ?? null}
-          onRetry={retry}
-          retrying={retrying}
-          goals={{
-            calories: user?.daily_calorie_goal || 2000,
-            protein: user?.daily_protein_goal || 50,
-            carbs: user?.daily_carbs_goal || 250,
-            fat: user?.daily_fat_goal || 70,
-          }}
-        />
-
-        <button type="button" onClick={() => { setNotice(""); setEatNowOpen(true); }}
-          className="flex min-h-[60px] items-center gap-3 rounded-[20px] bg-primary-500 px-4 py-3 text-left text-white transition active:scale-[0.98]">
-          <UtensilsCrossed size={22} className="shrink-0" aria-hidden="true" />
-          <span className="flex flex-1 flex-col">
-            <span className="text-[15px] font-semibold">Que puis-je manger maintenant ?</span>
-            <span className="text-[13px] opacity-90">Selon votre journée et votre garde-manger</span>
-          </span>
-          <ChevronRight size={18} aria-hidden="true" />
-        </button>
+        <nav aria-label="Actions rapides" className="grid grid-cols-4 gap-1.5">
+          <button type="button" className={quick} onClick={() => setSearchOpen(true)}>
+            <CalendarPlus size={20} aria-hidden />Planifier
+          </button>
+          <button type="button" className={quick} onClick={() => { setNotice(""); setAdding(true); }}>
+            <PackagePlus size={20} aria-hidden />+ Stock
+          </button>
+          <Link className={quick} href="/tickets" prefetch={false}><ReceiptText size={20} aria-hidden />Ticket</Link>
+          <Link className={quick} href="/scanner" prefetch={false}><ScanBarcode size={20} aria-hidden />Scanner</Link>
+        </nav>
 
         <section aria-labelledby="ce-soir" className="flex flex-col gap-3">
           <h2 id="ce-soir" className="font-display text-xl font-semibold">Ce soir</h2>
@@ -211,6 +209,29 @@ export default function DashboardPage() {
             />
           )}
         </section>
+
+        <button type="button" onClick={() => { setNotice(""); setEatNowOpen(true); }}
+          className="flex min-h-[60px] items-center gap-3 rounded-[20px] bg-primary-500 px-4 py-3 text-left text-white transition active:scale-[0.98]">
+          <UtensilsCrossed size={22} className="shrink-0" aria-hidden="true" />
+          <span className="flex flex-1 flex-col">
+            <span className="text-[15px] font-semibold">Que puis-je manger maintenant ?</span>
+            <span className="text-[13px] opacity-90">Selon votre journée et votre garde-manger</span>
+          </span>
+          <ChevronRight size={18} aria-hidden="true" />
+        </button>
+
+        <CalorieRing
+          loading={loading}
+          consumed={current?.totals ?? null}
+          onRetry={retry}
+          retrying={retrying}
+          goals={{
+            calories: user?.daily_calorie_goal || 2000,
+            protein: user?.daily_protein_goal || 50,
+            carbs: user?.daily_carbs_goal || 250,
+            fat: user?.daily_fat_goal || 70,
+          }}
+        />
 
         <PrepQuickList today={today} revision={revision + live} onEaten={(message) => { setNotice(message); reload(); }} />
 
@@ -261,14 +282,12 @@ export default function DashboardPage() {
         <nav aria-label="Raccourcis" className="grid grid-cols-2 gap-2.5">
           {[
             { href: "/budget", label: "Budget du foyer", icon: Wallet },
-            { href: "/tickets", label: "Ticket de caisse", icon: ReceiptText },
             { href: "/suggestions-recettes", label: "Idées de dîner", icon: Sparkles },
             { href: "/mes-recettes", label: "Mes recettes", icon: ChefHat },
-            { href: "/scanner", label: "Code-barres", icon: ScanBarcode },
             { href: "/progression", label: "Ma progression", icon: TrendingUp },
             { href: "/gaspillage", label: "Gaspillage", icon: Leaf },
           ].map(({ href, label, icon: Icon }, index, all) => (
-            <Link key={href} href={href} className={`flex min-h-[52px] items-center gap-3 rounded-[18px] bg-white px-4 text-sm font-semibold transition active:scale-[0.98] dark:bg-gray-900 ${index === all.length - 1 && all.length % 2 ? "col-span-2" : ""}`}>
+            <Link key={href} href={href} prefetch={false} className={`flex min-h-[52px] items-center gap-3 rounded-[18px] bg-white px-4 text-sm font-semibold transition active:scale-[0.98] dark:bg-gray-900 ${index === all.length - 1 && all.length % 2 ? "col-span-2" : ""}`}>
               <Icon size={18} className="text-primary-500 dark:text-primary-300" aria-hidden="true" />
               {label}
             </Link>
@@ -276,21 +295,23 @@ export default function DashboardPage() {
         </nav>
       </div>
 
-      <RecipeSearchSheet
+      {adding && <AddPantrySheet open today={today} onClose={() => setAdding(false)}
+        onAdded={(message) => { setNotice(message); reload(); }} />}
+      {searchOpen && <RecipeSearchSheet
         key={typeof searchOpen==="object" ? searchOpen.id : "search"}
         open={!!searchOpen}
         initialRecipe={typeof searchOpen==="object" ? searchOpen : undefined}
         today={today}
         onClose={() => setSearchOpen(false)}
         onPlanned={(message) => { setNotice(message); reload(); }}
-      />
-      <EatNowSheet
+      />}
+      {eatNowOpen && <EatNowSheet
         open={eatNowOpen}
         today={today}
         onClose={() => setEatNowOpen(false)}
         onAdded={(message) => { setNotice(message); reload(); }}
         onOpenRecipe={(id, portions) => setRecipe({ id, portions })}
-      />
+      />}
       <RecipeSheet recipeId={recipe?.id ?? null} portions={recipe?.portions} onClose={() => setRecipe(null)} />
     </div>
   );

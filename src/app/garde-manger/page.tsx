@@ -44,6 +44,8 @@ function priorityAction(state: Freshness, dateType: PantryLine["date_type"]) {
 export default function GardeMangerPage() {
   const today = useToday();
   const [tab, setTab] = useState<"stock" | "courses">("stock");
+  const [storage, setStorage] = useState<"all" | "frais" | "congelateur">("all");
+  const [expanded, setExpanded] = useState(false);
   const [search, setSearch] = useState("");
   const [items, setItems] = useState<PantryLine[] | null>(null);
   const [shopping, setShopping] = useState<ShoppingItem[] | null>(null);
@@ -98,10 +100,14 @@ export default function GardeMangerPage() {
   }, [revision, weekStart, weekEnd, today, live]);
 
   const term = normalize(search.trim());
-  const visible = (items ?? []).filter((item) => !term || normalize(item.name).includes(term));
+  const visible = (items ?? []).filter(item =>
+    (storage === "all" || item.storage === storage) &&
+    (item.storage !== "congelateur" || Number(item.quantity) > 0) &&
+    (!term || normalize(item.name).includes(term))
+  );
   const fresh = visible.filter((item) => item.storage === "frais").sort((a, b) => compareExpiry(a.expires_at, b.expires_at));
   // Une ligne de congélateur vidée (tout a été décongelé) n'a plus d'intérêt
-  const frozen = visible.filter((item) => item.storage === "congelateur" && Number(item.quantity) > 0).sort((a, b) => compareExpiry(a.expires_at, b.expires_at));
+  const frozen = visible.filter((item) => item.storage === "congelateur").sort((a, b) => compareExpiry(a.expires_at, b.expires_at));
   const inStock = (items ?? []).filter((item) => Number(item.quantity) > 0);
   const priority = (items ?? [])
     .filter((item) => item.storage === "frais" && Number(item.quantity) > 0)
@@ -134,12 +140,12 @@ export default function GardeMangerPage() {
       <PurchaseLinks from="stock"/>
       <div role="tablist" aria-label="Affichage" className="mt-5 flex gap-1 rounded-full bg-warm-200 p-1 dark:bg-gray-900">
         <button type="button" role="tab" aria-selected={tab === "stock"} onClick={() => setTab("stock")}
-          className={`h-10 shrink-0 rounded-full px-5 text-sm transition ${tab === "stock" ? "bg-white font-semibold shadow-card dark:bg-gray-700" : "font-medium text-muted dark:text-gray-400"}`}>
+          className={`min-h-11 shrink-0 rounded-full px-3 text-sm transition ${tab === "stock" ? "bg-white font-semibold shadow-card dark:bg-gray-700" : "font-medium text-muted dark:text-gray-400"}`}>
           En stock
         </button>
         <button type="button" role="tab" aria-selected={tab === "courses"} onClick={() => setTab("courses")}
-          className={`h-10 flex-1 rounded-full px-3 text-sm transition ${tab === "courses" ? "bg-white font-semibold shadow-card dark:bg-gray-700" : "font-medium text-muted dark:text-gray-400"}`}>
-          À acheter cette semaine{shopping ? ` · ${shopping.length + toBuyExtras.length}` : ""}
+          className={`min-h-11 flex-1 rounded-full px-2 text-sm transition ${tab === "courses" ? "bg-white font-semibold shadow-card dark:bg-gray-700" : "font-medium text-muted dark:text-gray-400"}`}>
+          Courses de la semaine{shopping ? ` · ${shopping.length + toBuyExtras.length}` : ""}
         </button>
       </div>
 
@@ -152,13 +158,22 @@ export default function GardeMangerPage() {
             <Search size={18} className="text-muted" aria-hidden="true" />
             <span className="sr-only">Rechercher dans le garde-manger</span>
             <input type="search" value={search} onChange={(event) => setSearch(event.target.value)} placeholder="Rechercher un aliment"
-              className="flex-1 bg-transparent text-base outline-none placeholder:text-muted" />
+              className="min-w-0 flex-1 bg-transparent text-base outline-none placeholder:text-muted" />
           </label>
 
-          {!term && priority.length > 0 && (
+          <div role="group" aria-label="Lieu de stockage" className="flex gap-1">
+            {([["all", "Tout"], ["frais", "Frais"], ["congelateur", "Congélateur"]] as const).map(([key, label]) => (
+              <button type="button" key={key} aria-pressed={storage === key} onClick={() => setStorage(key)}
+                className={`min-h-11 flex-auto rounded-full px-2 text-sm font-semibold ${storage === key ? "bg-primary-700 text-white" : "bg-white dark:bg-gray-900"}`}>
+                {label}
+              </button>
+            ))}
+          </div>
+
+          {!term && storage !== "congelateur" && priority.length > 0 && (
             <section aria-labelledby="priorite" className="flex flex-col gap-2.5 rounded-card bg-accent-100 p-4 dark:bg-accent-900/30">
-              <h2 id="priorite" className="text-[15px] font-semibold text-accent-800 dark:text-accent-100">À consommer en priorité</h2>
-              {priority.map(({ item, state }, index) => {
+              <h2 id="priorite" className="text-[15px] font-semibold text-accent-800 dark:text-accent-100">À vérifier en priorité · {priority.length}</h2>
+              {(expanded ? priority : priority.slice(0, 2)).map(({ item, state }, index) => {
                 const action = priorityAction(state, item.date_type);
                 return (
                   <div key={item.id} className={`flex flex-col gap-2 ${index > 0 ? "border-t border-accent-200 pt-2.5 dark:border-accent-800" : ""}`}>
@@ -169,17 +184,23 @@ export default function GardeMangerPage() {
                       </span>
                     </div>
                     {action.recipe ? (
-                      <Link href={`/suggestions-recettes?aliment=${item.ingredient_id}`} className="inline-flex h-9 items-center self-start rounded-full bg-white px-3.5 text-[13px] font-semibold text-accent-800 dark:bg-gray-900 dark:text-accent-100">
+                      <Link href={`/suggestions-recettes?aliment=${item.ingredient_id}`} className="inline-flex min-h-11 items-center self-start rounded-full bg-white px-3.5 text-[13px] font-semibold text-accent-800 dark:bg-gray-900 dark:text-accent-100">
                         {action.label}
                       </Link>
                     ) : (
-                      <button type="button" onClick={() => open(item)} className="inline-flex h-9 items-center self-start rounded-full bg-white px-3.5 text-[13px] font-semibold text-accent-800 dark:bg-gray-900 dark:text-accent-100">
+                      <button type="button" onClick={() => open(item)} className="inline-flex min-h-11 items-center self-start rounded-full bg-white px-3.5 text-[13px] font-semibold text-accent-800 dark:bg-gray-900 dark:text-accent-100">
                         {action.label}
                       </button>
                     )}
                   </div>
                 );
               })}
+              {priority.length > 2 && (
+                <button type="button" aria-expanded={expanded} onClick={() => setExpanded(value => !value)}
+                  className="min-h-11 text-sm font-semibold underline">
+                  {expanded ? "Réduire" : "Voir les " + priority.length + " alertes"}
+                </button>
+              )}
             </section>
           )}
 
@@ -191,8 +212,8 @@ export default function GardeMangerPage() {
             </div>
           ) : visible.length === 0 ? (
             <div className="rounded-card bg-white p-6 text-center dark:bg-gray-900">
-              <p className="text-[15px] font-semibold">{term ? "Aucun aliment ne correspond." : "Votre garde-manger est vide."}</p>
-              {!term && <p className="mt-1 text-sm text-muted dark:text-gray-400">Ajoutez un aliment avec le bouton + ou scannez un produit.</p>}
+              <p className="text-[15px] font-semibold">{term ? "Aucun aliment ne correspond." : storage === "congelateur" ? "Congélateur vide." : storage === "frais" ? "Aucun produit frais." : "Votre garde-manger est vide."}</p>
+              {!term && storage === "all" && <p className="mt-1 text-sm text-muted dark:text-gray-400">Ajoutez un aliment avec le bouton + ou scannez un produit.</p>}
             </div>
           ) : (
             <>
